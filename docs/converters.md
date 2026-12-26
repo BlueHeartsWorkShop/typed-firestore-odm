@@ -1,0 +1,169 @@
+[한국어](./converters.ko.md)
+
+# Converters
+
+Every read and write through a model passes through its `ConverterPipeline`. Related: [Architecture](./architecture.md) · [API reference](./api.md)
+
+## Modes
+
+`ConverterMode` has six values: `raw`, `get`, `create`, `set`, `update`, `archive`. Restore is a separate method, `toFirestoreRestore`, not a seventh mode (it receives `mode: 'create'` in its context).
+
+| Mode | Method | Schema | Removes | Adds |
+| --- | --- | --- | --- | --- |
+| `raw` | `fromFirestoreRaw` | — | — | — |
+| `get` | `fromFirestoreGet` | `get ?? base` | whatever the schema strips | `id` |
+| `create` | `toFirestoreCreate` | `set ?? base` | `id` | `createdAt`, `updatedAt`, `parentalId` |
+| `set` | `toFirestoreSet` | `set ?? base` (non-merge only) | protected fields | `updatedAt` |
+| `update` | `toFirestoreUpdate` | not validated | protected fields | `updatedAt` |
+| `archive` | `toFirestoreArchive` | not validated | `id` | `archivedAt`, `updatedAt` |
+| restore | `toFirestoreRestore` | not validated | `id`, `archivedAt` | `updatedAt` |
+
+"Protected fields" are `id`, `immutableFields` and `ignoreAttributesAtUpdate`.
+
+### `raw`
+
+Returns stored data unchanged. Used by `getRaw()`.
+
+### `get`
+
+1. Copies the data and sets `id` to the document ID, overriding a stored `id` (skipped with `injectId: false`).
+2. Runs `readFilters` in order.
+3. Validates with `get ?? base` (skipped with `validateOnGet: false`).
+
+The result is the schema **output**, so two things follow:
+
+- Schema libraries that strip unknown keys (Zod's `z.object` does) remove `id`, timestamps and `parentalId` unless the `get` schema declares them.
+- Stored dates come back as SDK `Timestamp` objects, which `z.date()` rejects. Declare them with `timestampSchema()` or `dateOrTimestampSchema()` in the `get` schema, or convert them in a read filter.
+
+The schema must return a plain object, otherwise a `TypeError` is thrown.
+
+### `create`
+
+1. Removes `id` from the input.
+2. Validates with `set ?? base` and uses the schema output (transforms and defaults apply).
+3. Sets `createdAt` and `updatedAt` to `serverTimestamp()`, overwriting supplied values.
+4. Adds `parentalId` for nested documents, unless you supplied it.
+
+### `set`
+
+A non-merge `set` removes protected fields, validates, removes them again, and adds `updatedAt`.
+
+With `merge: true` or `mergeFields`, validation is skipped.
+
+> [!WARNING]
+> A non-merge `set` replaces the document, and `createdAt` is protected by default. Overwriting an existing document this way **removes its `createdAt`** (and `parentalId`, unless supplied). Use `update` or a merge `set` to keep them.
+
+Because protected fields are removed before validation, a `set` schema that *requires* `id` or `createdAt` will reject a non-merge `set`.
+
+With `mergeFields`, only the listed paths are written. Include `'updatedAt'` in the list if the timestamp should change.
+
+### `update`
+
+Removes protected fields and adds `updatedAt`. **No validation**: an update can store data that a later `get()` rejects.
+
+### `archive`
+
+Copies the stored data, removes `id`, and sets `archivedAt` and `updatedAt`. All other fields are kept, including `createdAt` and `parentalId`.
+
+### `restore`
+
+Removes `id` and `archivedAt` and sets `updatedAt`. `createdAt` is preserved. Nothing is re-validated and `parentalId` is not recomputed, so restoring into a different parent keeps the old value.
+
+## Read filters
+
+```ts
+type ReadFilter = (data: Record<string, unknown>, context: ReadContext) => Record<string, unknown>;
+
+interface ReadContext {
+  readonly id: string;
+  readonly path: string;
+  readonly parentId?: string | undefined;
+}
+```
+
+Filters are chained: each one receives the previous one's result. They run **before** validation, so the `get` schema must describe the filtered shape.
+
+```ts
+import { z } from 'zod';
+import { defineModel } from 'typed-firestore-odm';
+
+const Post = defineModel({
+  name: 'posts',
+  schemas: {
+    base: z.object({ title: z.string() }),
+    get: z.object({ id: z.string(), title: z.string(), authorId: z.string().optional(), slug: z.string() }),
+  },
+  readFilters: [
+    (data, { parentId }) => ({ ...data, authorId: parentId }),
+    data => ({ ...data, slug: String(data.title).toLowerCase().replaceAll(' ', '-') }),
+  ],
+});
+```
+
+## Field protection
+
+`immutableFields` (default `['id', 'createdAt']`) and `ignoreAttributesAtUpdate` (default `[]`) behave the same way: matching keys are silently removed from `set` and `update` data. They do not affect `create`.
+
+- **Passing `immutableFields` replaces the default.** Repeat `'createdAt'` if it should stay protected. `id` is always removed.
+- A top-level key is removed if it **equals** a protected name or **starts with** `<name>.`.
+
+With `immutableFields: ['createdAt', 'profile.email']`:
+
+| Input to `update` | Removed? |
+| --- | --- |
+| `{ 'profile.email': 'x' }` | yes |
+| `{ 'profile.email.domain': 'x' }` | yes |
+| `{ 'profile.name': 'x' }` | no |
+| `{ profile: { email: 'x' } }` | **no** — nested objects are not inspected |
+
+Protecting `'profile'` removes both `profile` and every `profile.*` key. These are client-side conveniences, not a security boundary; enforce immutability in Firestore Security Rules.
+
+## Timestamps
+
+```ts
+defineModel({
+  name: 'articles',
+  schemas,
+  timestamps: {
+    enabled: true,                 // default
+    createdAtField: 'created',     // default 'createdAt'
+    updatedAtField: 'modified',    // default 'updatedAt'
+    archivedAtField: 'removed',    // default 'archivedAt'
+  },
+  immutableFields: ['id', 'created'],
+});
+```
+
+- A renamed `createdAtField` is **not** protected automatically. Add it to `immutableFields`, as above.
+- `enabled: false` stops all three timestamps from being added. Restore still removes `archivedAtField`.
+- `ModelArchivedData` always types the archive field as `archivedAt`, even if you rename it.
+
+## `parentalIdField`
+
+Defaults to `'parentalId'`. Set a string to rename it, or `false` to disable it. It is written only by `create`, only when the document has a parent, and only if neither your input nor the schema output already contains it. It is added after validation, so the `set` schema need not declare it.
+
+## FieldValue sentinels and validation
+
+A schema expecting `number` would reject `increment(1)`. For `create` and non-merge `set`, the pipeline therefore:
+
+1. Copies the input, replacing each sentinel with a plain copy of it, and records its path.
+2. Validates the copy.
+3. **On success**, puts the original sentinels back into the schema output.
+4. **On failure**, ignores issues at or below sentinel paths. Remaining issues throw `SchemaValidationError`. If none remain, the **original input** is written.
+
+> [!IMPORTANT]
+> In the case of step 4, Standard Schema gives no partial output. Transforms, defaults, coercion and unknown-key stripping are then **not applied to any field**, and object-level refinements may not have run.
+
+For example, with `{ name: z.string().trim(), seenAt: z.date() }`, writing `{ name: ' Ada ', seenAt: serverTimestamp() }` stores the name untrimmed. To keep transforms active, let the schema accept the sentinel:
+
+```ts
+import { z } from 'zod';
+import { withFieldValueSchema } from 'typed-firestore-odm/zod';
+
+const schema = z.object({
+  name: z.string().trim(),
+  seenAt: withFieldValueSchema(z.date()),
+});
+```
+
+`update` and merge writes skip validation, so sentinels pass straight to the adapter. Timestamps added by the pipeline are appended after validation and need no schema entry for writing.

@@ -58,6 +58,7 @@
   ],
   "scripts": {
     "build": "tsdown",
+    "check:release": "node scripts/check-release.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:watch": "vitest tests/unit",
