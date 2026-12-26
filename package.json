@@ -1,0 +1,90 @@
+{
+  "name": "typed-firestore-odm",
+  "version": "0.1.0",
+  "description": "Type-safe Firestore ODM with Standard Schema v1, converter pipelines, and Admin/Web SDK adapters.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./admin": {
+      "import": {
+        "types": "./dist/adapters/admin.d.mts",
+        "default": "./dist/adapters/admin.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters/admin.d.cts",
+        "default": "./dist/adapters/admin.cjs"
+      }
+    },
+    "./web": {
+      "import": {
+        "types": "./dist/adapters/web.d.mts",
+        "default": "./dist/adapters/web.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters/web.d.cts",
+        "default": "./dist/adapters/web.cjs"
+      }
+    },
+    "./zod": {
+      "import": {
+        "types": "./dist/zod/index.d.mts",
+        "default": "./dist/zod/index.mjs"
+      },
+      "require": {
+        "types": "./dist/zod/index.d.cts",
+        "default": "./dist/zod/index.cjs"
+      }
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run tests/unit",
+    "test:watch": "vitest tests/unit",
+    "test:emulator": "vitest run tests/emulator",
+    "test:emulator:exec": "npx --yes firebase-tools emulators:exec --only firestore --project demo-typed-firestore-odm 'pnpm test:emulator'"
+  },
+  "dependencies": {
+    "@standard-schema/spec": "^1.1.0"
+  },
+  "peerDependencies": {
+    "firebase-admin": ">=12.0.0",
+    "firebase": ">=11.0.0",
+    "zod": ">=3.24.0 || >=4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "firebase-admin": { "optional": true },
+    "firebase": { "optional": true },
+    "zod": { "optional": true }
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "tsdown": "^0.23.13",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7",
+    "valibot": "^1.6.0",
+    "firebase-admin": "^14.7.0",
+    "firebase": "^13.5.1",
+    "@types/node": "^22.0.0"
+  }
+}
