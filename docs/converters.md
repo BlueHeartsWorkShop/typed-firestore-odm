@@ -105,7 +105,9 @@ const Post = defineModel({
 `immutableFields` (default `['id', 'createdAt']`) and `ignoreAttributesAtUpdate` (default `[]`) behave the same way: matching keys are silently removed from `set` and `update` data. They do not affect `create`.
 
 - **Passing `immutableFields` replaces the default.** Repeat `'createdAt'` if it should stay protected. `id` is always removed.
-- A top-level key is removed if it **equals** a protected name or **starts with** `<name>.`.
+- A field is removed if its dotted path **equals** a protected name or **starts with** `<name>.`. The path is the same whether you write a dot-notation key (`'profile.email'`) or nest plain objects (`{ profile: { email } }`).
+- Only plain objects are inspected. Arrays, `Date`, `Uint8Array`, timestamps and `FieldValue` sentinels are left as values.
+- A parent object that stripping leaves empty is omitted, so it is not written as `{}`. An empty object you pass yourself is kept.
 
 With `immutableFields: ['createdAt', 'profile.email']`:
 
@@ -114,9 +116,13 @@ With `immutableFields: ['createdAt', 'profile.email']`:
 | `{ 'profile.email': 'x' }` | yes |
 | `{ 'profile.email.domain': 'x' }` | yes |
 | `{ 'profile.name': 'x' }` | no |
-| `{ profile: { email: 'x' } }` | **no** — nested objects are not inspected |
+| `{ profile: { email: 'x', name: 'Ada' } }` | `email` only |
+| `{ profile: { email: 'x' } }` | yes — the emptied `profile` is omitted too |
 
 Protecting `'profile'` removes both `profile` and every `profile.*` key. These are client-side conveniences, not a security boundary; enforce immutability in Firestore Security Rules.
+
+> [!WARNING]
+> Stripping changes the payload, not how Firestore writes it. `update()` with a nested object **replaces that whole map**, so `update({ profile: { name: 'Ada' } })` also deletes the stored `profile.email`. Use dot-notation keys (`'profile.name'`) or a merge `set` to keep it. A non-merge `set` replaces the whole document.
 
 ## Timestamps
 
@@ -147,14 +153,26 @@ Defaults to `'parentalId'`. Set a string to rename it, or `false` to disable it.
 A schema expecting `number` would reject `increment(1)`. For `create` and non-merge `set`, the pipeline therefore:
 
 1. Copies the input, replacing each sentinel with a plain copy of it, and records its path.
-2. Validates the copy.
-3. **On success**, puts the original sentinels back into the schema output.
-4. **On failure**, ignores issues at or below sentinel paths. Remaining issues throw `SchemaValidationError`. If none remain, the **original input** is written.
+2. Validates the copy. **On success**, it puts the original sentinels back into the schema output.
+3. **On failure**, throws `SchemaValidationError` for any issue outside the sentinel paths.
+4. If every issue is at or below a sentinel path, validates again with a placeholder for each rejected sentinel:
+
+   | Sentinel | Placeholder |
+   | --- | --- |
+   | `increment(n)` | `n`, then `0` |
+   | `arrayUnion(...items)`, `arrayRemove(...items)` | `[...items]` |
+   | `serverTimestamp()` | a timestamp-like object, then a `Date` |
+   | `deleteField()` | the key is left out |
+
+   On success, the original sentinels are put back, so transforms, defaults and coercion still apply to the other fields.
+5. If no placeholder satisfies the schema, the **original input** is written.
 
 > [!IMPORTANT]
-> In the case of step 4, Standard Schema gives no partial output. Transforms, defaults, coercion and unknown-key stripping are then **not applied to any field**, and object-level refinements may not have run.
+> In the case of step 5 (for example `increment(1)` on a `min(100)` field), transforms, defaults, coercion and unknown-key stripping are **not applied to any field**. An object-level refinement that fails only on placeholder values also ends here: it does not reject the write.
+>
+> Placeholders are not the values Firestore will store, so schema constraints are not enforced on sentinel results.
 
-For example, with `{ name: z.string().trim(), seenAt: z.date() }`, writing `{ name: ' Ada ', seenAt: serverTimestamp() }` stores the name untrimmed. To keep transforms active, let the schema accept the sentinel:
+To avoid relying on placeholders, let the schema accept the sentinel:
 
 ```ts
 import { z } from 'zod';

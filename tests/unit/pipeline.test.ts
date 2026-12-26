@@ -4,6 +4,7 @@ import { z } from 'zod/v4';
 import {
   arrayRemove, arrayUnion, createConverterPipeline, deleteField, increment, SchemaValidationError, serverTimestamp,
 } from '../../src/index';
+import { timestampSchema, withFieldValueSchema } from '../../src/zod/index';
 
 const readContext = { id: 'new', path: 'users/alice/posts/new', parentId: 'alice' };
 const createContext = { ...readContext, mode: 'create' } as const;
@@ -246,5 +247,140 @@ describe('FieldValue sentinels in write converters', () => {
     const output = pipeline.toFirestoreCreate({ audit: { count, label: ' note ' } }, createContext);
     expect(output.audit).toEqual({ count, label: 'note' });
     expect((output.audit as { count: unknown }).count).toBe(count);
+  });
+});
+
+describe('nested protected fields', () => {
+  const pipeline = createConverterPipeline({
+    immutableFields: ['profile.email', 'a.b.c'],
+    ignoreAttributesAtUpdate: ['meta.internal.flag'],
+  });
+
+  describe.each([
+    { mode: 'update', convert: (data: Record<string, unknown>) => pipeline.toFirestoreUpdate(data, updateContext) },
+    { mode: 'set', convert: (data: Record<string, unknown>) => pipeline.toFirestoreSet(data, setContext) },
+    {
+      mode: 'merge set',
+      convert: (data: Record<string, unknown>) => pipeline.toFirestoreSet(data, setContext, { merge: true }),
+    },
+  ])('$mode', ({ convert }) => {
+    const updatedAt = serverTimestamp();
+
+    it('strips nested keys without mutating the input', () => {
+      const input = { profile: { email: 'new@example.com', name: 'Ada' }, meta: { internal: { flag: true, n: 1 } } };
+      const original = structuredClone(input);
+
+      expect(convert(input)).toEqual({ profile: { name: 'Ada' }, meta: { internal: { n: 1 } }, updatedAt });
+      expect(input).toEqual(original);
+    });
+
+    it('omits parents that stripping emptied, at any depth', () => {
+      expect(convert({
+        profile: { email: 'new@example.com' }, meta: { internal: { flag: true } }, a: { b: { c: 1 } },
+      })).toStrictEqual({ updatedAt });
+    });
+
+    it('keeps explicitly empty objects', () => {
+      expect(convert({ profile: {}, meta: { internal: {} } }))
+        .toStrictEqual({ profile: {}, meta: { internal: {} }, updatedAt });
+    });
+
+    it('strips flat and mixed dot-notation keys', () => {
+      expect(convert({
+        'profile.email': 'x', 'profile.name': 'Ada', 'a.b': { c: 1, d: 2 }, meta: { 'internal.flag': true },
+      })).toStrictEqual({ 'profile.name': 'Ada', 'a.b': { d: 2 }, updatedAt });
+    });
+
+    it('does not recurse into non-map values', () => {
+      const values = {
+        profile: [{ email: 'x' }],
+        a: { b: new Date(0) },
+        meta: { internal: increment(1) },
+        bytes: new Uint8Array([1]),
+        at: { seconds: 1, nanoseconds: 0, toDate: () => new Date(1000), toMillis: () => 1000 },
+      };
+      const output = convert(values);
+
+      expect(output.profile).toBe(values.profile);
+      expect((output.a as { b: unknown }).b).toBe(values.a.b);
+      expect((output.meta as { internal: unknown }).internal).toBe(values.meta.internal);
+      expect(output.bytes).toBe(values.bytes);
+      expect(output.at).toBe(values.at);
+    });
+  });
+});
+
+describe('schema transforms alongside FieldValue sentinels', () => {
+  it.each([
+    {
+      vendor: 'Zod v4',
+      base: z.object({
+        name: z.string().trim(),
+        role: z.string().default('member'),
+        views: z.number(),
+        tags: z.array(z.string()),
+        publishedAt: timestampSchema().optional(),
+      }),
+    },
+    {
+      vendor: 'Valibot',
+      base: v.object({
+        name: v.pipe(v.string(), v.trim()),
+        role: v.optional(v.string(), 'member'),
+        views: v.number(),
+        tags: v.array(v.string()),
+        publishedAt: v.optional(v.custom<object>(
+          value => typeof value === 'object' && value !== null && 'toMillis' in value,
+        )),
+      }),
+    },
+  ])('applies transforms and restores the original sentinels with $vendor', ({ base }) => {
+    const pipeline = createConverterPipeline({ schemas: { base }, timestamps: { enabled: false } });
+    const sentinels = { views: increment(1), tags: arrayUnion('ts'), publishedAt: serverTimestamp() };
+    const input = { name: '  Ada  ', ...sentinels };
+
+    for (const output of [
+      pipeline.toFirestoreCreate(input, { mode: 'create' }),
+      pipeline.toFirestoreSet(input, setContext),
+    ]) {
+      expect(output).toEqual({ ...sentinels, name: 'Ada', role: 'member' });
+      expect(output.views).toBe(sentinels.views);
+      expect(output.tags).toBe(sentinels.tags);
+      expect(output.publishedAt).toBe(sentinels.publishedAt);
+    }
+    expect(input.name).toBe('  Ada  ');
+    expect(() => pipeline.toFirestoreCreate({ ...input, name: 123 }, createContext)).toThrow(SchemaValidationError);
+  });
+
+  const create = (base: z.ZodType, data: Record<string, unknown>) =>
+    createConverterPipeline({ schemas: { base }, timestamps: { enabled: false } })
+      .toFirestoreCreate(data, { mode: 'create' });
+  const name = z.string().trim();
+
+  it.each([
+    { label: 'a negative increment on a nonnegative field', field: z.number().nonnegative(), value: increment(-1) },
+    { label: 'serverTimestamp on a Date field', field: z.date(), value: serverTimestamp() },
+    { label: 'arrayRemove', field: z.array(z.string()), value: arrayRemove('old') },
+    { label: 'deleteField on an optional field', field: z.string().optional(), value: deleteField() },
+    { label: 'deleteField on a defaulted field', field: z.string().default('x'), value: deleteField() },
+    { label: 'a sentinel the schema accepts', field: withFieldValueSchema(z.number()), value: increment(1) },
+  ])('keeps transforms with $label', ({ field, value }) => {
+    const output = create(z.object({ name, nested: z.object({ field }) }), { name: ' Ada ', nested: { field: value } });
+
+    expect(output).toEqual({ name: 'Ada', nested: { field: value } });
+    expect((output.nested as { field: unknown }).field).toBe(value);
+  });
+
+  it('returns the input unchanged when no placeholder satisfies the schema', () => {
+    const input = { name: ' Ada ', count: increment(1) };
+
+    expect(create(z.object({ name, count: z.number().min(100) }), input)).toEqual(input);
+  });
+
+  it('does not reject a write because a refinement fails on placeholder values', () => {
+    const base = z.object({ name, used: z.number(), limit: z.number() }).refine(data => data.used <= data.limit);
+    const input = { name: ' Ada ', used: increment(5), limit: 1 };
+
+    expect(create(base, input)).toEqual(input);
   });
 });

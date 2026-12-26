@@ -1,5 +1,5 @@
 import { safeValidateSchema, SchemaValidationError, validateSchema } from '../schema/standard-schema';
-import { isFieldValueSentinel, serverTimestamp } from '../types/firestore';
+import { isFieldValueSentinel, isTimestampLike, serverTimestamp } from '../types/firestore';
 import type { FieldValueSentinel } from '../types/firestore';
 import { isPlainObject } from '../types/plain-object';
 import type { SchemaSet, StandardSchemaV1 } from '../types/schema';
@@ -43,18 +43,52 @@ export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet
 type SentinelPath = readonly (string | number)[];
 type Sentinel = { readonly path: SentinelPath; readonly value: FieldValueSentinel };
 
-function copyForValidation(value: unknown, path: SentinelPath, sentinels: Sentinel[]): unknown {
+const OMIT = Symbol('omit');
+// Keyed by JSON.stringify(path). OMIT removes the entry from its parent map.
+type Replacements = ReadonlyMap<string, unknown>;
+
+function copyForValidation(value: unknown, path: SentinelPath, sentinels: Sentinel[], replacements?: Replacements): unknown {
   if (path.length > 0 && isFieldValueSentinel(value)) {
     sentinels.push({ path, value });
-    return copyForValidation(value, [], []);
+    const key = JSON.stringify(path);
+    return replacements?.has(key) ? replacements.get(key) : copyForValidation(value, [], []);
   }
   if (value instanceof Date) return new Date(value.getTime());
   if (value instanceof Uint8Array) return new Uint8Array(value);
-  if (Array.isArray(value)) return value.map((entry: unknown, index) => copyForValidation(entry, [...path, index], sentinels));
+  if (Array.isArray(value)) {
+    return value.map((entry: unknown, index) => {
+      const copy = copyForValidation(entry, [...path, index], sentinels, replacements);
+      return copy === OMIT ? undefined : copy;
+    });
+  }
   if (!isPlainObject(value)) return value;
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [
-    key, copyForValidation(entry, [...path, key], sentinels),
-  ]));
+  return Object.fromEntries(Object.entries(value).flatMap(([key, entry]): [string, unknown][] => {
+    const copy = copyForValidation(entry, [...path, key], sentinels, replacements);
+    return copy === OMIT ? [] : [[key, copy]];
+  }));
+}
+
+/** Stand-ins to try, in order, for a sentinel that the schema rejects. */
+function placeholdersFor(sentinel: FieldValueSentinel): readonly unknown[] {
+  switch (sentinel.__odmFieldValue) {
+    case 'increment':
+      return [sentinel.operand, 0];
+    case 'arrayUnion':
+    case 'arrayRemove':
+      return [copyForValidation(sentinel.elements, [], [])];
+    case 'serverTimestamp': {
+      const now = Date.now();
+      const timestamp = {
+        seconds: Math.floor(now / 1000),
+        nanoseconds: 0,
+        toDate: () => new Date(now),
+        toMillis: () => now,
+      };
+      return [timestamp, new Date(now)];
+    }
+    case 'deleteField':
+      return [OMIT];
+  }
 }
 
 function applySchemaOutput(value: unknown): DocumentData {
@@ -75,24 +109,50 @@ function restoreSentinel(output: unknown, path: SentinelPath, value: FieldValueS
   return { ...map, [key]: restoreSentinel(previous, rest, value) };
 }
 
+function isAtOrBelow({ path: issuePath }: StandardSchemaV1.Issue, path: SentinelPath): boolean {
+  return issuePath !== undefined && issuePath.length >= path.length && path.every((key, index) => {
+    const segment = issuePath[index];
+    return key === (typeof segment === 'object' ? segment.key : segment);
+  });
+}
+
+function restoreSentinels(output: unknown, sentinels: readonly Sentinel[]): DocumentData {
+  return applySchemaOutput(sentinels.reduce<unknown>(
+    (current, { path, value }) => restoreSentinel(current, path, value),
+    applySchemaOutput(output),
+  ));
+}
+
 function validateWrite(schema: StandardSchemaV1, data: DocumentData): DocumentData {
   const sentinels: Sentinel[] = [];
   const result = safeValidateSchema(schema, copyForValidation(data, [], sentinels));
-  if (!result.success) {
-    // Standard Schema has no partial output. Ignore issues only at transform fields.
-    const issues = result.issues.filter(({ path: issuePath }) => !sentinels.some(({ path }) =>
-      issuePath !== undefined && issuePath.length >= path.length && path.every((key, index) => {
-        const segment = issuePath[index];
-        return key === (typeof segment === 'object' ? segment.key : segment);
-      }),
-    ));
-    if (issues.length > 0 || sentinels.length === 0) throw new SchemaValidationError(issues);
-    return data;
+  if (result.success) return restoreSentinels(result.value, sentinels);
+
+  const nonSentinelIssues = result.issues.filter(issue => !sentinels.some(({ path }) => isAtOrBelow(issue, path)));
+  if (nonSentinelIssues.length > 0 || sentinels.length === 0) {
+    throw new SchemaValidationError(nonSentinelIssues.length > 0 ? nonSentinelIssues : result.issues);
   }
-  return applySchemaOutput(sentinels.reduce<unknown>(
-    (output, { path, value }) => restoreSentinel(output, path, value),
-    applySchemaOutput(result.value),
-  ));
+
+  // Standard Schema has no partial output, so retry with placeholders to keep the other fields' transforms.
+  const attempts = sentinels.map(({ path, value }) => ({
+    path, key: JSON.stringify(path), candidates: placeholdersFor(value), next: 0,
+  }));
+  const replacements = new Map<string, unknown>();
+  let issues = result.issues;
+  for (;;) {
+    let advanced = false;
+    for (const attempt of attempts) {
+      if (attempt.next < attempt.candidates.length && issues.some(issue => isAtOrBelow(issue, attempt.path))) {
+        replacements.set(attempt.key, attempt.candidates[attempt.next++]);
+        advanced = true;
+      }
+    }
+    // Placeholders are not the stored values, so a remaining failure cannot justify rejecting the write.
+    if (!advanced) return data;
+    const retry = safeValidateSchema(schema, copyForValidation(data, [], [], replacements));
+    if (retry.success) return restoreSentinels(retry.value, sentinels);
+    issues = retry.issues;
+  }
 }
 
 export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
@@ -165,10 +225,17 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     return schema && this.options.validateOnWrite !== false ? validateWrite(schema, data) : data;
   }
 
-  private stripUpdateFields(data: DocumentData): DocumentData {
-    return Object.fromEntries(Object.entries(data).filter(([key]) =>
-      !this.excludedFields.some(field => key === field || key.startsWith(`${field}.`)),
-    ));
+  private stripUpdateFields(data: DocumentData, prefix = ''): DocumentData {
+    return Object.fromEntries(Object.entries(data).flatMap(([key, value]): [string, unknown][] => {
+      const path = `${prefix}${key}`;
+      if (this.excludedFields.some(field => path === field || path.startsWith(`${field}.`))) return [];
+      // Sentinels and timestamps can be plain objects, but they are values rather than maps.
+      if (!isPlainObject(value) || isFieldValueSentinel(value) || isTimestampLike(value)) return [[key, value]];
+      const nested = this.stripUpdateFields(value, `${path}.`);
+      // Writing {} would overwrite the stored map, so drop a parent that stripping emptied.
+      const emptied = Object.keys(value).length > 0 && Object.keys(nested).length === 0;
+      return emptied ? [] : [[key, nested]];
+    }));
   }
 
   private updatedAt(): DocumentData {

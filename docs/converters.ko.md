@@ -105,7 +105,9 @@ const Post = defineModel({
 `immutableFields`(기본값 `['id', 'createdAt']`)와 `ignoreAttributesAtUpdate`(기본값 `[]`)는 똑같이 동작한다. 일치하는 key를 `set`과 `update` 데이터에서 조용히 제거한다. `create`에는 영향이 없다.
 
 - **`immutableFields`를 넘기면 기본값을 대체한다.** `createdAt`을 계속 보호하려면 `'createdAt'`을 다시 적는다. `id`는 항상 제거한다.
-- 최상위 key가 보호 이름과 **같거나** `<name>.`으로 **시작하면** 제거한다.
+- 필드의 점 경로가 보호 이름과 **같거나** `<name>.`으로 **시작하면** 제거한다. dot-notation key(`'profile.email'`)로 쓰든 일반 객체로 중첩(`{ profile: { email } }`)하든 경로는 같다.
+- 일반 객체 내부만 확인한다. 배열, `Date`, `Uint8Array`, 타임스탬프, `FieldValue` sentinel은 값으로 취급해 들어가지 않는다.
+- 제거한 결과 비게 된 부모 객체는 `{}`로 기록되지 않도록 함께 생략한다. 직접 넘긴 빈 객체는 유지한다.
 
 `immutableFields: ['createdAt', 'profile.email']`일 때:
 
@@ -114,9 +116,13 @@ const Post = defineModel({
 | `{ 'profile.email': 'x' }` | 제거 |
 | `{ 'profile.email.domain': 'x' }` | 제거 |
 | `{ 'profile.name': 'x' }` | 유지 |
-| `{ profile: { email: 'x' } }` | **유지** — 중첩 객체 내부는 확인하지 않음 |
+| `{ profile: { email: 'x', name: 'Ada' } }` | `email`만 제거 |
+| `{ profile: { email: 'x' } }` | 제거 — 비게 된 `profile`도 생략 |
 
 `'profile'`을 보호하면 `profile`과 모든 `profile.*` key를 제거한다. 이 기능은 클라이언트 편의 장치이지 보안 경계가 아니다. 불변성은 Firestore Security Rules로 강제한다.
+
+> [!WARNING]
+> 제거는 payload를 바꿀 뿐, Firestore의 쓰기 방식은 바꾸지 않는다. 중첩 객체를 넘긴 `update()`는 **해당 map 전체를 교체**하므로 `update({ profile: { name: 'Ada' } })`는 저장된 `profile.email`도 삭제한다. 유지하려면 dot-notation key(`'profile.name'`)나 merge `set`을 사용한다. merge가 아닌 `set`은 문서 전체를 교체한다.
 
 ## 타임스탬프
 
@@ -147,14 +153,26 @@ defineModel({
 `number`를 기대하는 스키마는 `increment(1)`을 거부한다. 그래서 `create`와 merge가 아닌 `set`에서 파이프라인은 다음과 같이 처리한다.
 
 1. 입력을 복사하면서 각 sentinel을 일반 객체 복사본으로 바꾸고 경로를 기록한다.
-2. 복사본을 검증한다.
-3. **성공하면** 원래 sentinel을 스키마 출력에 다시 넣는다.
-4. **실패하면** sentinel 경로와 그 하위의 issue는 무시한다. 남은 issue가 있으면 `SchemaValidationError`를 던진다. 남은 것이 없으면 **원래 입력**을 기록한다.
+2. 복사본을 검증한다. **성공하면** 원래 sentinel을 스키마 출력에 다시 넣는다.
+3. **실패했고** sentinel 경로 밖의 issue가 있으면 `SchemaValidationError`를 던진다.
+4. 모든 issue가 sentinel 경로나 그 하위에 있으면, 거부된 sentinel을 placeholder로 바꿔 다시 검증한다.
+
+   | Sentinel | Placeholder |
+   | --- | --- |
+   | `increment(n)` | `n`, 실패하면 `0` |
+   | `arrayUnion(...items)`, `arrayRemove(...items)` | `[...items]` |
+   | `serverTimestamp()` | timestamp 형태의 객체, 실패하면 `Date` |
+   | `deleteField()` | 해당 key를 제외 |
+
+   성공하면 원래 sentinel을 다시 넣는다. 따라서 다른 필드의 transform, 기본값, coercion이 유지된다.
+5. 어떤 placeholder도 스키마를 통과하지 못하면 **원래 입력**을 기록한다.
 
 > [!IMPORTANT]
-> 4번의 경우 Standard Schema는 부분 출력을 주지 않는다. 따라서 transform, 기본값, coercion, 알 수 없는 key 제거가 **어느 필드에도 적용되지 않으며**, 객체 수준 refinement는 실행되지 않았을 수 있다.
+> 5번의 경우(예: `min(100)` 필드에 `increment(1)`) transform, 기본값, coercion, 알 수 없는 key 제거가 **어느 필드에도 적용되지 않는다**. placeholder 값에서만 실패하는 객체 수준 refinement도 여기에 해당하며, 쓰기를 거부하지 않는다.
+>
+> placeholder는 Firestore에 저장될 값이 아니므로, sentinel의 결과값에는 스키마 제약이 강제되지 않는다.
 
-예를 들어 `{ name: z.string().trim(), seenAt: z.date() }`에 `{ name: ' Ada ', seenAt: serverTimestamp() }`를 쓰면 이름이 trim되지 않은 채 저장된다. transform을 유지하려면 스키마가 sentinel을 허용하게 한다.
+placeholder에 의존하지 않으려면 스키마가 sentinel을 허용하게 한다.
 
 ```ts
 import { z } from 'zod';
