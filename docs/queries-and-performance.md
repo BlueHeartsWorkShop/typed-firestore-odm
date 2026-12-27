@@ -2,7 +2,7 @@
 
 # Queries and Performance
 
-An operational flight manual for Firestore read/write cost control, index compliance, cursor pagination, bulk ingestion, and converter hotpath tuning in `typed-firestore-odm`.
+A production guide to Firestore read/write cost control, index compliance, cursor pagination, bulk ingestion, and converter hotpath tuning in `typed-firestore-odm`.
 
 Related: [API reference](./api.md) · [Adapters](./adapters.md) · [Converters](./converters.md) · [Schemas and migrations](./schemas-and-migrations.md) · [Transactions and errors](./transactions-and-errors.md) · [Testing](./testing.md)
 

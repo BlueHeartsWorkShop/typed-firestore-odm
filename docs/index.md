@@ -38,7 +38,7 @@ features:
     link: /queries-and-performance
     linkText: Queries & Performance
   - icon: 📘
-    title: Aviation-Manual Documentation
+    title: Production-Grade Documentation
     details: Bilingual English and Korean production manuals covering composite indexes, RPC/billing costs, concurrency traps, error recovery, and Emulator verification matrices.
     link: /transactions-and-errors
     linkText: Transactions & Errors

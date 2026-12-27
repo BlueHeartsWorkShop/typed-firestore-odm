@@ -38,7 +38,7 @@ features:
     link: /ko/queries-and-performance
     linkText: 쿼리와 성능
   - icon: 📘
-    title: 항공 매뉴얼급 프로덕션 문서
+    title: 프로덕션 운영 문서
     details: 복합 색인, RPC·과금 비용, 동시성 함정, 에러 복구, 에뮬레이터 검증 매트릭스까지 한·영 이중 언어 매뉴얼로 정리했습니다.
     link: /ko/transactions-and-errors
     linkText: 트랜잭션과 에러

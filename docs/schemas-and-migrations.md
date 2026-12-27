@@ -542,7 +542,7 @@ if (batch.length > 0) {
 
 ---
 
-## 8. Pre-flight schema design checklist
+## 8. Schema design checklist
 
 Before shipping a new or modified model:
 
