@@ -84,12 +84,24 @@ type guard는 동기 검증을 실행하며, 스키마가 비동기이면 `Error
 | --- | --- |
 | `doc(id?)` | `Document`. 생략하면 ID를 생성 |
 | `create(data, id?)` | `Promise<Document>`. 문서가 있으면 실패 |
-| `getAll()` | `Promise<readonly ModelGetData[]>` |
+| `getMany(ids, options?)` | `Promise<readonly (ModelGetData \| undefined)[]>`. 입력 순서 유지 |
+| `getAll(options?)` | `Promise<readonly ModelGetData[]>` |
 | `query()` | `TypedQuery` |
 | `where(field, op, value)` | `TypedQuery` |
 | `orderBy(field, direction?)` | `TypedQuery` |
+| `select(...fields)` | 필드 프로젝션을 적용한 `TypedQuery` |
 | `limit(count)` | `TypedQuery` |
+| `aggregate(spec)` / `count()` / `sum(field)` / `average(field)` | 서버 집계 결과 |
+| `paginate(options)` | `Promise<PageResult<ModelGetData>>` |
+| `stream(options?)` | `AsyncGenerator<ModelGetData>` |
+| `bulkCreate(items, options?)` | `Promise<readonly Document[]>`. 자동 청킹 배치 |
+| `bulkUpdate(items, options?)` | `Promise<void>`. 자동 청킹 배치 |
+| `bulkDelete(ids, options?)` | `Promise<void>`. 자동 청킹 배치 |
 | `archiveCollection()` | 형제 `ArchiveCollection` |
+
+`ReadOptions`: `{ validate?: boolean }`.
+`BulkWriteOptions`: `{ chunkSize?: number; concurrency?: number }` (`chunkSize` 기본값 `500`, 최대 `500`, `concurrency` 기본값 `1`).
+`BulkCreateItem`: `{ id?: string; data: ModelCreateInput }`. `BulkUpdateItem`: `{ id: string; data: ModelUpdateInput }`.
 
 ### `TypedQuery`
 
@@ -99,21 +111,32 @@ type guard는 동기 검증을 실행하며, 스키마가 비동기이면 `Error
 | --- | --- |
 | `where(field, op, value)` | `op`: `< <= == != >= > array-contains in array-contains-any not-in` |
 | `orderBy(field, direction?)` | `'asc'` 또는 `'desc'` |
+| `select(...fields)` | 필드 프로젝션. 명시하지 않으면 `validate` 기본값은 `false` |
 | `limit(count)` / `limitToLast(count)` | `limitToLast`는 `orderBy` 필요 |
 | `startAt(...values)` / `startAfter(...values)` | snapshot이 아닌 cursor 값 |
 | `endAt(...values)` / `endBefore(...values)` | snapshot이 아닌 cursor 값 |
 
 | 종결 메서드 | 반환 |
 | --- | --- |
-| `get()` | 변환·검증한 결과 |
+| `get(options?)` | 변환·검증한 결과 |
 | `getRaw()` | 저장된 데이터. `id` 없음 |
-| `first()` | 첫 번째 변환 결과 또는 `undefined`. limit이 없으면 `limit(1)` 추가 |
+| `first(options?)` | 첫 번째 변환 결과 또는 `undefined`. limit이 없으면 `limit(1)` 추가 |
+| `aggregate(spec)` | `Promise<AggregateResult<TSpec>>` |
+| `count()` | `Promise<number>` |
+| `sum(field)` | `Promise<number>` |
+| `average(field)` | `Promise<number \| null>` |
+| `paginate(options)` | `{ items, nextCursor, hasMore }` |
+| `stream(options?)` | `pageSize`(기본값 `100`) 단위로 순회하는 `AsyncGenerator<ModelGetData>` |
+
+`PaginateOptions`: `{ pageSize: number; cursor?: readonly unknown[]; validate?: boolean }`.
+`StreamOptions`: `{ pageSize?: number; validate?: boolean }`.
+`AggregateSpec`: 결과 key를 `{ type: 'count' } | { type: 'sum'; field: string } | { type: 'average'; field: string }`에 매핑하는 객체.
 
 `field`는 일반 문자열이며 타입 검사를 하지 않는다. `'__name__'`은 문서 ID를 뜻한다. 문서 하나라도 검증에 실패하면 `get()`은 쿼리 전체에 대해 예외를 던진다.
 
 ### `CollectionGroup`
 
-`collectionId`(`model.name`과 같음), `model`, `adapter`. 메서드는 `query()`, `where()`, `orderBy()`, `limit()`, `getAll()`이다. `limitToLast`와 cursor는 `query()`를 거쳐 사용한다.
+`collectionId`(`model.name`과 같음), `model`, `adapter`. 메서드는 `query()`, `where()`, `orderBy()`, `select()`, `limit()`, `getAll(options?)`, `aggregate(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`이다. `limitToLast`와 cursor는 `query()`를 거쳐 사용한다.
 
 ### `Document`
 
@@ -121,9 +144,9 @@ type guard는 동기 검증을 실행하며, 스키마가 비동기이면 `Error
 
 | 메서드 | 동작 |
 | --- | --- |
-| `get()` | 변환한 데이터 또는 `undefined` |
+| `get(options?)` | 변환한 데이터 또는 `undefined` |
 | `getRaw()` | 저장된 데이터 또는 `undefined` |
-| `getOrThrow()` | 변환한 데이터. 없으면 `DocumentNotFoundError` |
+| `getOrThrow(options?)` | 변환한 데이터. 없으면 `DocumentNotFoundError` |
 | `exists()` | `boolean` |
 | `create(data)` | 생성. 문서가 있으면 실패 |
 | `set(data)` | 덮어쓰기 |
@@ -183,7 +206,7 @@ const transaction: { run: typeof runTypedTransaction; batch: typeof createTypedB
 | `set(doc, data, options?)` | ✓ | ✓ |
 | `update(doc, data)` | ✓ | ✓ |
 | `delete(doc)` | ✓ | ✓ |
-| `get(doc)` / `getRaw(doc)` | ✓ | |
+| `get(doc, options?)` / `getRaw(doc)` | ✓ | |
 | `archive(doc, archiveCollection?)` | ✓ | |
 | `commit()` | | ✓ |
 
@@ -209,7 +232,7 @@ await batch.commit();
 class ConverterPipeline<TSchemas> {
   constructor(options?: ConverterPipelineOptions<TSchemas>);
   fromFirestoreRaw(data: Data): Data;
-  fromFirestoreGet(data: Data, context: ReadContext): Data;
+  fromFirestoreGet(data: Data, context: ReadContext, options?: { validate?: boolean }): Data;
   toFirestoreCreate(data: Data, context: WriteContext): Data;
   toFirestoreSet(data: Data, context: WriteContext, options?: { merge?: boolean }): Data;
   toFirestoreUpdate(data: Data, context: WriteContext): Data;

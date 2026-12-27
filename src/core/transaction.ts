@@ -1,6 +1,7 @@
 import type { AdapterBatch, AdapterTransaction, FirestoreAdapter, SetOptions } from '../adapters/types';
 import type { ArchiveCollection } from './archive-collection';
 import { readModel, readRaw, writeData } from './conversion';
+import type { ReadOptions } from './conversion';
 import { DocumentNotFoundError } from './document';
 import type { Document } from './document';
 import type { AnyModel, ModelCreateInput, ModelGetData, ModelSetInput, ModelUpdateInput } from './model';
@@ -46,9 +47,9 @@ export class TypedTransaction extends TypedWrites {
     super(adapter, tx);
   }
 
-  async get<M extends AnyModel>(doc: Document<M>): Promise<ModelGetData<M> | undefined> {
+  async get<M extends AnyModel>(doc: Document<M>, options?: ReadOptions): Promise<ModelGetData<M> | undefined> {
     this.requireSameAdapter(doc);
-    return readModel(doc.model, await this.tx.get(doc.path));
+    return readModel(doc.model, await this.tx.get(doc.path), options);
   }
 
   async getRaw(doc: Document<AnyModel>): Promise<Record<string, unknown> | undefined> {

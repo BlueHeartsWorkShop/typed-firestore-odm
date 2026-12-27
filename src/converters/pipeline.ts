@@ -123,7 +123,30 @@ function restoreSentinels(output: unknown, sentinels: readonly Sentinel[]): Docu
   ));
 }
 
+function containsSentinel(value: unknown): boolean {
+  if (isFieldValueSentinel(value)) return true;
+  if (value instanceof Date || value instanceof Uint8Array || isTimestampLike(value)) return false;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (containsSentinel(value[i])) return true;
+    }
+    return false;
+  }
+  if (!isPlainObject(value)) return false;
+  const keys = Object.keys(value);
+  for (let i = 0; i < keys.length; i++) {
+    if (containsSentinel(value[keys[i]!])) return true;
+  }
+  return false;
+}
+
 function validateWrite(schema: StandardSchemaV1, data: DocumentData): DocumentData {
+  if (!containsSentinel(data)) {
+    const result = safeValidateSchema(schema, data);
+    if (!result.success) throw new SchemaValidationError(result.issues);
+    return applySchemaOutput(result.value);
+  }
+
   const sentinels: Sentinel[] = [];
   const result = safeValidateSchema(schema, copyForValidation(data, [], sentinels));
   if (result.success) return restoreSentinels(result.value, sentinels);
@@ -156,14 +179,31 @@ function validateWrite(schema: StandardSchemaV1, data: DocumentData): DocumentDa
 }
 
 export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
-  private readonly excludedFields: readonly string[];
+  private readonly excludedSet: ReadonlySet<string>;
+  private readonly hasNestedExclusions: boolean;
+  private readonly nestedPrefixes: ReadonlySet<string>;
   private readonly createdAtField: string;
   private readonly updatedAtField: string;
   private readonly archivedAtField: string;
 
   constructor(private readonly options: ConverterPipelineOptions<TSchemas> = {}) {
     const { timestamps, immutableFields = ['id', 'createdAt'], ignoreAttributesAtUpdate = [] } = options;
-    this.excludedFields = ['id', ...immutableFields, ...ignoreAttributesAtUpdate];
+    const excludedSet = new Set(['id', ...immutableFields, ...ignoreAttributesAtUpdate]);
+    const nestedPrefixes = new Set<string>();
+    let hasNestedExclusions = false;
+    for (const field of excludedSet) {
+      let dot = field.indexOf('.');
+      if (dot !== -1) {
+        hasNestedExclusions = true;
+        while (dot !== -1) {
+          nestedPrefixes.add(field.slice(0, dot));
+          dot = field.indexOf('.', dot + 1);
+        }
+      }
+    }
+    this.excludedSet = excludedSet;
+    this.hasNestedExclusions = hasNestedExclusions;
+    this.nestedPrefixes = nestedPrefixes;
     this.createdAtField = timestamps?.createdAtField ?? 'createdAt';
     this.updatedAtField = timestamps?.updatedAtField ?? 'updatedAt';
     this.archivedAtField = timestamps?.archivedAtField ?? 'archivedAt';
@@ -173,11 +213,16 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     return data;
   }
 
-  fromFirestoreGet(data: DocumentData, context: ReadContext): DocumentData {
+  fromFirestoreGet(
+    data: DocumentData,
+    context: ReadContext,
+    options?: { readonly validate?: boolean | undefined },
+  ): DocumentData {
     const initial = this.options.injectId === false ? { ...data } : { ...data, id: context.id };
     const filtered = this.options.readFilters?.reduce((value, filter) => filter(value, context), initial) ?? initial;
     const schema = this.options.schemas?.get ?? this.options.schemas?.base;
-    return schema && this.options.validateOnGet !== false
+    const shouldValidate = options?.validate ?? (this.options.validateOnGet !== false);
+    return schema && shouldValidate
       ? applySchemaOutput(validateSchema(schema, filtered))
       : filtered;
   }
@@ -225,17 +270,57 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     return schema && this.options.validateOnWrite !== false ? validateWrite(schema, data) : data;
   }
 
+  private isExcludedPath(path: string): boolean {
+    if (this.excludedSet.has(path)) return true;
+    let dot = path.indexOf('.');
+    while (dot !== -1) {
+      if (this.excludedSet.has(path.slice(0, dot))) return true;
+      dot = path.indexOf('.', dot + 1);
+    }
+    return false;
+  }
+
   private stripUpdateFields(data: DocumentData, prefix = ''): DocumentData {
-    return Object.fromEntries(Object.entries(data).flatMap(([key, value]): [string, unknown][] => {
-      const path = `${prefix}${key}`;
-      if (this.excludedFields.some(field => path === field || path.startsWith(`${field}.`))) return [];
+    if (!this.hasNestedExclusions) {
+      const keys = Object.keys(data);
+      let result: DocumentData | undefined;
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i]!;
+        if (this.isExcludedPath(key)) {
+          if (result === undefined) {
+            result = {};
+            for (let j = 0; j < i; j++) {
+              const prevKey = keys[j]!;
+              result[prevKey] = data[prevKey];
+            }
+          }
+          continue;
+        }
+        if (result !== undefined) {
+          result[key] = data[key];
+        }
+      }
+      return result ?? data;
+    }
+
+    const keys = Object.keys(data);
+    const result: DocumentData = {};
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      const path = prefix ? `${prefix}${key}` : key;
+      if (this.isExcludedPath(path)) continue;
+      const value = data[key];
       // Sentinels and timestamps can be plain objects, but they are values rather than maps.
-      if (!isPlainObject(value) || isFieldValueSentinel(value) || isTimestampLike(value)) return [[key, value]];
+      if (!isPlainObject(value) || isFieldValueSentinel(value) || isTimestampLike(value) || !this.nestedPrefixes.has(path)) {
+        result[key] = value;
+        continue;
+      }
       const nested = this.stripUpdateFields(value, `${path}.`);
       // Writing {} would overwrite the stored map, so drop a parent that stripping emptied.
-      const emptied = Object.keys(value).length > 0 && Object.keys(nested).length === 0;
-      return emptied ? [] : [[key, nested]];
-    }));
+      if (Object.keys(value).length > 0 && Object.keys(nested).length === 0) continue;
+      result[key] = nested;
+    }
+    return result;
   }
 
   private updatedAt(): DocumentData {

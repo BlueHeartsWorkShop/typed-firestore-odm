@@ -1,7 +1,9 @@
-import { FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { AggregateField, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import type { DocumentReference, DocumentSnapshot, Firestore, Query, SetOptions } from 'firebase-admin/firestore';
 import { createEncoder, normalizeSetOptions } from './shared';
-import type { AdapterTransaction, DocumentSnapshotLike, FirestoreAdapter, QueryConstraintSpec } from './types';
+import type {
+  AdapterTransaction, AggregateResult, AggregateSpec, DocumentSnapshotLike, FirestoreAdapter, QueryConstraintSpec,
+} from './types';
 
 const { encodeValue, encodeData } = createEncoder({
   serverTimestamp: () => FieldValue.serverTimestamp(),
@@ -34,11 +36,30 @@ function applyConstraint(query: Query, constraint: QueryConstraintSpec): Query {
     case 'startAfter': return query.startAfter(...constraint.values.map(encodeValue));
     case 'endAt': return query.endAt(...constraint.values.map(encodeValue));
     case 'endBefore': return query.endBefore(...constraint.values.map(encodeValue));
+    case 'select': return query.select(...constraint.fields);
   }
 }
 
 async function getQuery(query: Query, constraints: readonly QueryConstraintSpec[]) {
   return (await constraints.reduce(applyConstraint, query).get()).docs.map(snapshotOf);
+}
+
+async function aggregateQuery<TSpec extends AggregateSpec>(
+  base: Query,
+  spec: TSpec,
+  constraints: readonly QueryConstraintSpec[],
+): Promise<AggregateResult<TSpec>> {
+  const query = constraints.filter(constraint => constraint.type !== 'select').reduce(applyConstraint, base);
+  const aggSpec: Record<string, AggregateField<number | null>> = {};
+  for (const [key, entry] of Object.entries(spec)) {
+    switch (entry.type) {
+      case 'count': aggSpec[key] = AggregateField.count(); break;
+      case 'sum': aggSpec[key] = AggregateField.sum(entry.field); break;
+      case 'average': aggSpec[key] = AggregateField.average(entry.field); break;
+    }
+  }
+  const snapshot = await query.aggregate(aggSpec).get();
+  return snapshot.data() as AggregateResult<TSpec>;
 }
 
 interface WriteTarget {
@@ -62,12 +83,19 @@ export function createAdminAdapter(db: Firestore): FirestoreAdapter {
     kind: 'admin',
     generateId: (path = '_') => db.collection(path).doc().id,
     getDocument: async path => snapshotOf(await db.doc(path).get()),
+    async getDocuments(paths) {
+      if (paths.length === 0) return [];
+      const snaps = await db.getAll(...paths.map(path => db.doc(path)));
+      return snaps.map(snapshotOf);
+    },
     async createDocument(path, data) { await db.doc(path).create(encodeData(data)); },
     async setDocument(path, data, options) { await db.doc(path).set(encodeData(data), normalizeSetOptions(options)); },
     async updateDocument(path, data) { await db.doc(path).update(encodeData(data)); },
     async deleteDocument(path) { await db.doc(path).delete(); },
     queryCollection: (path, constraints = []) => getQuery(db.collection(path), constraints),
     queryCollectionGroup: (id, constraints = []) => getQuery(db.collectionGroup(id), constraints),
+    aggregateCollection: (path, spec, constraints = []) => aggregateQuery(db.collection(path), spec, constraints),
+    aggregateCollectionGroup: (id, spec, constraints = []) => aggregateQuery(db.collectionGroup(id), spec, constraints),
     createBatch() {
       const batch = db.batch();
       return { ...wrapWrites(batch), async commit() { await batch.commit(); } };

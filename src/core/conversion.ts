@@ -13,18 +13,26 @@ export function siblingCollectionPath(path: string, name: string): string {
   return [...splitPath(path).slice(0, -1), name].join('/');
 }
 
+export interface ReadOptions {
+  readonly validate?: boolean | undefined;
+}
+
 export function readRaw(model: AnyModel, snapshot: DocumentSnapshotLike): Record<string, unknown> | undefined {
   const data = snapshot.exists ? snapshot.data() : undefined;
   return data === undefined ? undefined : model.pipeline.fromFirestoreRaw(data);
 }
 
-export function readModel<M extends AnyModel>(model: M, snapshot: DocumentSnapshotLike): ModelGetData<M> | undefined {
+export function readModel<M extends AnyModel>(
+  model: M,
+  snapshot: DocumentSnapshotLike,
+  options?: ReadOptions,
+): ModelGetData<M> | undefined {
   const data = readRaw(model, snapshot);
   if (data === undefined) return undefined;
 
   const { id, path } = snapshot;
   const parentId = getParentDocumentId(getParentCollectionPath(path) ?? '');
-  return model.pipeline.fromFirestoreGet(data, { id, path, parentId }) as ModelGetData<M>;
+  return model.pipeline.fromFirestoreGet(data, { id, path, parentId }, options) as ModelGetData<M>;
 }
 
 type WriteReference = {

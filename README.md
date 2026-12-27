@@ -1,7 +1,7 @@
 # typed-firestore-odm
 
 [![npm version](https://img.shields.io/npm/v/typed-firestore-odm.svg)](https://www.npmjs.com/package/typed-firestore-odm)
-[![CI](https://github.com/blueheart0/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/blueheart0/typed-firestore-odm/actions/workflows/ci.yml)
+[![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 [한국어](./README.ko.md) · [API Reference](./docs/api.md) · [Architecture](./docs/architecture.md) · [Converters](./docs/converters.md) · [Adapters](./docs/adapters.md) · [Releasing](./docs/releasing.md)
@@ -234,6 +234,72 @@ await batch.commit();
 
 Every document in a transaction or batch must use the same adapter instance.
 
+## Performance & I/O Features
+
+```ts
+// Skip schema validation on trusted reads
+const fast = await users.doc('ada').get({ validate: false });
+const allFast = await users.getAll({ validate: false });
+
+// Batch document reads (Admin: db.getAll, Web: 30-ID `in` query chunks)
+const fetched = await users.getMany(['ada', 'grace', 'missing']); // [User, User, undefined]
+
+// Server-side aggregations (avoids downloading full documents)
+const total = await users.count();
+const stats = await users.where('score', '>=', 1).aggregate({
+  total: { type: 'count' },
+  sumScore: { type: 'sum', field: 'score' },
+  avgScore: { type: 'average', field: 'score' },
+});
+
+// Auto-chunked bulk writes (up to 500 writes per Firestore batch)
+await users.bulkCreate(items, { chunkSize: 500, concurrency: 2 });
+await users.bulkUpdate([{ id: 'ada', data: { score: increment(1) } }]);
+await users.bulkDelete(['old-id-1', 'old-id-2']);
+
+// Field projection (defaults `validate` to `false` unless overridden)
+const projected = await users.select('name', 'score').get();
+
+// Cursor pagination and async streaming
+const page = await users.orderBy('score', 'desc').paginate({ pageSize: 25 });
+if (page.hasMore) {
+  const next = await users.orderBy('score', 'desc').paginate({ pageSize: 25, cursor: page.nextCursor });
+}
+for await (const user of users.orderBy('score', 'desc').stream({ pageSize: 100 })) {
+  console.log(user.name);
+}
+```
+
+## Performance & Benchmarks
+
+Measured with `pnpm bench` (Vitest v5.1.2, Node.js `v26.15.0`, Apple M6 `arm64`). Benchmarks run **in-memory** against `createMemoryAdapter()` and Zod v4 schemas; network/billing gains on real Firestore (fewer RPCs for `getMany`, server-side `count`/`aggregate`, reduced payload for `select`) are not reflected in memory timings.
+
+### `ConverterPipeline` hot paths
+
+| Benchmark | Ops/sec (hz) | Mean latency |
+| --- | ---: | ---: |
+| `toFirestoreUpdate` — flat exclusions (zero-copy fast path) | 6,742,211 | 0.0002 ms |
+| `toFirestoreUpdate` — nested exclusions (recursive strip) | 959,459 | 0.0011 ms |
+| `toFirestoreCreate` — plain object (zero-copy validation path) | 453,352 | 0.0025 ms |
+| `toFirestoreCreate` — object with `FieldValueSentinel` | 123,762 | 0.0089 ms |
+| `fromFirestoreGet` — `validate: false` | 22,909,170 | < 0.0001 ms |
+| `fromFirestoreGet` — `validate: true` (Zod v4) | 3,274,077 | 0.0003 ms |
+
+### `Collection` I/O (in-memory, 200 seeded docs)
+
+| Benchmark | Ops/sec (hz) | Mean latency |
+| --- | ---: | ---: |
+| `getAll({ validate: false })` | 2,730 | 0.3769 ms |
+| `getAll()` (`validate: true`) | 2,419 | 0.4224 ms |
+| `getMany(100 ids)` | 3,903 | 0.5353 ms |
+| `Promise.all(100 doc().get())` | 1,187 | 1.2288 ms |
+| `count()` | 13,824 | 0.0766 ms |
+| `getAll()` (full read, vs aggregations) | 2,400 | 0.4270 ms |
+| `aggregate({ count, sum, avg })` | 1,776 | 0.5735 ms |
+| `bulkCreate(1_200 items)` (3 chunks of 500) | 120 | 8.4557 ms |
+| `select('name', 'score').get()` | 2,648 | 0.4029 ms |
+| `getAll()` (vs `select`) | 1,516 | 0.6945 ms |
+
 ## Documentation
 
 | Topic | English | 한국어 |
@@ -252,6 +318,7 @@ pnpm install
 pnpm typecheck            # tsc --noEmit
 pnpm build                # ESM + CJS + type declarations
 pnpm test                 # unit tests
+pnpm bench                # Vitest v5 benchmark suite (in-memory)
 pnpm test:emulator:exec   # Firestore Emulator integration tests (requires Java 21)
 pnpm check:release        # version, changelog, bilingual docs, and exports checks
 ```

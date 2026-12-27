@@ -84,12 +84,24 @@ The type guards run synchronous validation and throw an `Error` if the schema is
 | --- | --- |
 | `doc(id?)` | `Document`; generates an ID when omitted |
 | `create(data, id?)` | `Promise<Document>`; fails if the document exists |
-| `getAll()` | `Promise<readonly ModelGetData[]>` |
+| `getMany(ids, options?)` | `Promise<readonly (ModelGetData \| undefined)[]>`; preserves input order |
+| `getAll(options?)` | `Promise<readonly ModelGetData[]>` |
 | `query()` | `TypedQuery` |
 | `where(field, op, value)` | `TypedQuery` |
 | `orderBy(field, direction?)` | `TypedQuery` |
+| `select(...fields)` | `TypedQuery` with field projection |
 | `limit(count)` | `TypedQuery` |
+| `aggregate(spec)` / `count()` / `sum(field)` / `average(field)` | Server-side aggregation results |
+| `paginate(options)` | `Promise<PageResult<ModelGetData>>` |
+| `stream(options?)` | `AsyncGenerator<ModelGetData>` |
+| `bulkCreate(items, options?)` | `Promise<readonly Document[]>`; auto-chunked batches |
+| `bulkUpdate(items, options?)` | `Promise<void>`; auto-chunked batches |
+| `bulkDelete(ids, options?)` | `Promise<void>`; auto-chunked batches |
 | `archiveCollection()` | Sibling `ArchiveCollection` |
+
+`ReadOptions`: `{ validate?: boolean }`.
+`BulkWriteOptions`: `{ chunkSize?: number; concurrency?: number }` (`chunkSize` defaults to `500`, max `500`; `concurrency` defaults to `1`).
+`BulkCreateItem`: `{ id?: string; data: ModelCreateInput }`. `BulkUpdateItem`: `{ id: string; data: ModelUpdateInput }`.
 
 ### `TypedQuery`
 
@@ -99,21 +111,32 @@ Immutable: each builder returns a new query.
 | --- | --- |
 | `where(field, op, value)` | `op`: `< <= == != >= > array-contains in array-contains-any not-in` |
 | `orderBy(field, direction?)` | `'asc'` or `'desc'` |
+| `select(...fields)` | Field projection; defaults `validate` to `false` unless explicitly passed |
 | `limit(count)` / `limitToLast(count)` | `limitToLast` requires `orderBy` |
 | `startAt(...values)` / `startAfter(...values)` | Cursor values, not snapshots |
 | `endAt(...values)` / `endBefore(...values)` | Cursor values, not snapshots |
 
 | Terminal | Returns |
 | --- | --- |
-| `get()` | Converted and validated results |
+| `get(options?)` | Converted and validated results |
 | `getRaw()` | Stored data; no `id` |
-| `first()` | First converted result or `undefined`; adds `limit(1)` if no limit is set |
+| `first(options?)` | First converted result or `undefined`; adds `limit(1)` if no limit is set |
+| `aggregate(spec)` | `Promise<AggregateResult<TSpec>>` |
+| `count()` | `Promise<number>` |
+| `sum(field)` | `Promise<number>` |
+| `average(field)` | `Promise<number \| null>` |
+| `paginate(options)` | `{ items, nextCursor, hasMore }` |
+| `stream(options?)` | `AsyncGenerator<ModelGetData>` iterating pages of `pageSize` (default `100`) |
+
+`PaginateOptions`: `{ pageSize: number; cursor?: readonly unknown[]; validate?: boolean }`.
+`StreamOptions`: `{ pageSize?: number; validate?: boolean }`.
+`AggregateSpec`: record mapping result keys to `{ type: 'count' } | { type: 'sum'; field: string } | { type: 'average'; field: string }`.
 
 `field` is a plain string and is not type-checked. `'__name__'` means the document ID. If any document fails validation, `get()` throws for the whole query.
 
 ### `CollectionGroup`
 
-`collectionId` (equals `model.name`), `model`, `adapter`; methods `query()`, `where()`, `orderBy()`, `limit()`, `getAll()`. Use `query()` to reach `limitToLast` and cursors.
+`collectionId` (equals `model.name`), `model`, `adapter`; methods `query()`, `where()`, `orderBy()`, `select()`, `limit()`, `getAll(options?)`, `aggregate(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`. Use `query()` to reach `limitToLast` and cursors.
 
 ### `Document`
 
@@ -121,9 +144,9 @@ Immutable: each builder returns a new query.
 
 | Method | Behavior |
 | --- | --- |
-| `get()` | Converted data or `undefined` |
+| `get(options?)` | Converted data or `undefined` |
 | `getRaw()` | Stored data or `undefined` |
-| `getOrThrow()` | Converted data; throws `DocumentNotFoundError` |
+| `getOrThrow(options?)` | Converted data; throws `DocumentNotFoundError` |
 | `exists()` | `boolean` |
 | `create(data)` | Create; fails if the document exists |
 | `set(data)` | Overwrite |
@@ -183,7 +206,7 @@ const transaction: { run: typeof runTypedTransaction; batch: typeof createTypedB
 | `set(doc, data, options?)` | ✓ | ✓ |
 | `update(doc, data)` | ✓ | ✓ |
 | `delete(doc)` | ✓ | ✓ |
-| `get(doc)` / `getRaw(doc)` | ✓ | |
+| `get(doc, options?)` / `getRaw(doc)` | ✓ | |
 | `archive(doc, archiveCollection?)` | ✓ | |
 | `commit()` | | ✓ |
 
@@ -209,7 +232,7 @@ await batch.commit();
 class ConverterPipeline<TSchemas> {
   constructor(options?: ConverterPipelineOptions<TSchemas>);
   fromFirestoreRaw(data: Data): Data;
-  fromFirestoreGet(data: Data, context: ReadContext): Data;
+  fromFirestoreGet(data: Data, context: ReadContext, options?: { validate?: boolean }): Data;
   toFirestoreCreate(data: Data, context: WriteContext): Data;
   toFirestoreSet(data: Data, context: WriteContext, options?: { merge?: boolean }): Data;
   toFirestoreUpdate(data: Data, context: WriteContext): Data;

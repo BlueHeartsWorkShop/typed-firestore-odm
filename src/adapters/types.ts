@@ -15,7 +15,18 @@ export type QueryConstraintSpec =
   | { readonly type: 'startAt'; readonly values: readonly unknown[] }
   | { readonly type: 'startAfter'; readonly values: readonly unknown[] }
   | { readonly type: 'endAt'; readonly values: readonly unknown[] }
-  | { readonly type: 'endBefore'; readonly values: readonly unknown[] };
+  | { readonly type: 'endBefore'; readonly values: readonly unknown[] }
+  | { readonly type: 'select'; readonly fields: readonly string[] };
+
+export type AggregateFieldSpec =
+  | { readonly type: 'count' }
+  | { readonly type: 'sum'; readonly field: string }
+  | { readonly type: 'average'; readonly field: string };
+
+export type AggregateSpec = Readonly<Record<string, AggregateFieldSpec>>;
+export type AggregateResult<TSpec extends AggregateSpec = AggregateSpec> = {
+  readonly [K in keyof TSpec]: TSpec[K] extends { readonly type: 'average' } ? number | null : number;
+};
 
 export interface SetOptions {
   readonly merge?: boolean | undefined;
@@ -40,12 +51,23 @@ export interface FirestoreAdapter {
   readonly kind: 'admin' | 'web' | 'memory';
   generateId(collectionPath?: string): string;
   getDocument(path: string): Promise<DocumentSnapshotLike>;
+  getDocuments(paths: readonly string[]): Promise<DocumentSnapshotLike[]>;
   createDocument(path: string, data: DocumentData): Promise<void>;
   setDocument(path: string, data: DocumentData, options?: SetOptions): Promise<void>;
   updateDocument(path: string, data: DocumentData): Promise<void>;
   deleteDocument(path: string): Promise<void>;
   queryCollection(path: string, constraints?: readonly QueryConstraintSpec[]): Promise<DocumentSnapshotLike[]>;
   queryCollectionGroup(collectionId: string, constraints?: readonly QueryConstraintSpec[]): Promise<DocumentSnapshotLike[]>;
+  aggregateCollection<TSpec extends AggregateSpec>(
+    path: string,
+    spec: TSpec,
+    constraints?: readonly QueryConstraintSpec[],
+  ): Promise<AggregateResult<TSpec>>;
+  aggregateCollectionGroup<TSpec extends AggregateSpec>(
+    collectionId: string,
+    spec: TSpec,
+    constraints?: readonly QueryConstraintSpec[],
+  ): Promise<AggregateResult<TSpec>>;
   createBatch(): AdapterBatch;
   runTransaction<T>(callback: (transaction: AdapterTransaction) => T | Promise<T>): Promise<T>;
   encodeValue(value: unknown): unknown;

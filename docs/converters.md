@@ -28,7 +28,7 @@ Returns stored data unchanged. Used by `getRaw()`.
 
 1. Copies the data and sets `id` to the document ID, overriding a stored `id` (skipped with `injectId: false`).
 2. Runs `readFilters` in order.
-3. Validates with `get ?? base` (skipped with `validateOnGet: false`).
+3. Validates with `get ?? base` (skipped with `validateOnGet: false` or per-call `{ validate: false }`).
 
 The result is the schema **output**, so two things follow:
 
@@ -108,6 +108,7 @@ const Post = defineModel({
 - A field is removed if its dotted path **equals** a protected name or **starts with** `<name>.`. The path is the same whether you write a dot-notation key (`'profile.email'`) or nest plain objects (`{ profile: { email } }`).
 - Only plain objects are inspected. Arrays, `Date`, `Uint8Array`, timestamps and `FieldValue` sentinels are left as values.
 - A parent object that stripping leaves empty is omitted, so it is not written as `{}`. An empty object you pass yourself is kept.
+- **Hot-path note:** when no protected field uses dot notation, `stripUpdateFields` scans only top-level keys and returns the input object unchanged (zero-copy) if no excluded key is present.
 
 With `immutableFields: ['createdAt', 'profile.email']`:
 
@@ -150,7 +151,7 @@ Defaults to `'parentalId'`. Set a string to rename it, or `false` to disable it.
 
 ## FieldValue sentinels and validation
 
-A schema expecting `number` would reject `increment(1)`. For `create` and non-merge `set`, the pipeline therefore:
+A schema expecting `number` would reject `increment(1)`. For `create` and non-merge `set`, the pipeline first checks for sentinels with `containsSentinel`; plain objects bypass deep cloning and validate directly. When a sentinel is present, the pipeline:
 
 1. Copies the input, replacing each sentinel with a plain copy of it, and records its path.
 2. Validates the copy. **On success**, it puts the original sentinels back into the schema output.

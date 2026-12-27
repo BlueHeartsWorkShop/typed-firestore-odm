@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `ReadOptions` (`{ validate?: boolean }`) on `Document.get`, `Document.getOrThrow`, `Collection.getAll`, `Collection.getMany`, `CollectionGroup.getAll`, `TypedQuery.get`, `TypedQuery.first`, `TypedQuery.paginate`, `TypedQuery.stream`, `TypedTransaction.get`, and `ConverterPipeline.fromFirestoreGet` to skip schema validation on trusted reads.
+- `Collection.getMany(ids, options?)` backed by adapter `getDocuments(paths)` (`db.getAll` on Admin SDK, chunked `documentId() in [...]` queries of 30 on Web SDK).
+- Server-side aggregations on `TypedQuery`, `Collection`, and `CollectionGroup`: `aggregate(spec)`, `count()`, `sum(field)`, and `average(field)` backed by `aggregateCollection` / `aggregateCollectionGroup`.
+- Bulk write helpers on `Collection`: `bulkCreate`, `bulkUpdate`, and `bulkDelete` with auto-chunking (up to 500 writes per batch) and configurable `chunkSize` / `concurrency`.
+- Field projection with `select(...fields)` on `TypedQuery`, `Collection`, and `CollectionGroup` (defaults `validate` to `false` unless explicitly overridden).
+- Cursor-based pagination (`paginate`) and async iteration (`stream`) on `TypedQuery`, `Collection`, and `CollectionGroup`.
+- Vitest v5 benchmark suite (`pnpm bench`) covering `ConverterPipeline` hot paths and in-memory `Collection` I/O operations.
+
+### Changed
+
+- Hot-path optimizations in `ConverterPipeline`: precomputed flat/nested exclusion lookup and timestamp field names, zero-copy `stripUpdateFields` when no nested exclusions match, and a `containsSentinel` fast path that avoids deep cloning on plain writes.
+- Updated repository metadata and documentation links to `BlueHeartsWorkShop/typed-firestore-odm`.
+
 ## [0.1.0] - 2026-12-27
 
 Initial clean-room release.
@@ -22,5 +37,5 @@ Initial clean-room release.
 - Zod helpers (`typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
-[Unreleased]: https://github.com/blueheart0/typed-firestore-odm/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/blueheart0/typed-firestore-odm/releases/tag/v0.1.0
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases/tag/v0.1.0

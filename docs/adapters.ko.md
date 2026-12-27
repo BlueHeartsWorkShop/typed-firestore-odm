@@ -69,6 +69,9 @@ it('creates a user', async () => {
 | 트랜잭션 쓰기 | SDK 트랜잭션으로 전달 | 버퍼링 후 callback 종료 뒤 적용 | 버퍼링 후 충돌 검사 뒤 적용 |
 | 트랜잭션에서 쓰기 후 읽기 | SDK 오류 | adapter의 `Error` | adapter의 `Error` |
 | `create` 충돌 오류 | Firestore 코드 `6`(`ALREADY_EXISTS`) | `Error: Document already exists: <path>` | `Error: Document already exists: <path>` |
+| `getDocuments(paths)` | 네이티브 `db.getAll(...refs)` | 30개 단위 `where(documentId(), 'in', chunk)` 청크 쿼리 | 메모리 맵 직접 조회 |
+| `select(...fields)` | 네이티브 `query.select(...fields)` | `getDocs` 이후 클라이언트 필드 프로젝션 | 메모리 필드 프로젝션 |
+| 집계(`count`/`sum`/`average`) | 네이티브 `query.aggregate(spec).get()` | 네이티브 `getAggregateFromServer(...)` | 필터된 문서 메모리 스캔 |
 | 오프라인 쓰기 | — | `create`는 불가 | — |
 | Timestamp 클래스 | Admin `Timestamp` | Web `Timestamp` | `MemoryTimestamp` |
 
@@ -91,12 +94,23 @@ interface FirestoreAdapter {
   readonly kind: 'admin' | 'web' | 'memory';
   generateId(collectionPath?: string): string;
   getDocument(path: string): Promise<DocumentSnapshotLike>;
+  getDocuments(paths: readonly string[]): Promise<DocumentSnapshotLike[]>;
   createDocument(path: string, data: Record<string, unknown>): Promise<void>;
   setDocument(path: string, data: Record<string, unknown>, options?: SetOptions): Promise<void>;
   updateDocument(path: string, data: Record<string, unknown>): Promise<void>;
   deleteDocument(path: string): Promise<void>;
   queryCollection(path: string, constraints?: readonly QueryConstraintSpec[]): Promise<DocumentSnapshotLike[]>;
   queryCollectionGroup(collectionId: string, constraints?: readonly QueryConstraintSpec[]): Promise<DocumentSnapshotLike[]>;
+  aggregateCollection<TSpec extends AggregateSpec>(
+    path: string,
+    spec: TSpec,
+    constraints?: readonly QueryConstraintSpec[],
+  ): Promise<AggregateResult<TSpec>>;
+  aggregateCollectionGroup<TSpec extends AggregateSpec>(
+    collectionId: string,
+    spec: TSpec,
+    constraints?: readonly QueryConstraintSpec[],
+  ): Promise<AggregateResult<TSpec>>;
   createBatch(): AdapterBatch;
   runTransaction<T>(callback: (tx: AdapterTransaction) => T | Promise<T>): Promise<T>;
   encodeValue(value: unknown): unknown;

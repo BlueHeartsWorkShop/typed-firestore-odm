@@ -4,6 +4,24 @@
   "description": "Type-safe Firestore ODM with Standard Schema v1, converter pipelines, and Admin/Web SDK adapters.",
   "type": "module",
   "license": "MIT",
+  "keywords": [
+    "firestore",
+    "firebase",
+    "odm",
+    "typescript",
+    "standard-schema",
+    "zod",
+    "valibot",
+    "firebase-admin"
+  ],
+  "homepage": "https://github.com/BlueHeartsWorkShop/typed-firestore-odm#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BlueHeartsWorkShop/typed-firestore-odm.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BlueHeartsWorkShop/typed-firestore-odm/issues"
+  },
   "engines": { "node": ">=20" },
   "sideEffects": false,
   "exports": {
@@ -62,6 +80,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:watch": "vitest tests/unit",
+    "bench": "vitest bench --run tests/bench",
     "test:emulator": "vitest run tests/emulator",
     "test:emulator:exec": "npx --yes firebase-tools emulators:exec --only firestore --project demo-typed-firestore-odm 'pnpm test:emulator'"
   },

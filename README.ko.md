@@ -1,7 +1,7 @@
 # typed-firestore-odm
 
 [![npm version](https://img.shields.io/npm/v/typed-firestore-odm.svg)](https://www.npmjs.com/package/typed-firestore-odm)
-[![CI](https://github.com/blueheart0/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/blueheart0/typed-firestore-odm/actions/workflows/ci.yml)
+[![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 [English](./README.md) · [API Reference](./docs/api.ko.md) · [Architecture](./docs/architecture.ko.md) · [Converters](./docs/converters.ko.md) · [Adapters](./docs/adapters.ko.md) · [Releasing](./docs/releasing.ko.md)
@@ -234,6 +234,72 @@ await batch.commit();
 
 트랜잭션이나 배치에 포함되는 모든 문서는 같은 어댑터 인스턴스를 사용해야 합니다.
 
+## 성능 및 I/O 기능
+
+```ts
+// 신뢰할 수 있는 읽기에서 스키마 검증 생략
+const fast = await users.doc('ada').get({ validate: false });
+const allFast = await users.getAll({ validate: false });
+
+// 문서 일괄 조회 (Admin: db.getAll, Web: 30개 단위 `in` 쿼리 청크)
+const fetched = await users.getMany(['ada', 'grace', 'missing']); // [User, User, undefined]
+
+// 서버 집계 (전체 문서를 내려받지 않고 계산)
+const total = await users.count();
+const stats = await users.where('score', '>=', 1).aggregate({
+  total: { type: 'count' },
+  sumScore: { type: 'sum', field: 'score' },
+  avgScore: { type: 'average', field: 'score' },
+});
+
+// 자동 청킹 벌크 쓰기 (배치당 최대 500건)
+await users.bulkCreate(items, { chunkSize: 500, concurrency: 2 });
+await users.bulkUpdate([{ id: 'ada', data: { score: increment(1) } }]);
+await users.bulkDelete(['old-id-1', 'old-id-2']);
+
+// 필드 프로젝션 (별도 지정이 없으면 `validate: false`가 기본값)
+const projected = await users.select('name', 'score').get();
+
+// 커서 페이지네이션과 비동기 스트림
+const page = await users.orderBy('score', 'desc').paginate({ pageSize: 25 });
+if (page.hasMore) {
+  const next = await users.orderBy('score', 'desc').paginate({ pageSize: 25, cursor: page.nextCursor });
+}
+for await (const user of users.orderBy('score', 'desc').stream({ pageSize: 100 })) {
+  console.log(user.name);
+}
+```
+
+## 성능 및 벤치마크
+
+`pnpm bench`로 측정한 결과입니다(Vitest v5.1.2, Node.js `v26.15.0`, Apple M6 `arm64`). 벤치마크는 `createMemoryAdapter()`와 Zod v4 스키마를 사용한 **인메모리** 측정값이며, 실제 Firestore에서의 네트워크·비용 절감 효과(`getMany` RPC 축소, 서버 `count`/`aggregate`, `select` 페이로드 축소)는 인메모리 수치에 반영되지 않습니다.
+
+### `ConverterPipeline` 핫패스
+
+| 벤치마크 | 처리량 (hz) | 평균 지연 |
+| --- | ---: | ---: |
+| `toFirestoreUpdate` — 평면 제외 필드 (제로카피 패스트패스) | 6,742,211 | 0.0002 ms |
+| `toFirestoreUpdate` — 중첩 제외 필드 (재귀 제거) | 959,459 | 0.0011 ms |
+| `toFirestoreCreate` — 일반 객체 (제로카피 검증 경로) | 453,352 | 0.0025 ms |
+| `toFirestoreCreate` — `FieldValueSentinel` 포함 객체 | 123,762 | 0.0089 ms |
+| `fromFirestoreGet` — `validate: false` | 22,909,170 | < 0.0001 ms |
+| `fromFirestoreGet` — `validate: true` (Zod v4) | 3,274,077 | 0.0003 ms |
+
+### `Collection` I/O (인메모리, 200개 문서 시드)
+
+| 벤치마크 | 처리량 (hz) | 평균 지연 |
+| --- | ---: | ---: |
+| `getAll({ validate: false })` | 2,730 | 0.3769 ms |
+| `getAll()` (`validate: true`) | 2,419 | 0.4224 ms |
+| `getMany(100 ids)` | 3,903 | 0.5353 ms |
+| `Promise.all(100 doc().get())` | 1,187 | 1.2288 ms |
+| `count()` | 13,824 | 0.0766 ms |
+| `getAll()` (전체 읽기, 집계 비교) | 2,400 | 0.4270 ms |
+| `aggregate({ count, sum, avg })` | 1,776 | 0.5735 ms |
+| `bulkCreate(1_200 items)` (500건씩 3청크) | 120 | 8.4557 ms |
+| `select('name', 'score').get()` | 2,648 | 0.4029 ms |
+| `getAll()` (`select` 비교) | 1,516 | 0.6945 ms |
+
 ## 문서
 
 | 주제 | English | 한국어 |
@@ -252,6 +318,7 @@ pnpm install
 pnpm typecheck            # tsc --noEmit
 pnpm build                # ESM + CJS + 타입 선언
 pnpm test                 # 단위 테스트
+pnpm bench                # Vitest v5 벤치마크 스위트 (인메모리)
 pnpm test:emulator:exec   # Firestore Emulator 통합 테스트 (Java 21 필요)
 pnpm check:release        # 버전, 변경 이력, 이중 언어 문서, exports 점검
 ```

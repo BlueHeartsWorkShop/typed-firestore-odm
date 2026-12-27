@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- 신뢰할 수 있는 읽기에서 스키마 검증을 건너뛸 수 있는 `ReadOptions`(`{ validate?: boolean }`) 추가: `Document.get`, `Document.getOrThrow`, `Collection.getAll`, `Collection.getMany`, `CollectionGroup.getAll`, `TypedQuery.get`, `TypedQuery.first`, `TypedQuery.paginate`, `TypedQuery.stream`, `TypedTransaction.get`, `ConverterPipeline.fromFirestoreGet`.
+- 어댑터 `getDocuments(paths)` 기반 `Collection.getMany(ids, options?)` 추가 (Admin SDK는 `db.getAll`, Web SDK는 30개 단위 `documentId() in [...]` 청크 쿼리).
+- `TypedQuery`, `Collection`, `CollectionGroup`에 서버 집계 메서드 추가: `aggregate(spec)`, `count()`, `sum(field)`, `average(field)` (`aggregateCollection` / `aggregateCollectionGroup` 기반).
+- `Collection`에 자동 청킹(배치당 최대 500건) 및 `chunkSize` / `concurrency` 옵션을 지원하는 벌크 쓰기 헬퍼 추가: `bulkCreate`, `bulkUpdate`, `bulkDelete`.
+- `TypedQuery`, `Collection`, `CollectionGroup`에 필드 프로젝션 `select(...fields)` 추가 (명시하지 않으면 `validate` 기본값 `false`).
+- `TypedQuery`, `Collection`, `CollectionGroup`에 커서 기반 페이지네이션(`paginate`)과 비동기 스트림(`stream`) 추가.
+- `ConverterPipeline` 핫패스와 인메모리 `Collection` I/O를 측정하는 Vitest v5 벤치마크 스위트(`pnpm bench`) 추가.
+
+### Changed
+
+- `ConverterPipeline` 핫패스 최적화: 평면/중첩 제외 경로와 타임스탬프 필드명 사전 계산, 중첩 제외가 없는 경우 `stripUpdateFields` 제로카피 처리, 일반 쓰기 객체에서 깊은 복사를 생략하는 `containsSentinel` 패스트패스.
+- 저장소 메타데이터 및 문서 링크를 `BlueHeartsWorkShop/typed-firestore-odm`으로 업데이트.
+
 ## [0.1.0] - 2026-12-27
 
 클린룸 방식으로 새로 작성한 첫 릴리스입니다.
@@ -22,5 +37,5 @@
 - Zod 헬퍼(`typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
-[Unreleased]: https://github.com/blueheart0/typed-firestore-odm/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/blueheart0/typed-firestore-odm/releases/tag/v0.1.0
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases/tag/v0.1.0

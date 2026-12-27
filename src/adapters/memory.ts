@@ -1,9 +1,11 @@
 import { isFieldValueSentinel, isTimestampLike } from '../types/firestore';
 import type { TimestampLike, WhereFilterOp } from '../types/firestore';
 import { isPlainObject } from '../types/plain-object';
-import { queueWrites } from './shared';
+import { getFieldByPath, projectFields, queueWrites } from './shared';
 import type { Write } from './shared';
-import type { DocumentSnapshotLike, FirestoreAdapter, QueryConstraintSpec } from './types';
+import type {
+  AggregateResult, AggregateSpec, DocumentSnapshotLike, FirestoreAdapter, QueryConstraintSpec,
+} from './types';
 
 type DocumentData = Record<string, unknown>;
 type Store = Map<string, DocumentData>;
@@ -47,10 +49,6 @@ function cloneData(data: DocumentData): DocumentData {
 
 function ownValue(data: unknown, key: string): unknown {
   return isPlainObject(data) && Object.hasOwn(data, key) ? data[key] : undefined;
-}
-
-function getField(data: DocumentData, field: string): unknown {
-  return field.split('.').reduce<unknown>(ownValue, data);
 }
 
 function setOwnValue(data: DocumentData, key: string, value: unknown): void {
@@ -132,9 +130,9 @@ function applyWrite(store: Store, write: Write, now: MemoryTimestamp): void {
       }
       const merged = cloneData(previous ?? {});
       for (const field of fields) {
-        const value = getField(write.data, field);
+        const value = getFieldByPath(write.data, field);
         if (value === undefined) throw new Error(`Missing merge field: ${field}`);
-        setField(merged, field, resolveValue(value, getField(previous ?? {}, field), now));
+        setField(merged, field, resolveValue(value, getFieldByPath(previous ?? {}, field), now));
       }
       store.set(path, merged);
       return;
@@ -143,7 +141,7 @@ function applyWrite(store: Store, write: Write, now: MemoryTimestamp): void {
       if (previous === undefined) throw new Error(`Document does not exist: ${path}`);
       const updated = cloneData(previous);
       for (const [field, value] of Object.entries(write.data)) {
-        setField(updated, field, resolveValue(value, getField(previous, field), now));
+        setField(updated, field, resolveValue(value, getFieldByPath(previous, field), now));
       }
       store.set(path, updated);
       return;
@@ -254,7 +252,7 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
   const scopeParts = scope.split('/');
   const docKey = (path: string) => group ? path : path.slice(path.lastIndexOf('/') + 1);
   const valueAt = ([path, data]: [string, DocumentData], field: string) =>
-    field === '__name__' ? docKey(path) : getField(data, field);
+    field === '__name__' ? docKey(path) : getFieldByPath(data, field);
 
   let rows = [...store].filter(row => {
     const parts = row[0].split('/');
@@ -293,7 +291,51 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
     if (limit.type === 'limitToLast' && explicitOrder.length === 0) throw new Error('limitToLast requires orderBy');
     rows = limit.type === 'limit' ? rows.slice(0, limit.count) : rows.slice(Math.max(0, rows.length - limit.count));
   }
-  return rows.map(([path, data]) => snapshot(path, data));
+  const selects = constraints.filter(spec => spec.type === 'select');
+  const selectFields = selects.flatMap(spec => spec.fields);
+  return rows.map(([path, data]) => snapshot(path, selects.length > 0 ? projectFields(data, selectFields) : data));
+}
+
+function computeAggregate<TSpec extends AggregateSpec>(
+  store: Store,
+  spec: TSpec,
+  constraints: readonly QueryConstraintSpec[],
+  scope: string,
+  group: boolean,
+): AggregateResult<TSpec> {
+  const queryConstraints = constraints.filter(constraint => constraint.type !== 'select');
+  const docs = runQuery(store, queryConstraints, scope, group);
+  const result: Record<string, number | null> = {};
+  for (const [key, entry] of Object.entries(spec)) {
+    switch (entry.type) {
+      case 'count':
+        result[key] = docs.length;
+        break;
+      case 'sum': {
+        let total = 0;
+        for (const doc of docs) {
+          const value = getFieldByPath(doc.data() ?? {}, entry.field);
+          if (typeof value === 'number' && Number.isFinite(value)) total += value;
+        }
+        result[key] = total;
+        break;
+      }
+      case 'average': {
+        let total = 0;
+        let count = 0;
+        for (const doc of docs) {
+          const value = getFieldByPath(doc.data() ?? {}, entry.field);
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            total += value;
+            count++;
+          }
+        }
+        result[key] = count === 0 ? null : total / count;
+        break;
+      }
+    }
+  }
+  return result as AggregateResult<TSpec>;
 }
 
 export interface MemoryAdapter extends FirestoreAdapter {
@@ -324,12 +366,15 @@ export function createMemoryAdapter(): MemoryAdapter {
       return id;
     },
     getDocument: async path => snapshot(path, store.get(path)),
+    getDocuments: async paths => paths.map(path => snapshot(path, store.get(path))),
     createDocument: async (path, data) => commit([{ type: 'create', path, data }]),
     setDocument: async (path, data, options) => commit([{ type: 'set', path, data, options }]),
     updateDocument: async (path, data) => commit([{ type: 'update', path, data }]),
     deleteDocument: async path => commit([{ type: 'delete', path }]),
     queryCollection: async (path, constraints = []) => runQuery(store, constraints, path, false),
     queryCollectionGroup: async (id, constraints = []) => runQuery(store, constraints, id, true),
+    aggregateCollection: async (path, spec, constraints = []) => computeAggregate(store, spec, constraints, path, false),
+    aggregateCollectionGroup: async (id, spec, constraints = []) => computeAggregate(store, spec, constraints, id, true),
     createBatch() {
       const writes: Write[] = [];
       let committed = false;

@@ -69,6 +69,9 @@ Run integration tests against the emulator before relying on behavior.
 | Transaction writes | Sent through the SDK transaction | Buffered, applied after the callback | Buffered, applied after conflict check |
 | Read after write in a transaction | SDK error | `Error` from the adapter | `Error` from the adapter |
 | `create` conflict error | Firestore code `6` (`ALREADY_EXISTS`) | `Error: Document already exists: <path>` | `Error: Document already exists: <path>` |
+| `getDocuments(paths)` | Native `db.getAll(...refs)` | Chunked `where(documentId(), 'in', chunk)` (30 IDs/query) | Direct map lookup |
+| `select(...fields)` | Native `query.select(...fields)` | Client-side projection after `getDocs` | Direct field projection |
+| Aggregations (`count`/`sum`/`average`) | Native `query.aggregate(spec).get()` | Native `getAggregateFromServer(...)` | In-memory scan over filtered docs |
 | Offline writes | — | Not for `create` | — |
 | Timestamp class | Admin `Timestamp` | Web `Timestamp` | `MemoryTimestamp` |
 
@@ -91,12 +94,23 @@ interface FirestoreAdapter {
   readonly kind: 'admin' | 'web' | 'memory';
   generateId(collectionPath?: string): string;
   getDocument(path: string): Promise<DocumentSnapshotLike>;
+  getDocuments(paths: readonly string[]): Promise<DocumentSnapshotLike[]>;
   createDocument(path: string, data: Record<string, unknown>): Promise<void>;
   setDocument(path: string, data: Record<string, unknown>, options?: SetOptions): Promise<void>;
   updateDocument(path: string, data: Record<string, unknown>): Promise<void>;
   deleteDocument(path: string): Promise<void>;
   queryCollection(path: string, constraints?: readonly QueryConstraintSpec[]): Promise<DocumentSnapshotLike[]>;
   queryCollectionGroup(collectionId: string, constraints?: readonly QueryConstraintSpec[]): Promise<DocumentSnapshotLike[]>;
+  aggregateCollection<TSpec extends AggregateSpec>(
+    path: string,
+    spec: TSpec,
+    constraints?: readonly QueryConstraintSpec[],
+  ): Promise<AggregateResult<TSpec>>;
+  aggregateCollectionGroup<TSpec extends AggregateSpec>(
+    collectionId: string,
+    spec: TSpec,
+    constraints?: readonly QueryConstraintSpec[],
+  ): Promise<AggregateResult<TSpec>>;
   createBatch(): AdapterBatch;
   runTransaction<T>(callback: (tx: AdapterTransaction) => T | Promise<T>): Promise<T>;
   encodeValue(value: unknown): unknown;

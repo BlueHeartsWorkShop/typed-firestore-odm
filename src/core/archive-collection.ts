@@ -36,7 +36,11 @@ export class ArchiveCollection<TModel extends AnyModel> {
   }
 
   query(): TypedQuery<TModel> {
-    return new TypedQuery(this.model, constraints => this.adapter.queryCollection(this.path, constraints));
+    return new TypedQuery(
+      this.model,
+      constraints => this.adapter.queryCollection(this.path, constraints),
+      (spec, constraints) => this.adapter.aggregateCollection(this.path, spec, constraints),
+    );
   }
 
   archiveDocument(sourceDoc: Document<TModel>): Promise<void> {

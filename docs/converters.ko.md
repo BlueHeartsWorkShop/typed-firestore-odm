@@ -28,7 +28,7 @@
 
 1. 데이터를 복사하고 `id`에 문서 ID를 넣는다. 저장된 `id`는 덮어쓴다(`injectId: false`면 생략).
 2. `readFilters`를 순서대로 실행한다.
-3. `get ?? base`로 검증한다(`validateOnGet: false`면 생략).
+3. `get ?? base`로 검증한다(`validateOnGet: false` 또는 호출별 `{ validate: false }`면 생략).
 
 결과는 스키마의 **출력**이므로 다음 두 가지에 주의한다.
 
@@ -108,6 +108,7 @@ const Post = defineModel({
 - 필드의 점 경로가 보호 이름과 **같거나** `<name>.`으로 **시작하면** 제거한다. dot-notation key(`'profile.email'`)로 쓰든 일반 객체로 중첩(`{ profile: { email } }`)하든 경로는 같다.
 - 일반 객체 내부만 확인한다. 배열, `Date`, `Uint8Array`, 타임스탬프, `FieldValue` sentinel은 값으로 취급해 들어가지 않는다.
 - 제거한 결과 비게 된 부모 객체는 `{}`로 기록되지 않도록 함께 생략한다. 직접 넘긴 빈 객체는 유지한다.
+- **핫패스 참고:** 보호 필드에 점 표기법이 없으면 `stripUpdateFields`는 최상위 key만 확인하며, 제외할 key가 없으면 입력 객체를 복사 없이 그대로 반환한다.
 
 `immutableFields: ['createdAt', 'profile.email']`일 때:
 
@@ -150,7 +151,7 @@ defineModel({
 
 ## FieldValue sentinel과 검증
 
-`number`를 기대하는 스키마는 `increment(1)`을 거부한다. 그래서 `create`와 merge가 아닌 `set`에서 파이프라인은 다음과 같이 처리한다.
+`number`를 기대하는 스키마는 `increment(1)`을 거부한다. 그래서 `create`와 merge가 아닌 `set`에서 파이프라인은 먼저 `containsSentinel`로 sentinel 존재 여부를 확인하고, 일반 객체는 깊은 복사 없이 곧바로 검증한다. sentinel이 포함된 경우에는 다음과 같이 처리한다.
 
 1. 입력을 복사하면서 각 sentinel을 일반 객체 복사본으로 바꾸고 경로를 기록한다.
 2. 복사본을 검증한다. **성공하면** 원래 sentinel을 스키마 출력에 다시 넣는다.

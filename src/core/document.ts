@@ -3,6 +3,7 @@ import { getDocumentIdFromPath, getParentCollectionPath, getParentDocumentId, jo
 import { ArchiveCollection } from './archive-collection';
 import { Collection } from './collection';
 import { readModel, readRaw, siblingCollectionPath, writeData } from './conversion';
+import type { ReadOptions } from './conversion';
 import type { AnyModel, ModelCreateInput, ModelGetData, ModelSetInput, ModelSubcollections, ModelUpdateInput } from './model';
 
 export class DocumentNotFoundError extends Error {
@@ -33,12 +34,12 @@ export class Document<TModel extends AnyModel> {
     return readRaw(this.model, await this.adapter.getDocument(this.path));
   }
 
-  async get(): Promise<ModelGetData<TModel> | undefined> {
-    return readModel(this.model, await this.adapter.getDocument(this.path));
+  async get(options?: ReadOptions): Promise<ModelGetData<TModel> | undefined> {
+    return readModel(this.model, await this.adapter.getDocument(this.path), options);
   }
 
-  async getOrThrow(): Promise<ModelGetData<TModel>> {
-    const data = await this.get();
+  async getOrThrow(options?: ReadOptions): Promise<ModelGetData<TModel>> {
+    const data = await this.get(options);
     if (data === undefined) throw new DocumentNotFoundError(this.path, this.id);
     return data;
   }
