@@ -2,9 +2,10 @@
 
 [![npm version](https://img.shields.io/npm/v/typed-firestore-odm.svg)](https://www.npmjs.com/package/typed-firestore-odm)
 [![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-blue.svg)](https://blueheartsworkshop.github.io/typed-firestore-odm/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-[한국어](./README.ko.md) · [API Reference](./docs/api.md) · [Architecture](./docs/architecture.md) · [Queries & Performance](./docs/queries-and-performance.md) · [Transactions & Errors](./docs/transactions-and-errors.md) · [Testing](./docs/testing.md)
+[Docs (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/) · [문서 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/) · [한국어](./README.ko.md) · [API Reference](./docs/api.md) · [Architecture](./docs/architecture.md) · [Queries & Performance](./docs/queries-and-performance.md) · [Transactions & Errors](./docs/transactions-and-errors.md) · [Testing](./docs/testing.md)
 
 Type-safe Firestore models for TypeScript. Data is validated and transformed with [Standard Schema v1](https://standardschema.dev/), and the same model runs on the Firebase Admin SDK, the Web SDK, or an in-memory adapter.
 
@@ -323,7 +324,7 @@ pnpm typecheck            # tsc --noEmit
 pnpm build                # ESM + CJS + type declarations
 pnpm test                 # unit tests
 pnpm bench                # Vitest v5 benchmark suite (in-memory)
-pnpm test:emulator:exec   # Firestore Emulator integration tests (requires Java 21)
+pnpm test:emulator:exec   # Firestore Emulator integration tests (requires Java 25)
 pnpm check:release        # version, changelog, bilingual docs, and exports checks
 ```
 

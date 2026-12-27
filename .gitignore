@@ -5,3 +5,5 @@ coverage/
 *.log
 .firebase/
 firestore-debug.log
+docs/.vitepress/cache
+docs/.vitepress/dist

@@ -2,9 +2,10 @@
 
 [![npm version](https://img.shields.io/npm/v/typed-firestore-odm.svg)](https://www.npmjs.com/package/typed-firestore-odm)
 [![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-blue.svg)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-[English](./README.md) · [API 레퍼런스](./docs/api.ko.md) · [아키텍처](./docs/architecture.ko.md) · [쿼리와 성능](./docs/queries-and-performance.ko.md) · [트랜잭션과 에러](./docs/transactions-and-errors.ko.md) · [테스트](./docs/testing.ko.md)
+[문서 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/) · [Docs (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/) · [English](./README.md) · [API 레퍼런스](./docs/api.ko.md) · [아키텍처](./docs/architecture.ko.md) · [쿼리와 성능](./docs/queries-and-performance.ko.md) · [트랜잭션과 에러](./docs/transactions-and-errors.ko.md) · [테스트](./docs/testing.ko.md)
 
 TypeScript를 위한 타입 안전 Firestore 모델 라이브러리입니다. [Standard Schema v1](https://standardschema.dev/)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Web SDK, 인메모리 어댑터에서 그대로 사용할 수 있습니다.
 
@@ -323,7 +324,7 @@ pnpm typecheck            # tsc --noEmit
 pnpm build                # ESM + CJS + 타입 선언
 pnpm test                 # 단위 테스트
 pnpm bench                # Vitest v5 벤치마크 스위트 (인메모리)
-pnpm test:emulator:exec   # Firestore Emulator 통합 테스트 (Java 21 필요)
+pnpm test:emulator:exec   # Firestore Emulator 통합 테스트 (Java 25 필요)
 pnpm check:release        # 버전, 변경 이력, 이중 언어 문서, exports 점검
 ```
 
