@@ -20,6 +20,8 @@ Type-safe Firestore ODM for TypeScript. Validate and transform documents with [S
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | No peer dependency |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
+| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError` (YAML → TypeScript models) | No peer dependency (`yaml` is bundled) |
+| `typed-firestore-odm` (CLI) | `init`, `generate <input>` with `-o`, `--schema`, `--watch`, `--check` | No peer dependency |
 
 The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, or `zod`. All three are optional peer dependencies, so you install only what you use. The only runtime dependency is `@standard-schema/spec`.
 
@@ -288,6 +290,31 @@ const projected = await db.collections.users
 const totalVisits = await db.collections.users.sum('profile.visits');
 ```
 
+## YAML Codegen
+
+Define models in a YAML file and generate typed `defineModel` code from it, with no YAML parser at runtime:
+
+```sh
+pnpm exec typed-firestore-odm init
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
+```
+
+```yaml
+models:
+  users:
+    timestamps: true
+    fields:
+      email: string(email)
+      role: enum(admin, member) = member
+    subcollections:
+      posts:
+        fields:
+          title: string
+          tags: string[] = []
+```
+
+Generated models are plain `defineModel` results, so they keep full dot-path typing and can be extended with `.extend({ writeFilters })`. See [YAML Codegen](./docs/yaml-codegen.md) for the full syntax.
+
 ## Performance & I/O Features
 
 ```ts
@@ -366,6 +393,7 @@ Measured with `pnpm bench` (Vitest v5.1.2, Node.js `v26.15.0`, Apple M6 `arm64`)
 | Queries & Performance | Composite indexes, billing/RPC costs, cursor pagination, streaming, and bulk write tuning | [queries-and-performance.md](./docs/queries-and-performance.md) | [queries-and-performance.ko.md](./docs/queries-and-performance.ko.md) |
 | Transactions & Errors | Transactions, atomicity, error catalog, and soft-delete recovery | [transactions-and-errors.md](./docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](./docs/transactions-and-errors.ko.md) |
 | Testing | Memory vs Emulator verification matrix, test isolation, and benchmarking | [testing.md](./docs/testing.md) | [testing.ko.md](./docs/testing.ko.md) |
+| YAML Codegen | YAML model syntax, `generate`/`init` CLI, CI `--check`, and programmatic API | [yaml-codegen.md](./docs/yaml-codegen.md) | [yaml-codegen.ko.md](./docs/yaml-codegen.ko.md) |
 | Releasing | Release checklist, verification, and bilingual doc policy | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
 | Changelog | Version history and release notes | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
 

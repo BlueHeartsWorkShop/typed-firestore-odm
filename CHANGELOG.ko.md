@@ -8,6 +8,7 @@
 
 ### Added
 
+- `@blueheartsworkshop/typed-firestore-odm/codegen` 엔트리포인트(`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError`)와 `typed-firestore-odm` CLI(`generate <input>`의 `-o`, `--schema zod|valibot`, `--watch`, `--check`; `init [path]`)를 통한 YAML → TypeScript 모델 코드 생성 추가. 생성 코드는 `defineModel`을 사용하며 점 경로 타이핑을 그대로 유지합니다. 자세한 내용은 [docs/yaml-codegen.ko.md](./docs/yaml-codegen.ko.md)를 참고하세요.
 - `SchemaSet`, `createModelSchemas`, `ConverterPipeline.toFirestoreCreate`에 `schemas.create` 단계(`create ?? set ?? base` 해석 규칙) 및 `Model.isCreate` 타입 가드 추가.
 - `ConverterPipeline` / `defineModel`에 `writeFilters`(`WriteFilter`) 추가: `create`에서는 `id` 제거 후 `validateWrite` 전에, `set` / `update`에서는 보호 필드 제거를 우회하지 못하도록 `stripUpdateFields` 전에 실행.
 - 모델 조합 및 바인딩 헬퍼 추가: `model.withSubcollections(subcollections)`, `model.extend(overrides)`(필터 병합, 기본 `['id', 'createdAt']`를 유지한 중복 제거 필드 목록, 서브컬렉션 병합), `model.bind(adapter, path?)`, `BoundModel`.

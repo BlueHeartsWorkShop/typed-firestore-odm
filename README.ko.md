@@ -20,6 +20,8 @@ TypeScript를 위한 타입 안전 Firestore ODM 라이브러리입니다. [Stan
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | peer dependency 없음 |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
+| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError` (YAML → TypeScript 모델) | peer dependency 없음 (`yaml`은 번들됨) |
+| `typed-firestore-odm` (CLI) | `init`, `generate <input>`와 `-o`, `--schema`, `--watch`, `--check` | peer dependency 없음 |
 
 코어 엔트리포인트는 격리되어 있어 `firebase-admin`, `firebase`, `zod`를 절대 import하지 않습니다. 셋 모두 선택적 peer dependency이므로 사용하는 것만 설치하면 됩니다. 런타임 의존성은 `@standard-schema/spec` 하나뿐입니다.
 
@@ -288,6 +290,31 @@ const projected = await db.collections.users
 const totalVisits = await db.collections.users.sum('profile.visits');
 ```
 
+## YAML 코드 생성
+
+YAML 파일에 모델을 정의하면 타입이 지정된 `defineModel` 코드를 생성합니다. 런타임에 YAML 파서는 필요하지 않습니다.
+
+```sh
+pnpm exec typed-firestore-odm init
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
+```
+
+```yaml
+models:
+  users:
+    timestamps: true
+    fields:
+      email: string(email)
+      role: enum(admin, member) = member
+    subcollections:
+      posts:
+        fields:
+          title: string
+          tags: string[] = []
+```
+
+생성된 모델은 일반 `defineModel` 결과이므로 점 경로 타이핑이 그대로 유지되며, `.extend({ writeFilters })`로 확장할 수 있습니다. 전체 문법은 [YAML 코드 생성](./docs/yaml-codegen.ko.md)을 참고하세요.
+
 ## 성능 및 I/O 기능
 
 ```ts
@@ -366,6 +393,7 @@ for await (const user of users.orderBy('score', 'desc').stream({ pageSize: 100 }
 | Queries & Performance | 복합 색인, 과금/RPC 비용, 커서 페이지네이션, 스트리밍, 벌크 쓰기 튜닝 | [queries-and-performance.md](./docs/queries-and-performance.md) | [queries-and-performance.ko.md](./docs/queries-and-performance.ko.md) |
 | Transactions & Errors | 트랜잭션, 원자성, 에러 카탈로그, 소프트 삭제 복구 | [transactions-and-errors.md](./docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](./docs/transactions-and-errors.ko.md) |
 | Testing | Memory vs Emulator 검증 매트릭스, 테스트 격리, 벤치마킹 | [testing.md](./docs/testing.md) | [testing.ko.md](./docs/testing.ko.md) |
+| YAML Codegen | YAML 모델 문법, `generate`/`init` CLI, CI `--check`, 프로그래밍 API | [yaml-codegen.md](./docs/yaml-codegen.md) | [yaml-codegen.ko.md](./docs/yaml-codegen.ko.md) |
 | Releasing | 릴리스 체크리스트, 검증, 이중 언어 문서 정책 | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
 | Changelog | 버전 변경 이력과 릴리스 노트 | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
 

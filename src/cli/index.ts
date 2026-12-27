@@ -1,0 +1,169 @@
+import { mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from 'node:fs';
+import { basename, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { generateFromYaml } from '../codegen/generator';
+
+const USAGE = `Usage: typed-firestore-odm <command>
+
+Commands:
+  generate <input>   Generate TypeScript models from a YAML file
+    -o, --out <file>     Output file (default: <input>.gen.ts)
+    --schema <library>   zod (default) or valibot
+    --watch              Regenerate when the input changes
+    --check              Exit 1 if the output is missing or out of date
+  init [path]        Write a starter YAML file (default: models.yaml)
+    --force              Overwrite an existing file
+
+Options:
+  -h, --help         Show this help
+  -v, --version      Show the version`;
+
+const TEMPLATE = `# typed-firestore-odm models
+models:
+  users:
+    timestamps: true
+    fields:
+      email: string(email)
+      name: string
+      role: enum(admin, member) = member
+      createdAt: timestamp?
+      updatedAt: timestamp?
+    subcollections:
+      posts:
+        fields:
+          title: string
+          tags: string[] = []
+`;
+
+function version(): string {
+  // One level up from dist/cli.mjs, two from src/cli/index.ts.
+  for (const candidate of ['../package.json', '../../package.json']) {
+    try {
+      return JSON.parse(readFileSync(new URL(candidate, import.meta.url), 'utf8')).version;
+    } catch {
+      // Try the next location.
+    }
+  }
+  return 'unknown';
+}
+
+function readIfExists(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+const report = (error: unknown): void => console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+
+/** Runs one CLI invocation and returns its exit code. `argv` excludes the node and script paths. */
+export function runCli(argv: readonly string[]): number {
+  try {
+    const { values, positionals } = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      options: {
+        out: { type: 'string', short: 'o' },
+        schema: { type: 'string' },
+        watch: { type: 'boolean' },
+        check: { type: 'boolean' },
+        force: { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' },
+        version: { type: 'boolean', short: 'v' },
+      },
+    });
+    const [command, target, ...extra] = positionals;
+
+    if (values.version) {
+      console.log(version());
+      return 0;
+    }
+    if (values.help || command === undefined) {
+      console.log(USAGE);
+      return 0;
+    }
+    if (extra.length > 0) throw new Error(`unexpected argument "${extra[0]}"`);
+
+    if (command === 'init') {
+      const file = target ?? 'models.yaml';
+      if (!values.force && readIfExists(file) !== undefined) {
+        throw new Error(`${file} already exists (use --force to overwrite)`);
+      }
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, TEMPLATE);
+      console.log(`Created ${file}`);
+      return 0;
+    }
+
+    if (command !== 'generate') throw new Error(`unknown command "${command}"\n\n${USAGE}`);
+    if (target === undefined) throw new Error('generate requires an input file');
+    const { schema, check } = values;
+    if (schema !== undefined && schema !== 'zod' && schema !== 'valibot') {
+      throw new Error(`--schema must be "zod" or "valibot", got "${schema}"`);
+    }
+    if (check && values.watch) throw new Error('--check and --watch cannot be combined');
+    const out = values.out ?? `${target.replace(/\.ya?ml$/i, '')}.gen.ts`;
+    if (resolve(out) === resolve(target)) throw new Error('output would overwrite the input file');
+
+    const generate = (): number => {
+      const code = generateFromYaml(readFileSync(target, 'utf8'), {
+        sourceFile: basename(target),
+        ...(schema === undefined ? {} : { schema }),
+      });
+      const current = readIfExists(out)?.replace(/\r\n/g, '\n');
+      if (check) {
+        if (current === code) {
+          console.log(`${out} is up to date`);
+          return 0;
+        }
+        console.error(`${out} is ${current === undefined ? 'missing' : 'out of date'}; run generate again`);
+        return 1;
+      }
+      if (current !== code) {
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, code);
+      }
+      console.log(`Generated ${out}`);
+      return 0;
+    };
+
+    if (!values.watch) return generate();
+
+    const regenerate = (): void => {
+      try {
+        generate();
+      } catch (error) {
+        report(error);
+      }
+    };
+    regenerate();
+    // Watch the directory: editors that save by renaming would detach a file watcher.
+    let timer: NodeJS.Timeout | undefined;
+    watch(dirname(resolve(target)), (_event, filename) => {
+      if (filename !== basename(target)) return;
+      clearTimeout(timer);
+      timer = setTimeout(regenerate, 100);
+    });
+    console.log(`Watching ${target}`);
+    return 0;
+  } catch (error) {
+    report(error);
+    return 1;
+  }
+}
+
+// npm installs `bin` as a symlink, so compare real paths.
+function isMainModule(): boolean {
+  const script = process.argv[1];
+  if (script === undefined) return false;
+  try {
+    return realpathSync(script) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) process.exitCode = runCli(process.argv.slice(2));

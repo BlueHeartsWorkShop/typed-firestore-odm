@@ -94,6 +94,16 @@
         "types": "./dist/zod/index.d.cts",
         "default": "./dist/zod/index.cjs"
       }
+    },
+    "./codegen": {
+      "import": {
+        "types": "./dist/codegen/index.d.mts",
+        "default": "./dist/codegen/index.mjs"
+      },
+      "require": {
+        "types": "./dist/codegen/index.d.cts",
+        "default": "./dist/codegen/index.cjs"
+      }
     }
   },
   "main": "./dist/index.cjs",
@@ -104,6 +114,9 @@
     "README.md",
     "LICENSE"
   ],
+  "bin": {
+    "typed-firestore-odm": "./dist/cli.mjs"
+  },
   "scripts": {
     "build": "tsdown",
     "check:release": "node scripts/check-release.mjs",
@@ -147,6 +160,7 @@
     "vitepress": "^1.6.4",
     "vitepress-plugin-mermaid": "^2.0.17",
     "vitest": "^5.1.2",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }
 }

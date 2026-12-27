@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- YAML-to-TypeScript model codegen via the `@blueheartsworkshop/typed-firestore-odm/codegen` entrypoint (`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError`) and the `typed-firestore-odm` CLI (`generate <input>` with `-o`, `--schema zod|valibot`, `--watch`, `--check`; `init [path]`). Generated code uses `defineModel` and keeps full dot-path typing; see [docs/yaml-codegen.md](./docs/yaml-codegen.md).
 - `schemas.create` stage (`create ?? set ?? base` resolution) in `SchemaSet`, `createModelSchemas`, `ConverterPipeline.toFirestoreCreate`, and `Model.isCreate` type guard.
 - `writeFilters` (`WriteFilter`) on `ConverterPipeline` / `defineModel`: runs on `create` after `id` strip and before `validateWrite`, and on `set` / `update` before `stripUpdateFields` so protected fields cannot be bypassed.
 - Model composition and binding helpers: `model.withSubcollections(subcollections)`, `model.extend(overrides)` (merging filters, deduplicated field lists preserving default `['id', 'createdAt']`, and subcollections), `model.bind(adapter, path?)`, and `BoundModel`.

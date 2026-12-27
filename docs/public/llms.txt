@@ -15,6 +15,11 @@
 - `@blueheartsworkshop/typed-firestore-odm/web` — `createWebAdapter` for `firebase/firestore`
 - `@blueheartsworkshop/typed-firestore-odm/memory` — Standalone in-memory adapter for tests without Firebase SDK
 - `@blueheartsworkshop/typed-firestore-odm/zod` — Optional Zod v3/v4 helpers (`timestampSchema`, `dateOrTimestampSchema`, `createModelSchemas`)
+- `@blueheartsworkshop/typed-firestore-odm/codegen` — YAML-to-TypeScript model codegen (`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError`)
+
+## CLI
+
+- `typed-firestore-odm` — `init [path]` writes a starter `models.yaml`; `generate <input>` writes typed `defineModel` code (`-o <file>`, `--schema zod|valibot`, `--watch`, `--check` for CI)
 
 ## Documentation Pages
 
@@ -22,6 +27,7 @@
 - [Architecture](https://blueheartsworkshop.github.io/typed-firestore-odm/architecture)
 - [Converters](https://blueheartsworkshop.github.io/typed-firestore-odm/converters)
 - [Adapters](https://blueheartsworkshop.github.io/typed-firestore-odm/adapters)
+- [YAML Codegen](https://blueheartsworkshop.github.io/typed-firestore-odm/yaml-codegen)
 - [Schemas & Migrations](https://blueheartsworkshop.github.io/typed-firestore-odm/schemas-and-migrations)
 - [Queries & Performance](https://blueheartsworkshop.github.io/typed-firestore-odm/queries-and-performance)
 - [Transactions & Errors](https://blueheartsworkshop.github.io/typed-firestore-odm/transactions-and-errors)

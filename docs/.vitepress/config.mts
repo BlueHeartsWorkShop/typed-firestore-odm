@@ -120,6 +120,7 @@ export default withMermaid(
                 { text: 'Architecture', link: '/architecture' },
                 { text: 'Converters', link: '/converters' },
                 { text: 'Adapters', link: '/adapters' },
+                { text: 'YAML Codegen', link: '/yaml-codegen' },
               ],
             },
             {
@@ -174,6 +175,7 @@ export default withMermaid(
                 { text: '아키텍처', link: '/ko/architecture' },
                 { text: '컨버터', link: '/ko/converters' },
                 { text: '어댑터', link: '/ko/adapters' },
+                { text: 'YAML 코드 생성', link: '/ko/yaml-codegen' },
               ],
             },
             {

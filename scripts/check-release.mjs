@@ -42,6 +42,7 @@ const documents = [
     'transactions-and-errors',
     'testing',
     'releasing',
+    'yaml-codegen',
   ].map(name => `docs/${name}`),
 ];
 for (const document of documents) {
