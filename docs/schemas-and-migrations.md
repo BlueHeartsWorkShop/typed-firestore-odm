@@ -296,7 +296,7 @@ flowchart TD
    - `toFirestoreSet` strips protected fields *before* schema validation (so caller-supplied `id` / `createdAt` don't pollute validation), and strips them *again* after validation (in case a schema `.default()` re-introduced a protected field).
 
 > [!NOTE]
-> With `mergeFields: [...]`, `set` skips validation and strips protected fields. Also remember `updatedAt` is added to the write payload by `ConverterPipeline`—in `MemoryAdapter`, only fields listed in `mergeFields` are applied, so include `'updatedAt'` in `mergeFields` if you want it updated consistently across adapters.
+> With `mergeFields: [...]`, `set` skips validation and strips protected fields. When automatic timestamps are enabled, the ODM adds the configured update timestamp field (`updatedAt` by default) to `mergeFields`, so you do not have to list it.
 
 ---
 
@@ -312,7 +312,7 @@ When validating writes (`create` and non-merge `set`), `ConverterPipeline` suppo
 2. **Sentinel path (`containsSentinel(data) === true`)**:
    - Deep-copies `data` via `copyForValidation`, recording `{ path, value }` for every sentinel found at `path.length > 0`.
    - Runs `safeValidateSchema(schema, copy)`:
-     - **Case A — Schema accepts sentinels** (e.g., `withFieldValueSchema()` or `fieldValueSchema()`): `restoreSentinels(result.value, sentinels)` writes each original sentinel back at its recorded path while keeping every transform/default produced by the schema.
+     - **Case A — Schema accepts sentinels** (e.g., `withFieldValueSchema()` or `fieldValueSchema()`): `restoreSentinels(result.value, sentinels)` writes each original sentinel back at its recorded path, if that path exists in the schema output, while keeping every transform/default produced by the schema.
      - **Case B — Validation fails on non-sentinel fields**: Any issue whose `issue.path` is *not* at or below a sentinel's path (`isAtOrBelow`) causes an immediate `SchemaValidationError` containing only those non-sentinel issues.
      - **Case C — Validation fails *only* on sentinel paths**: Because Standard Schema v1 has no partial output, `validateWrite` retries in a loop by substituting each failing sentinel with ordered placeholders:
 
@@ -324,17 +324,18 @@ When validating writes (`create` and non-merge `set`), `ConverterPipeline` suppo
 | `deleteField()` | `[OMIT]` (key omitted from parent map; `undefined` inside arrays) | Matches `.optional()` schemas |
 
    - On the first retry that succeeds, `restoreSentinels(retry.value, sentinels)` restores the real sentinels onto the transformed schema output.
-   - **Exhaustion fallback:** If all placeholders are exhausted and validation *still* fails (for example, `increment(5)` on a schema requiring `z.number().min(10)` or `arrayUnion()` with `z.array(z.string()).min(1)` and an empty list), `validateWrite` **returns the original raw `data` untouched** rather than rejecting a valid sentinel write.
+   - **Exhaustion:** If all placeholders are exhausted and validation *still* fails (for example, `increment(5)` on a schema requiring `z.number().min(10)` or `arrayUnion()` with `z.array(z.string()).min(1)` and an empty list), `validateWrite` **throws `SchemaValidationError`**. The unvalidated input is never written. Use `timestampSchema()` or `withFieldValueSchema()` for such fields.
+   - Only objects created by the ODM factories count as sentinels. They carry the `Symbol.for('typed-firestore-odm.fieldValue')` brand, which plain JSON cannot forge.
 
 ### Interaction pitfalls with schema transforms
 
 | Pitfall | What happens | Mitigation |
 | --- | --- | --- |
-| Placeholder exhaustion + `.transform()` on another field | `validateWrite` returns raw `data`, so `.trim()`, `.toLowerCase()`, and `.default()` on **other** fields are skipped for that write. | Wrap sentinel fields with `withFieldValueSchema(...)` so validation succeeds on the first pass without placeholder retries. |
+| Placeholder exhaustion | `validateWrite` throws `SchemaValidationError` and nothing is written. | Wrap sentinel fields with `withFieldValueSchema(...)` so validation succeeds on the first pass without placeholder retries. |
 | Cross-field `.refine()` / `.superRefine()` at root | Its issue path is `[]` (not under the sentinel path), so `nonSentinelIssues` treats it as a real failure and throws `SchemaValidationError`. | Target the specific field path or guard for `isFieldValueSentinel(val)` inside the refinement. |
-| Structural transforms on a map/array containing a sentinel | `restoreSentinel` walks the *original* `path` to re-insert sentinels into the schema output. If a transform renames keys, filters elements, or replaces an array, the sentinel is restored at the old index/key (or creates a spurious key). | Keep keys/indices stable for containers that hold sentinels, or apply structural transforms on read (`readFilters`) instead of write. |
-| `arrayUnion` with a schema constraint like `.min(1)` or custom refinement | If `elements` passes validation, transforms apply; if empty `arrayUnion()` fails `.min(1)`, fallback skips transforms. | Use `withFieldValueSchema()` or validate element types explicitly. |
-| `deleteField()` inside `create()` | Even if placeholder `OMIT` lets validation pass, `deleteField()` makes no semantic sense in `create()` and leaves an invalid sentinel on `MemoryAdapter` (silently omitted) or errors in non-merge `set`. | Only pass `deleteField()` in `update()` or `set(..., { merge: true })`. |
+| Structural transforms on a map/array containing a sentinel | `restoreSentinel` walks the *original* `path` to re-insert sentinels into the schema output. If a transform renames or removes a key, the sentinel is dropped (the key is not recreated); if it filters or reorders an array, the sentinel is restored at the old index. | Keep keys/indices stable for containers that hold sentinels, or apply structural transforms on read (`readFilters`) instead of write. |
+| `arrayUnion` with a schema constraint like `.min(1)` or custom refinement | If `elements` passes validation, transforms apply; an empty `arrayUnion()` that fails `.min(1)` throws `SchemaValidationError`. | Use `withFieldValueSchema()` or validate element types explicitly. |
+| `deleteField()` inside `create()` | With a schema, the key is left out of the validated output; `deleteField()` has no meaning in `create()` or non-merge `set`. | Only pass `deleteField()` in `update()` or `set(..., { merge: true })`. |
 
 ---
 

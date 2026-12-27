@@ -3,10 +3,10 @@ import type {
   FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue,
 } from '../types/field-paths';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
-import { TypedQuery } from './collection';
-import type { PageResult, PaginateOptions, StreamOptions, TypedAggregateSpec } from './collection';
+import { TypedQuery } from './query';
+import type { PageResult, PaginateOptions, StreamOptions, TypedAggregateSpec } from './query';
 import type { ReadOptions } from './conversion';
-import type { AnyModel, ModelGetData } from './model';
+import type { AnyModel, ModelGetData } from './model-types';
 
 export class CollectionGroup<TModel extends AnyModel> {
   readonly collectionId: string;

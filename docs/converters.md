@@ -11,12 +11,12 @@ Every read and write through a model passes through its `ConverterPipeline`. Rel
 | Mode | Method | Schema | Removes | Adds |
 | --- | --- | --- | --- | --- |
 | `raw` | `fromFirestoreRaw` | — | — | — |
-| `get` | `fromFirestoreGet` | `get ?? base` | whatever the schema strips | `id` |
-| `create` | `toFirestoreCreate` | `create ?? set ?? base` | `id` | `createdAt`, `updatedAt`, `parentalId` |
+| `get` | `fromFirestoreGet` | `get ?? base` | whatever the schema strips | `id` (`injectId !== false`) |
+| `create` | `toFirestoreCreate` | `create ?? set ?? base` | `id` (`injectId !== false`) | `createdAt`, `updatedAt`, `parentalId` |
 | `set` | `toFirestoreSet` | `set ?? base` (non-merge only) | protected fields | `updatedAt` |
 | `update` | `toFirestoreUpdate` | not validated | protected fields | `updatedAt` |
-| `archive` | `toFirestoreArchive` | not validated | `id` | `archivedAt`, `updatedAt` |
-| restore | `toFirestoreRestore` | not validated | `id`, `archivedAt` | `updatedAt` |
+| `archive` | `toFirestoreArchive` | not validated | `id` (`injectId !== false`) | `archivedAt`, `updatedAt` |
+| restore | `toFirestoreRestore` | not validated | `id` (`injectId !== false`), `archivedAt` | `updatedAt` |
 
 "Protected fields" are `id`, `immutableFields` and `ignoreAttributesAtUpdate`.
 
@@ -39,7 +39,7 @@ The schema must return a plain object, otherwise a `TypeError` is thrown.
 
 ### `create`
 
-1. Removes `id` from the input.
+1. Removes `id` from the input when ID injection is enabled. With `injectId: false`, the caller-supplied `id` goes through the regular filters and schema.
 2. Runs `writeFilters` in order (after `id` strip, before validation).
 3. Validates with `create ?? set ?? base` and uses the schema output (transforms and defaults apply).
 4. Sets `createdAt` and `updatedAt` to `serverTimestamp()`, overwriting supplied values.
@@ -49,14 +49,14 @@ The schema must return a plain object, otherwise a `TypeError` is thrown.
 
 Runs `writeFilters` in order **before** `stripUpdateFields` so a filter cannot bypass protected field removal. A non-merge `set` then removes protected fields, validates with `set ?? base`, removes them again, and adds `updatedAt`.
 
-With `merge: true` or `mergeFields`, validation is skipped.
+With `merge: true` or `mergeFields`, validation is skipped. The payload type is `ModelMergeSetInput<M>`, a nested partial input that accepts sentinels. Use nested objects for the payload and dot paths in the `mergeFields` mask.
 
 > [!WARNING]
 > A non-merge `set` replaces the document, and `createdAt` is protected by default. Overwriting an existing document this way **removes its `createdAt`** (and `parentalId`, unless supplied). Use `update` or a merge `set` to keep them.
 
 Because protected fields are removed before validation, a `set` schema that *requires* `id` or `createdAt` will reject a non-merge `set`.
 
-With `mergeFields`, only the listed paths are written. Include `'updatedAt'` in the list if the timestamp should change.
+With `mergeFields`, only the masked paths are written. When automatic timestamps are enabled, the ODM adds the configured update timestamp field (`updatedAt` by default) to the mask.
 
 ### `update`
 
@@ -64,11 +64,11 @@ Runs `writeFilters` in order **before** `stripUpdateFields` (so a filter cannot 
 
 ### `archive`
 
-Copies the stored data, removes `id`, and sets `archivedAt` and `updatedAt`. All other fields are kept, including `createdAt` and `parentalId`.
+Copies the stored data, removes the injected `id` when injection is enabled, and sets `archivedAt` and `updatedAt`. All other fields are kept, including `createdAt` and `parentalId`.
 
 ### `restore`
 
-Removes `id` and `archivedAt` and sets `updatedAt`. `createdAt` is preserved. Nothing is re-validated and `parentalId` is not recomputed, so restoring into a different parent keeps the old value.
+Removes `archivedAt` and the injected `id` when injection is enabled, then sets `updatedAt`. `createdAt` is preserved. Nothing is re-validated and `parentalId` is not recomputed, so restoring into a different parent keeps the old value.
 
 ## Read filters
 
@@ -185,6 +185,8 @@ Defaults to `'parentalId'`. Set a string to rename it, or `false` to disable it.
 
 ## FieldValue sentinels and validation
 
+Sentinel factories freeze their results and brand them with `Symbol.for("typed-firestore-odm.fieldValue")`. Plain JSON cannot carry this symbol key, so a JSON object with a matching `__odmFieldValue` string is treated as ordinary data.
+
 A schema expecting `number` would reject `increment(1)`. For `create` and non-merge `set`, the pipeline first checks for sentinels with `containsSentinel`; plain objects bypass deep cloning and validate directly. When a sentinel is present, the pipeline:
 
 1. Copies the input, replacing each sentinel with a plain copy of it, and records its path.
@@ -199,15 +201,13 @@ A schema expecting `number` would reject `increment(1)`. For `create` and non-me
    | `serverTimestamp()` | a timestamp-like object, then a `Date` |
    | `deleteField()` | the key is left out |
 
-   On success, the original sentinels are put back, so transforms, defaults and coercion still apply to the other fields.
-5. If no placeholder satisfies the schema, the **original input** is written.
+   On success, the pipeline restores sentinels only at paths present in the schema output. Transforms, defaults, and coercion still apply to other fields, and unknown keys stripped by the schema stay removed.
+5. If no placeholder satisfies the schema, the pipeline throws `SchemaValidationError`.
 
 > [!IMPORTANT]
-> In the case of step 5 (for example `increment(1)` on a `min(100)` field), transforms, defaults, coercion and unknown-key stripping are **not applied to any field**. An object-level refinement that fails only on placeholder values also ends here: it does not reject the write.
->
 > Placeholders are not the values Firestore will store, so schema constraints are not enforced on sentinel results.
 
-To avoid relying on placeholders, let the schema accept the sentinel:
+For strict checks such as `z.instanceof(Timestamp)` or array and numeric `.min()` constraints, use `timestampSchema()` for timestamp-like placeholders or explicitly accept sentinels with `withFieldValueSchema()`. You can put these definitions in `schemas.create` or `schemas.set` to keep a stricter read schema.
 
 ```ts
 import { z } from 'zod';

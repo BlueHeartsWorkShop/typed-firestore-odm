@@ -40,6 +40,22 @@ flowchart TD
 
 The core passes plain data containing ODM sentinels to the adapter. The adapter turns each sentinel into the native SDK value.
 
+## Module layout
+
+`src/` has no circular imports, and `src/core/` has no runtime imports from `src/adapters/` (only adapter types).
+
+| Module | Contents |
+| --- | --- |
+| `core/model-types.ts` | Model type definitions and inference |
+| `core/errors.ts` | `DocumentNotFoundError` |
+| `core/query.ts` | `TypedQuery`, pagination and streaming |
+| `core/references.ts` | `Collection`, `Document`, `ArchiveCollection` |
+| `core/archiving.ts` | Transactional archive step shared by references and transactions |
+| `types/object-path.ts` | Field-path read and projection helpers, shared by core and adapters |
+| `types/firestore-values.ts` | Sentinels and `TimestampLike` |
+
+`core/collection.ts`, `core/document.ts` and `core/archive-collection.ts` only re-export from these modules.
+
 ## Entrypoint isolation
 
 | Import | Contents | Imports at runtime |
@@ -47,6 +63,7 @@ The core passes plain data containing ODM sentinels to the adapter. The adapter 
 | `typed-firestore-odm` | Core, types, schema helpers, converters, adapter **types**, memory adapter | No Firebase SDK, no Zod |
 | `typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin/firestore` |
 | `typed-firestore-odm/web` | `createWebAdapter` | `firebase/firestore` |
+| `typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryTimestamp` (also exported from the root) | No Firebase SDK, no Zod |
 | `typed-firestore-odm/zod` | Zod schema helpers | `zod` |
 
 - `firebase-admin`, `firebase` and `zod` are optional peer dependencies. Install only what you import.
@@ -80,7 +97,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  create["create()"] --> c1["remove id"] --> c2["validate (set ?? base)"] --> c3["add createdAt, updatedAt, parentalId"]
+  create["create()"] --> c1["remove id (unless injectId: false)"] --> c2["validate (create ?? set ?? base)"] --> c3["add createdAt, updatedAt, parentalId"]
   set["set()"] --> s1["remove protected fields"] --> s2["validate, then remove protected fields again"] --> s3["add updatedAt"]
   merge["set(merge) / update()"] --> m1["remove protected fields"] --> s3
   c3 --> enc["Adapter encodes sentinels"]

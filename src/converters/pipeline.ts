@@ -43,41 +43,97 @@ export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet
 }
 
 type SentinelPath = readonly (string | number)[];
-type Sentinel = { readonly path: SentinelPath; readonly value: FieldValueSentinel };
+type WriteTransform = Exclude<FieldValueSentinel, { readonly __odmFieldValue: 'deleteField' }>;
+type Sentinel = { readonly path: SentinelPath; readonly value: WriteTransform };
 
-const OMIT = Symbol('omit');
+const OMIT = /* @__PURE__ */ Symbol('omit');
 // Keyed by JSON.stringify(path). OMIT removes the entry from its parent map.
 type Replacements = ReadonlyMap<string, unknown>;
 
-function copyForValidation(value: unknown, path: SentinelPath, sentinels: Sentinel[], replacements?: Replacements): unknown {
-  if (path.length > 0 && isFieldValueSentinel(value)) {
-    sentinels.push({ path, value });
-    const key = JSON.stringify(path);
-    return replacements?.has(key) ? replacements.get(key) : copyForValidation(value, [], []);
+type CopyFrame = {
+  readonly source: object;
+  readonly key: string | number | undefined;
+  readonly trackSentinels: boolean;
+  index: number;
+} & (
+  | { readonly kind: 'array'; readonly values: unknown[]; readonly target: unknown[] }
+  | { readonly kind: 'object'; readonly values: [string, unknown][]; readonly target: DocumentData }
+);
+
+function copyForValidation(value: unknown, sentinels?: Sentinel[], replacements?: Replacements): unknown {
+  const stack: CopyFrame[] = [];
+  const ancestors = new WeakSet<object>();
+
+  function copy(entry: unknown, key: string | number | undefined, trackSentinels: boolean): unknown {
+    const sentinel = key !== undefined && trackSentinels && isFieldValueSentinel(entry);
+    if (sentinel) {
+      // Full writes validate deletions as missing fields.
+      if (entry.__odmFieldValue === 'deleteField') return OMIT;
+      const path = new Array<string | number>(stack.length);
+      for (let i = 1; i < stack.length; i++) path[i - 1] = stack[i]!.key!;
+      path[stack.length - 1] = key;
+      sentinels?.push({ path, value: entry });
+      if (replacements !== undefined) {
+        const replacementKey = JSON.stringify(path);
+        if (replacements.has(replacementKey)) return replacements.get(replacementKey);
+      }
+      // A sentinel's payload is copied without collecting or replacing nested sentinels.
+      trackSentinels = false;
+    }
+    if (entry instanceof Date) return new Date(entry.getTime());
+    if (entry instanceof Uint8Array) return new Uint8Array(entry);
+    if (!Array.isArray(entry) && !isPlainObject(entry)) return entry;
+    if (ancestors.has(entry)) throw new RangeError('Cannot copy a circular value for validation');
+    ancestors.add(entry);
+    if (Array.isArray(entry)) {
+      const target = new Array<unknown>(entry.length);
+      stack.push({ kind: 'array', source: entry, values: entry, target, key, trackSentinels, index: 0 });
+      return target;
+    }
+
+    const target: DocumentData = sentinel ? { ...entry } : {};
+    stack.push({ kind: 'object', source: entry, values: Object.entries(entry), target, key, trackSentinels, index: 0 });
+    return target;
   }
-  if (value instanceof Date) return new Date(value.getTime());
-  if (value instanceof Uint8Array) return new Uint8Array(value);
-  if (Array.isArray(value)) {
-    return value.map((entry: unknown, index) => {
-      const copy = copyForValidation(entry, [...path, index], sentinels, replacements);
-      return copy === OMIT ? undefined : copy;
-    });
+
+  const result = copy(value, undefined, sentinels !== undefined || replacements !== undefined);
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1]!;
+    const index = frame.index++;
+    const length = frame.kind === 'array' ? frame.target.length : frame.values.length;
+    if (index >= length) {
+      stack.pop();
+      ancestors.delete(frame.source);
+      continue;
+    }
+
+    if (frame.kind === 'array') {
+      if (index in frame.values) {
+        const item = copy(frame.values[index], index, frame.trackSentinels);
+        frame.target[index] = item === OMIT ? undefined : item;
+      }
+    } else {
+      const [key, entry] = frame.values[index]!;
+      const item = copy(entry, key, frame.trackSentinels);
+      if (item === OMIT) continue;
+      if (key === '__proto__') {
+        Object.defineProperty(frame.target, key, { value: item, enumerable: true, writable: true, configurable: true });
+      } else {
+        frame.target[key] = item;
+      }
+    }
   }
-  if (!isPlainObject(value)) return value;
-  return Object.fromEntries(Object.entries(value).flatMap(([key, entry]): [string, unknown][] => {
-    const copy = copyForValidation(entry, [...path, key], sentinels, replacements);
-    return copy === OMIT ? [] : [[key, copy]];
-  }));
+  return result;
 }
 
 /** Stand-ins to try, in order, for a sentinel that the schema rejects. */
-function placeholdersFor(sentinel: FieldValueSentinel): readonly unknown[] {
+function placeholdersFor(sentinel: WriteTransform): readonly unknown[] {
   switch (sentinel.__odmFieldValue) {
     case 'increment':
       return [sentinel.operand, 0];
     case 'arrayUnion':
     case 'arrayRemove':
-      return [copyForValidation(sentinel.elements, [], [])];
+      return [copyForValidation(sentinel.elements)];
     case 'serverTimestamp': {
       const now = Date.now();
       const timestamp = {
@@ -88,8 +144,6 @@ function placeholdersFor(sentinel: FieldValueSentinel): readonly unknown[] {
       };
       return [timestamp, new Date(now)];
     }
-    case 'deleteField':
-      return [OMIT];
   }
 }
 
@@ -102,13 +156,17 @@ function restoreSentinel(output: unknown, path: SentinelPath, value: FieldValueS
   const [key, ...rest] = path;
   if (key === undefined) return value;
   if (typeof key === 'number') {
-    const array: unknown[] = Array.isArray(output) ? [...output] : [];
-    array[key] = restoreSentinel(array[key], rest, value);
+    if (!Array.isArray(output) || !Object.hasOwn(output, key)) return output;
+    const next = restoreSentinel(output[key], rest, value);
+    if (next === output[key]) return output;
+    const array = output.slice();
+    array[key] = next;
     return array;
   }
-  const map = isPlainObject(output) ? output : {};
-  const previous = Object.hasOwn(map, key) ? map[key] : undefined;
-  return { ...map, [key]: restoreSentinel(previous, rest, value) };
+  if (!isPlainObject(output) || !Object.hasOwn(output, key)) return output;
+  const previous = output[key];
+  const next = restoreSentinel(previous, rest, value);
+  return next === previous ? output : { ...output, [key]: next };
 }
 
 function isAtOrBelow({ path: issuePath }: StandardSchemaV1.Issue, path: SentinelPath): boolean {
@@ -150,7 +208,7 @@ function validateWrite(schema: StandardSchemaV1, data: DocumentData): DocumentDa
   }
 
   const sentinels: Sentinel[] = [];
-  const result = safeValidateSchema(schema, copyForValidation(data, [], sentinels));
+  const result = safeValidateSchema(schema, copyForValidation(data, sentinels));
   if (result.success) return restoreSentinels(result.value, sentinels);
 
   const nonSentinelIssues = result.issues.filter(issue => !sentinels.some(({ path }) => isAtOrBelow(issue, path)));
@@ -172,9 +230,8 @@ function validateWrite(schema: StandardSchemaV1, data: DocumentData): DocumentDa
         advanced = true;
       }
     }
-    // Placeholders are not the stored values, so a remaining failure cannot justify rejecting the write.
-    if (!advanced) return data;
-    const retry = safeValidateSchema(schema, copyForValidation(data, [], [], replacements));
+    if (!advanced) throw new SchemaValidationError(issues);
+    const retry = safeValidateSchema(schema, copyForValidation(data, undefined, replacements));
     if (retry.success) return restoreSentinels(retry.value, sentinels);
     issues = retry.issues;
   }
@@ -185,12 +242,17 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   private readonly hasNestedExclusions: boolean;
   private readonly nestedPrefixes: ReadonlySet<string>;
   private readonly createdAtField: string;
-  private readonly updatedAtField: string;
+  readonly updatedAtField: string;
   private readonly archivedAtField: string;
 
+  get autoTimestamps(): boolean {
+    return this.options.timestamps?.enabled !== false;
+  }
+
   constructor(private readonly options: ConverterPipelineOptions<TSchemas> = {}) {
-    const { timestamps, immutableFields = ['id', 'createdAt'], ignoreAttributesAtUpdate = [] } = options;
-    const excludedSet = new Set(['id', ...immutableFields, ...ignoreAttributesAtUpdate]);
+    const { timestamps, immutableFields = ['createdAt'], ignoreAttributesAtUpdate = [] } = options;
+    const excludedSet = new Set([...immutableFields, ...ignoreAttributesAtUpdate]);
+    if (options.injectId !== false) excludedSet.add('id');
     const nestedPrefixes = new Set<string>();
     let hasNestedExclusions = false;
     for (const field of excludedSet) {
@@ -230,14 +292,13 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   }
 
   toFirestoreCreate(data: DocumentData, context: WriteContext): DocumentData {
-    const { id: _id, ...input } = data;
-    const filtered = this.applyWriteFilters(input, context);
+    const filtered = this.applyWriteFilters(this.stripInjectedId(data), context);
     const createSchema = this.options.schemas?.create ?? this.options.schemas?.set ?? this.options.schemas?.base;
-    const { id: _validatedId, ...output } = this.validateWrite(filtered, createSchema);
+    const output = this.stripInjectedId(this.validateWrite(filtered, createSchema));
     const parentalIdField = this.options.parentalIdField ?? 'parentalId';
     return {
       ...output,
-      ...(this.options.timestamps?.enabled !== false ? { [this.createdAtField]: serverTimestamp() } : {}),
+      ...(this.autoTimestamps ? { [this.createdAtField]: serverTimestamp() } : {}),
       ...this.updatedAt(),
       ...(parentalIdField !== false && context.parentId !== undefined &&
         !Object.hasOwn(filtered, parentalIdField) && !Object.hasOwn(output, parentalIdField)
@@ -258,17 +319,23 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   }
 
   toFirestoreArchive(data: DocumentData, _context: WriteContext): DocumentData {
-    const { id: _id, ...output } = data;
+    const output = this.stripInjectedId(data);
     return {
       ...output,
-      ...(this.options.timestamps?.enabled !== false ? { [this.archivedAtField]: serverTimestamp() } : {}),
+      ...(this.autoTimestamps ? { [this.archivedAtField]: serverTimestamp() } : {}),
       ...this.updatedAt(),
     };
   }
 
   toFirestoreRestore(data: DocumentData, _context: WriteContext): DocumentData {
-    const { id: _id, [this.archivedAtField]: _archivedAt, ...output } = data;
+    const { [this.archivedAtField]: _archivedAt, ...output } = this.stripInjectedId(data);
     return { ...output, ...this.updatedAt() };
+  }
+
+  private stripInjectedId(data: DocumentData): DocumentData {
+    if (this.options.injectId === false) return data;
+    const { id: _id, ...output } = data;
+    return output;
   }
 
   private applyWriteFilters(data: DocumentData, context: WriteContext): DocumentData {
@@ -338,7 +405,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   }
 
   private updatedAt(): DocumentData {
-    return this.options.timestamps?.enabled !== false ? { [this.updatedAtField]: serverTimestamp() } : {};
+    return this.autoTimestamps ? { [this.updatedAtField]: serverTimestamp() } : {};
   }
 }
 
@@ -348,4 +415,4 @@ export function createConverterPipeline<TSchemas extends SchemaSet = SchemaSet>(
   return new ConverterPipeline(options);
 }
 
-export const pipeline = createConverterPipeline();
+export const pipeline = /* @__PURE__ */ createConverterPipeline();

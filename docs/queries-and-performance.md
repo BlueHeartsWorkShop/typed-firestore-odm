@@ -18,7 +18,7 @@ Every ODM method maps deterministically to underlying Admin SDK, Web modular SDK
 | `collection.getMany(N)` | `db.getAll(...refs)` — **1 RPC** for all `N` IDs | Deduplicated per collection, chunked by 30 via `where(documentId(), 'in', chunk)` — **`ceil(U / 30)` parallel RPCs** (`U` = unique IDs) | **Admin:** 1 read per existing document returned. **Web:** 1 read per matched document, **minimum 1 read per query RPC** (even if 0 docs match) | Full bytes of matched documents only |
 | `collection.getMany([])` | No SDK call — **0 RPCs** | No SDK call — **0 RPCs** | **0 reads** | 0 bytes |
 | `query.get()` / `collection.getAll()` | `query.get()` — **1 RPC** | `getDocs(query)` — **1 RPC** | 1 read per matched document, **minimum 1 read** if 0 docs match | Full bytes of all matched documents |
-| `query.first()` | Appends `limit(1)` unless `limit`/`limitToLast` is already set — **1 RPC** | Same — **1 RPC** | 1 read if matched, **minimum 1 read** if 0 docs match | At most 1 document |
+| `query.first()` | Applies `limit(1)` to forward queries — **1 RPC** | Same — **1 RPC** | 1 read if matched, **minimum 1 read** if 0 docs match | Up to 1 document for forward queries |
 | `count()` / `sum(f)` / `average(f)` / `aggregate(spec)` | `query.aggregate(spec).get()` — **1 RPC** | `getAggregateFromServer(query, spec)` — **1 RPC** | **1 document read per 1,000 index entries matched** (rounded up, **minimum 1 read** per query even if 0 match) | **Zero document payload** (scalar numeric result only) |
 | `query.select(...fields).get()` | Native `query.select(...fields)` — **1 RPC** | `getDocs(query)` + client-side `projectFields()` — **1 RPC** | **Unchanged:** 1 read per matched document (min 1) | **Admin:** reduced to projected fields. **Web:** **full document payload** (no wire savings) |
 | `query.paginate({ pageSize })` | `query.limit(pageSize + 1).get()` — **1 RPC** per page | Same — **1 RPC** per page | Up to `pageSize + 1` reads (min 1). The lookahead `+1` doc is read and billed whenever `hasMore` is `true` | Up to `pageSize + 1` documents |
@@ -77,7 +77,7 @@ const stats = await orders
 1. **Admin vs Web wire cost:**
    - **Admin SDK** emits native `query.select(...fields)` — Firestore strips unrequested fields on the server before transmitting bytes.
    - **Web SDK** lacks server-side field projection; `createWebAdapter` executes `getDocs()` for full documents and runs `projectFields(raw, selectFields)` client-side (`src/adapters/shared.ts`).
-2. **Automatic validation bypass:** Inside `TypedQuery.resolveReadOptions()` (`src/core/collection.ts`), whenever a query contains any `select` constraint and `options?.validate` is `undefined`, the ODM automatically sets `{ validate: false }` so partial documents do not throw `SchemaValidationError`. Passing `{ validate: true }` explicitly re-enables full schema validation (and throws if required fields were omitted).
+2. **Automatic validation bypass:** Inside `TypedQuery.resolveReadOptions()` (`src/core/query.ts`), whenever a query contains any `select` constraint and `options?.validate` is `undefined`, the ODM automatically sets `{ validate: false }` so partial documents do not throw `SchemaValidationError`. Passing `{ validate: true }` explicitly re-enables full schema validation (and throws if required fields were omitted).
 3. **Never omit `orderBy` fields from `select()` when paginating:** `paginate()` extracts cursor values from `lastSnapshot.data()`. If you run `.orderBy('price', 'desc').select('name').paginate({ pageSize: 20 })`, `getFieldByPath(data, 'price')` returns `undefined` and breaks the next page's cursor. Always include every `orderBy` field in `select(...)`.
 4. **Path conflict handling:** `projectFields()` skips `undefined` values, ignores empty path segments, and silently drops a nested projection if an earlier selected path already populated that key with a non-plain-object value (e.g., selecting both `'meta'` as a primitive and `'meta.tag'`).
 
@@ -172,29 +172,23 @@ Firestore's automatic single-field indexes apply only to `COLLECTION` scope — 
 
 ## 3. Cursor Pagination (`paginate`) & Streaming (`stream`) Deep Dive
 
-Avoid offset-based pagination in Firestore — offsets still read and bill every skipped document. `typed-firestore-odm` implements cursor pagination directly on `TypedQuery`, `Collection`, and `CollectionGroup` (`src/core/collection.ts`, `src/core/collection-group.ts`).
+Avoid offset-based pagination in Firestore — offsets still read and bill every skipped document. `typed-firestore-odm` implements cursor pagination directly on `TypedQuery`, `Collection`, and `CollectionGroup` (`src/core/query.ts`, `src/core/collection-group.ts`).
 
 ### How `paginate()` Works Internally (`limit(pageSize + 1)`)
 
 `paginate({ pageSize, cursor, validate })` executes **exactly 1 query RPC per page** without a separate `count()` call:
 
-1. Validates `pageSize` is an integer `>= 1` (throws `RangeError` otherwise).
-2. Inspects existing `orderBy` constraints:
-   - **If explicit `orderBy` exists:** `orderFields` is the ordered list of those field names.
-   - **If no explicit `orderBy` exists:** appends `orderBy('__name__', 'asc')` and sets `orderFields = ['__name__']`.
-3. If `cursor !== undefined`, appends `startAfter(...cursor)`.
-4. Appends `limit(pageSize + 1)` — the **lookahead probe**.
-5. Checks `hasMore = snapshots.length > pageSize`:
-   - If `true`: slices `pageSnapshots = snapshots.slice(0, pageSize)` and computes `nextCursor` from `pageSnapshots.at(-1)`.
-   - If `false`: returns all `snapshots` and sets `nextCursor = undefined`.
-6. Maps `pageSnapshots` through `readModel(model, snapshot, readOptions)` (respecting `select()`'s default `validate: false` unless overridden).
+1. Validates that `pageSize` is a positive integer and rejects queries with `limit()` or `limitToLast()`.
+2. Adds missing inequality fields in lexical order before the `__name__` tie-breaker. Appends `__name__` when it has no explicit order. Added fields use the last explicit direction, defaulting to ascending.
+3. Checks that the final `select()` covers every order field except `__name__`. Selecting a parent field covers its nested fields.
+4. Applies `startAfter(...cursor)` if supplied, then fetches with `limit(pageSize + 1)`.
+5. If another page exists, builds `nextCursor` from the last returned document's sort values and key. Converts up to `pageSize` documents. With `select()`, validation defaults to `false`.
 
 ```ts
 // First page
 const page1 = await orders
   .where('status', '==', 'paid')
   .orderBy('createdAt', 'desc')
-  .orderBy('__name__', 'desc') // tie-breaker!
   .paginate({ pageSize: 25 });
 
 // Subsequent page (pass nextCursor back verbatim)
@@ -202,14 +196,13 @@ if (page1.hasMore && page1.nextCursor !== undefined) {
   const page2 = await orders
     .where('status', '==', 'paid')
     .orderBy('createdAt', 'desc')
-    .orderBy('__name__', 'desc')
     .paginate({ pageSize: 25, cursor: page1.nextCursor });
 }
 ```
 
 ### Default `__name__` Ordering (`id` vs `path`)
 
-When building `nextCursor`, the ODM extracts `'__name__'` differently depending on query scope (`src/core/collection.ts`):
+When building `nextCursor`, the ODM extracts `'__name__'` differently depending on query scope (`src/core/query.ts`):
 
 | Query Scope | Value Extracted for `'__name__'` | Adapter Translation |
 | --- | --- | --- |
@@ -218,25 +211,9 @@ When building `nextCursor`, the ODM extracts `'__name__'` differently depending 
 
 Firestore requires full document paths when filtering or cursored on `documentId()` inside a `CollectionGroup` query because two different parent documents can share the same child document ID (e.g., `users/ada/posts/shared` and `users/grace/posts/shared`).
 
-### Tie-Breaker Requirement (Preventing Skipped or Duplicate Rows)
+### Cursors for Documents with Equal Sort Values
 
-> [!CAUTION]
-> **Critical correctness rule:** Never paginate on a non-unique `orderBy` field alone!
-
-Consider documents A, B, and C with identical `createdAt = 1000` and `pageSize = 2`:
-
-- **Without tie-breaker** (`.orderBy('createdAt', 'desc')`):
-  - `orderFields` is `['createdAt']`.
-  - Page 1 returns `[A, B]` and sets `nextCursor = [1000]`.
-  - Page 2 runs `startAfter(1000)`.
-  - Document C also has `createdAt = 1000`, so **`startAfter(1000)` skips C permanently!**
-- **With tie-breaker** (`.orderBy('createdAt', 'desc').orderBy('__name__', 'desc')`):
-  - `orderFields` is `['createdAt', '__name__']`.
-  - Page 1 returns `[C, B]` (deterministic descending ID order) and sets `nextCursor = [1000, 'B']`.
-  - Page 2 runs `startAfter(1000, 'B')`.
-  - Document A (`[1000, 'A']`) is strictly after `[1000, 'B']` in descending order, so **zero rows are skipped and zero rows are duplicated**.
-
-Always keep the tie-breaker direction consistent with your composite index definition in `firestore.indexes.json`.
+If documents A, B and C all have `createdAt = 1000`, `.orderBy('createdAt', 'desc')` also orders by document key descending. With a page size of two, the first page returns C and B. The next page uses cursor `[1000, 'B']` and starts with A.
 
 ### Exact-Boundary Behavior & Serialization
 
@@ -282,7 +259,7 @@ if (pendingUpdates.length > 0) {
 
 ## 4. Bulk Write Engineering (`bulkCreate` / `bulkUpdate` / `bulkDelete`)
 
-All three bulk helpers slice inputs into fixed chunks and commit each chunk as a single Firestore batch (`src/core/collection.ts`).
+All three bulk helpers slice inputs into fixed chunks and commit each chunk as a single Firestore batch (`src/core/references.ts`).
 
 ### Options & Validation Rules
 
@@ -424,7 +401,6 @@ Inside `validateWrite(schema, data)`:
 - [ ] Every collection query has a bounded `limit(N)` or uses `paginate()` / `stream()`.
 - [ ] Totals, counts, and averages use `count()` / `sum()` / `average()` / `aggregate()` instead of `getAll()`.
 - [ ] Multi-ID lookups use `collection.getMany(ids)` instead of `Promise.all(ids.map(id => doc(id).get()))`.
-- [ ] Every `paginate()` / `stream()` query with a non-unique `orderBy` field appends `.orderBy('__name__', direction)` as a tie-breaker.
 - [ ] Every `select(...)` combined with `paginate()` / `stream()` includes all `orderBy` fields in the selection.
 - [ ] All composite indexes and `COLLECTION_GROUP` field overrides exist in `firestore.indexes.json` and were tested against the Emulator.
 - [ ] Large `bulkCreate` workloads run on the Admin SDK (not Web SDK) to avoid extra precondition transaction reads.

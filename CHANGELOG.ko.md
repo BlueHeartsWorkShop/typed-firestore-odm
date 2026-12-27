@@ -21,8 +21,23 @@
 - `TypedQuery`, `Collection`, `CollectionGroup`에 필드 프로젝션 `select(...fields)` 추가 (명시하지 않으면 `validate` 기본값 `false`).
 - `TypedQuery`, `Collection`, `CollectionGroup`에 커서 기반 페이지네이션(`paginate`)과 비동기 스트림(`stream`) 추가.
 - `ConverterPipeline` 핫패스와 인메모리 `Collection` I/O를 측정하는 Vitest v5 벤치마크 스위트(`pnpm bench`) 추가.
+- `typed-firestore-odm/memory` 서브패스 export 추가(루트 export는 유지).
+
+### Security
+
+- FieldValue sentinel을 `Symbol.for('typed-firestore-odm.fieldValue')`로 브랜딩해 일반 JSON이 sentinel로 위장할 수 없게 했다.
+- 어떤 sentinel placeholder로도 검증되지 않는 쓰기는 미검증 입력을 기록하지 않고 `SchemaValidationError`를 던지며, 스키마가 제거한 key는 복원하지 않는다.
+
+### Fixed
+
+- merge `set`의 입력 타입을 `ModelMergeSetInput<M>`(점 경로 key 없음)로 바꾸고, 자동 `updatedAt` 필드를 `mergeFields`에 추가.
+- `injectId: false`이면 쓰기에서 호출자의 `id`를 유지.
+- `paginate()` / `stream()`이 명시한 `orderBy('__name__')` 순서를 유지하고, 빠진 부등식·문서 키 정렬을 추가하며, `limit()` / `limitToLast()`를 거부. 저장해 둔 커서는 첫 페이지부터 다시 생성해야 할 수 있음.
+- adapter 동작 일치: Admin `getDocuments()`는 500개 단위로 읽고, Web `getDocuments()`는 경로를 정규화하며 동시성을 20으로 제한. Web 트랜잭션은 `tx.get()` 결과를 `create` 검사에 재사용하고 `code: 'already-exists'`를 보고. 모든 adapter가 마지막 `select()`를 적용하고 빈 `select()`를 지원. Memory는 `!= null`과 반복 커서에서 Firestore와 동일하게 동작.
 
 ### Changed
+
+- core를 순환 import와 `core` → `adapters` 런타임 import가 없는 모듈로 분리.
 
 - `ConverterPipeline` 핫패스 최적화: 평면/중첩 제외 경로와 타임스탬프 필드명 사전 계산, 중첩 제외가 없는 경우 `stripUpdateFields` 제로카피 처리, 일반 쓰기 객체에서 깊은 복사를 생략하는 `containsSentinel` 패스트패스.
 - 저장소 메타데이터 및 문서 링크를 `BlueHeartsWorkShop/typed-firestore-odm`으로 업데이트.

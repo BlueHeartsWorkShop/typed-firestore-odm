@@ -306,12 +306,12 @@ describe('Phase 2 Firestore I/O optimizations', () => {
       const p1 = await ordered.paginate({ pageSize: 2 });
       expect(p1.items.map(i => i.price)).toEqual([50, 40]);
       expect(p1.hasMore).toBe(true);
-      expect(p1.nextCursor).toEqual([40]);
+      expect(p1.nextCursor).toEqual([40, 'e']);
 
       const p2 = await ordered.paginate({ pageSize: 2, cursor: p1.nextCursor });
       expect(p2.items.map(i => i.price)).toEqual([30, 20]);
       expect(p2.hasMore).toBe(true);
-      expect(p2.nextCursor).toEqual([20]);
+      expect(p2.nextCursor).toEqual([20, 'd']);
 
       const p3 = await ordered.paginate({ pageSize: 2, cursor: p2.nextCursor });
       expect(p3.items.map(i => i.price)).toEqual([10]);

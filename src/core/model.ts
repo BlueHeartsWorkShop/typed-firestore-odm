@@ -2,15 +2,17 @@ import type { FirestoreAdapter } from '../adapters/types';
 import { ConverterPipeline } from '../converters/pipeline';
 import type { ConverterPipelineOptions } from '../converters/pipeline';
 import { createTypeGuard } from '../schema/standard-schema';
-import type { TimestampLike, UpdateData, WithFieldValue } from '../types/firestore';
 import type {
-  InferBaseData, InferCreateInput, InferGetData, InferGetInput, InferSchemaInput, InferSetInput, SchemaSet,
+  InferCreateInput, InferGetInput, InferSchemaInput, InferSetInput, SchemaSet,
 } from '../types/schema';
-import { ArchiveCollection } from './archive-collection';
-import { Collection } from './collection';
 import { CollectionGroup } from './collection-group';
+import { ArchiveCollection, Collection, type Document } from './references';
 import { assertPathSegment } from './conversion';
-import type { Document } from './document';
+import type { AnyModel } from './model-types';
+
+export type {
+  AnyModel, ModelArchivedData, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelSetInput, ModelSubcollections, ModelUpdateInput,
+} from './model-types';
 
 type Prettify<T> = { [K in keyof T]: T[K] } & {};
 
@@ -34,15 +36,6 @@ function mergeArrays<T>(base?: readonly T[], extra?: readonly T[]): readonly T[]
 function mergeUnique(base?: readonly string[], extra?: readonly string[]): readonly string[] | undefined {
   if (base === undefined && extra === undefined) return undefined;
   return [...new Set([...(base ?? []), ...(extra ?? [])])];
-}
-
-export interface AnyModel {
-  readonly name: string;
-  readonly schemas: SchemaSet;
-  readonly pipeline: ConverterPipeline;
-  readonly archiveCollectionName: string;
-  readonly subcollections: Record<string, AnyModel>;
-  readonly injectId?: boolean | undefined;
 }
 
 export interface ModelOptions<
@@ -82,25 +75,6 @@ export interface BoundModel<TModel extends AnyModel> {
   archiveCollection(path?: string): ArchiveCollection<TModel>;
 }
 
-type InjectIdMeta<T, TInjectId extends boolean | undefined> =
-  TInjectId extends false
-    ? T
-    : 'id' extends keyof T
-      ? T
-      : T extends object
-        ? Prettify<T & { readonly id: string }>
-        : T;
-
-export type ModelGetData<M extends AnyModel> = InjectIdMeta<InferGetData<M['schemas']>, M['injectId']>;
-export type ModelSetInput<M extends AnyModel> = WithFieldValue<InferSetInput<M['schemas']>>;
-export type ModelCreateInput<M extends AnyModel> = WithFieldValue<InferCreateInput<M['schemas']>>;
-type PartialWrite<T> = T extends object ? UpdateData<T> : never;
-export type ModelUpdateInput<M extends AnyModel> = PartialWrite<InferSetInput<M['schemas']>>;
-export type ModelArchivedData<M extends AnyModel> = Omit<InferBaseData<M['schemas']>, 'id'> & {
-  readonly archivedAt?: TimestampLike;
-};
-export type ModelSubcollections<M extends AnyModel> = M['subcollections'];
-
 export class Model<
   TName extends string,
   TSchemas extends SchemaSet,
@@ -132,10 +106,10 @@ export class Model<
     assertPathSegment(this.archiveCollectionName, 'Archive collection name');
 
     const { base, get = base, set = base, create = set } = this.schemas;
-    this.isBase = createTypeGuard(base) as typeof this.isBase;
-    this.isGet = createTypeGuard(get) as typeof this.isGet;
-    this.isSet = createTypeGuard(set) as typeof this.isSet;
-    this.isCreate = createTypeGuard(create) as typeof this.isCreate;
+    this.isBase = /* @__PURE__ */ createTypeGuard(base) as typeof this.isBase;
+    this.isGet = /* @__PURE__ */ createTypeGuard(get) as typeof this.isGet;
+    this.isSet = /* @__PURE__ */ createTypeGuard(set) as typeof this.isSet;
+    this.isCreate = /* @__PURE__ */ createTypeGuard(create) as typeof this.isCreate;
   }
 
   withSubcollections<const TExtra extends Record<string, AnyModel>>(

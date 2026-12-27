@@ -290,12 +290,12 @@ class TypedQuery<
 | --- | --- | --- | --- |
 | `get(options?)` | `Promise<readonly TResult[]>` | 변환·검증(`select()` 사용 시 `options.validate`가 `undefined`이면 자동 비활성) | 쿼리 RPC 1회 |
 | `getRaw()` | `Promise<readonly Record<string, unknown>[]>` | `pipeline.fromFirestoreRaw(data)`만 실행. `id`, `readFilters`, 검증 없음 | 쿼리 RPC 1회 |
-| `first(options?)` | `Promise<TResult \| undefined>` | `limit` 또는 `limitToLast`가 **없을 때만** `limit(1)` 추가 | 쿼리 RPC 1회 |
+| `first(options?)` | `Promise<TResult \| undefined>` | 일반 쿼리에 `limit(1)` 적용 | 쿼리 RPC 1회 |
 | `aggregate<TSpec extends TypedAggregateSpec<TQuery>>(spec)` | `Promise<AggregateResult<TSpec>>` | 실행 전 `select` 제약 제거. `sum`/`average`는 `NumericFieldPath<TQuery>`만 허용 | 집계 RPC 1회 |
 | `count()` | `Promise<number>` | 빈 결과셋에서 `0` 반환 | 집계 RPC 1회 |
 | `sum(field)` | `Promise<number>` | `field: NumericFieldPath<TQuery>`. 빈 결과셋 또는 숫자 필드 없음 시 `0` 반환 | 집계 RPC 1회 |
 | `average(field)` | `Promise<number \| null>` | `field: NumericFieldPath<TQuery>`. 빈 결과셋 또는 숫자 필드 없음 시 `null` 반환 | 집계 RPC 1회 |
-| `paginate(options)` | `Promise<PageResult<TResult>>` | `{ items, nextCursor, hasMore }`. 정렬이 없으면 `orderBy('__name__', 'asc')` 추가 | `limit(pageSize + 1)` 쿼리 RPC 1회 |
+| `paginate(options)` | `Promise<PageResult<TResult>>` | 마지막 정렬 필드가 `__name__`이 아니면 추가 | `limit(pageSize + 1)` 쿼리 RPC 1회 |
 | `stream(options?)` | `AsyncGenerator<TResult>` | 기본 `pageSize = 100`으로 `paginate` 반복 | 페이지당 RPC 1회. `break` 시 즉시 중단 |
 
 #### 파라미터 제약 및 기본값
@@ -303,7 +303,7 @@ class TypedQuery<
 | 타입 / 옵션 | 필드 | 타입 | 기본값 | 제약 |
 | --- | --- | --- | --- | --- |
 | `PaginateOptions` | `pageSize` | `number` | 필수 | 정수 `>= 1` |
-| `PaginateOptions` | `cursor` | `readonly unknown[] \| undefined` | `undefined` | `orderFields`(미정렬 시 `['__name__']`)와 일치 |
+| `PaginateOptions` | `cursor` | `readonly unknown[] \| undefined` | `undefined` | 같은 쿼리의 `nextCursor`를 전달 |
 | `PaginateOptions` | `validate` | `boolean \| undefined` | `select()` 사용 시 `false`, 아니면 `model.validateOnGet` | 명시한 값이 우선 |
 | `StreamOptions` | `pageSize` | `number \| undefined` | `100` | 정수 `>= 1`(첫 페이지 요청 시점에 지연 검사) |
 | `StreamOptions` | `validate` | `boolean \| undefined` | `paginate`와 동일 | 명시한 값이 우선 |
@@ -314,6 +314,7 @@ class TypedQuery<
 | 에러 | 발생 조건 |
 | --- | --- |
 | `RangeError` | `paginate` 또는 `stream`의 `pageSize`가 `>= 1`인 정수가 아님(`pageSize must be an integer >= 1`) |
+| `Error` | `paginate()` 또는 `stream()`에 `limit()`이나 `limitToLast()`가 있거나 마지막 `select()`에 `__name__` 외의 정렬 필드가 빠짐 |
 | `SchemaValidationError` | `get()`, `first()`, `paginate()`, `stream()`에서 문서 하나라도 `get ?? base` 검증에 실패함 |
 | `TypeError` | 스키마가 plain object가 아닌 값을 반환함 |
 | `Error` | 읽기 검증 중 비동기 스키마 |
@@ -324,10 +325,10 @@ class TypedQuery<
 
 - **`select()` 자동 비활성:** `select('name')` 호출 시 `{ validate }`를 생략하면 부분 프로젝션이 필수 필드 검증에 걸리지 않도록 `validate: false`를 자동 적용한다. `select('name').get({ validate: true })`처럼 명시하면 검증이 켜지며, 빠진 필드가 `get ?? base`에서 optional이 아니면 실패한다.
 - **Web `select()` 비용:** Web SDK에는 서버 프로젝션이 없으므로 `createWebAdapter`는 전체 문서를 내려받은 뒤 `projectFields`로 클라이언트에서 추려낸다. 과금은 Admin과 Web 모두 문서당 읽기 1회다.
-- **기존 limit이 있을 때의 `first()`:** `.limit(5).first()` 또는 `.limitToLast(3).first()`는 `limit(1)`을 주입하지 않고 기존 limit 그대로 실행해 `[0]`번 스냅샷을 반환한다.
+- `.limit(5).first()`는 `limit(1)`로 실행한다. `.limitToLast(3).first()`는 마지막 세 문서 중 정렬상 첫 문서를 반환한다.
 - **검증 실패 시 쿼리 전체 실패:** 50개 중 1개 문서만 검증에 실패해도 `get()`은 `SchemaValidationError`로 전체 실패한다.
 - **빈 집계 결과:** `count()`는 `0`, `sum(field)`는 `0`, `average(field)`는 `null`을 반환한다. Memory에서는 숫자가 아니거나 유한하지 않은 값(`NaN` / `Infinity`)을 `sum`과 `average`에서 제외한다.
-- **중복 정렬 키에서의 cursor 드리프트:** 직접 `.orderBy('__name__')`을 추가하지 않으면 `nextCursor`에 `'__name__'`이 포함되지 않는다. 경계값이 중복되면 `startAfter`가 문서를 건너뛰거나 중복 반환할 수 있다. [쿼리와 성능](./queries-and-performance.ko.md)을 참고한다.
+- `paginate()`는 빠진 부등식 필드를 이름순으로 정렬 목록에 추가하고 `__name__`으로 동률을 구분한다. 자동 추가 필드는 마지막 정렬 방향을 따르고 `select()`와 커서에도 포함된다.
 - **`Collection` vs `CollectionGroup`의 `'__name__'` cursor:** `Collection`은 `lastSnapshot.id`, `CollectionGroup`은 `lastSnapshot.path`를 사용한다.
 
 ---
@@ -378,7 +379,7 @@ class TypedQuery<
 #### 파라미터 제약 및 기본값
 
 - 생성자 `path`: `joinPath(path)`로 정규화되며 `getDocumentIdFromPath(path)`가 비어 있지 않도록 짝수 개(`>= 2`) 세그먼트여야 한다.
-- `set(data, options)`: `merge: true` 또는 `mergeFields`가 정의되어 있으면 `ConverterPipeline.toFirestoreSet`은 merge 모드(검증 생략)로 동작한다. 둘 다 넘기면 `normalizeSetOptions`가 `mergeFields`를 우선한다.
+- `set(data, options)`: `merge: true` 또는 `mergeFields`가 정의되어 있으면 `ConverterPipeline.toFirestoreSet`은 merge 모드(검증 생략)로 동작한다. 둘 다 넘기면 `mergeFields`가 우선한다. 병합 데이터의 타입은 점 경로 key가 없는 `ModelMergeSetInput<M>`이다. 데이터는 중첩 객체로 전달하고, 점으로 구분한 경로는 `mergeFields` 마스크에만 넣는다. 자동 타임스탬프가 켜져 있으면 ODM이 설정된 수정 타임스탬프 필드(기본값 `updatedAt`)를 마스크에 추가하며, 트랜잭션·배치 쓰기에도 적용된다. `injectId: false`이면 `id`는 일반 필드이므로 쓰기에서 유지된다.
 - `archive(archiveCollection)`: 기본값은 `this.archiveCollection()`.
 
 #### 예외 매트릭스
@@ -429,7 +430,7 @@ class DocumentNotFoundError extends Error {
 | `doc(id)` | 아카이브 내부의 `Document<M>` | **RPC 0회** |
 | `get(id)` / `getRaw(id)` | 저장된 **원본** 데이터 또는 `undefined` | 읽기 RPC 1회 |
 | `getAll()` | 전체 기록의 **원본** 데이터 | 쿼리 RPC 1회 |
-| `query()` | `TypedQuery<M>`(`.get()` 호출 시 `injectId`, `readFilters`, 검증을 **적용함**) | 종결 전 **RPC 0회** |
+| `query()` | `archivedAt` 등 아카이브 필드로 조회한다. `get()`, `first()`, `paginate()`는 모델 변환을 적용한다. `getRaw()`는 선택한 저장 필드 타입을 반환한다. | 종결 전 **RPC 0회** |
 | `archiveDocument(sourceDoc)` | `runTypedTransaction(this.adapter, tx => tx.archive(sourceDoc, this))` | 트랜잭션 1회(읽기 1 + 생성 1 + 삭제 1) |
 | `restore(id, targetCollection)` | 트랜잭션으로 복원하고 복원된 `Document<M>` 반환 | 트랜잭션 1회(읽기 1 + 생성 1 + 삭제 1) |
 | `purge(id)` | 아카이브 기록 영구 삭제(멱등) | 쓰기 RPC 1회 |
@@ -449,7 +450,7 @@ class DocumentNotFoundError extends Error {
 
 - **`get()` / `getAll()`은 변환하지 않는다:** 반환 타입은 `ModelArchivedData<M>`이지만 내부적으로 `getRaw()`를 호출하므로 검증, `readFilters`, `id` 주입을 하지 않는다.
 - **`query().get()`은 변환한다:** `archive.get(id)`와 달리 `archive.query().get()`은 `fromFirestoreGet`과 `get ?? base` 검증을 실행한다. 아카이브 문서에 필수 필드가 없거나 스키마에 없는 `archivedAt`이 있다면 `{ validate: false }`를 넘겨야 한다.
-- **`restore()`는 `set` 검증을 하지 않는다:** `pipeline.toFirestoreRestore`로 `id`와 `archivedAtField`를 제거하고 `updatedAt`만 갱신하며, 기존 `createdAt`과 저장 필드를 유지한다.
+- **`restore()`는 `set` 검증을 하지 않는다:** `pipeline.toFirestoreRestore`로 `archivedAtField`(`injectId: false`가 아니면 `id`도)를 제거하고 `updatedAt`만 갱신하며, 기존 `createdAt`과 저장 필드를 유지한다.
 
 ---
 
@@ -537,24 +538,24 @@ const pipeline: ConverterPipeline; // default options, no schemas
 | --- | :---: | :---: | :---: | --- |
 | `fromFirestoreRaw` | — | — | — | `data` 그대로 반환 |
 | `fromFirestoreGet` | — | — | `get ?? base`(활성 시) | `id` 주입(`injectId !== false`), `readFilters` 실행 |
-| `toFirestoreCreate` | `id`만 | `createdAt`, `updatedAt` | `create ?? set ?? base`(활성 시) | `id` 제거 후, 검증 전 `writeFilters` 실행. 중첩 문서이고 없으면 `parentalId` 추가 |
+| `toFirestoreCreate` | `id`만(`injectId !== false`) | `createdAt`, `updatedAt` | `create ?? set ?? base`(활성 시) | `id` 제거 후, 검증 전 `writeFilters` 실행. 중첩 문서이고 없으면 `parentalId` 추가 |
 | `toFirestoreSet` (`merge: false`) | 검증 전후 모두 | `updatedAt` | `set ?? base`(활성 시) | `stripUpdateFields` 전 `writeFilters` 실행. `createdAt`은 추가하지 **않음** |
 | `toFirestoreSet` (`merge: true`) | 예 | `updatedAt` | — | `stripUpdateFields` 전 `writeFilters` 실행. 스키마 검증 생략 |
 | `toFirestoreUpdate` | 예 | `updatedAt` | — | `stripUpdateFields` 전 `writeFilters` 실행. 중첩 제외가 없으면 제로카피 패스트패스 |
-| `toFirestoreArchive` | `id`만 | `archivedAt`, `updatedAt` | — | 나머지 필드 원문 유지 |
-| `toFirestoreRestore` | `id`, `archivedAtField` | `updatedAt` | — | 나머지 필드(`createdAt` 포함) 유지 |
+| `toFirestoreArchive` | `id`만(`injectId !== false`) | `archivedAt`, `updatedAt` | — | 나머지 필드 원문 유지 |
+| `toFirestoreRestore` | `id`(`injectId !== false`), `archivedAtField` | `updatedAt` | — | 나머지 필드(`createdAt` 포함) 유지 |
 
 #### 예외 매트릭스
 
 | 에러 | 발생 조건 |
 | --- | --- |
-| `SchemaValidationError` | 스키마 검증 실패(쓰기 시 non-sentinel 이슈, 읽기 시 모든 이슈) |
+| `SchemaValidationError` | 쓰기(어떤 sentinel placeholder도 스키마를 통과하지 못하는 경우 포함) 또는 읽기에서 스키마 검증 실패 |
 | `TypeError` | 스키마가 plain object가 아닌 값을 반환함(`A Firestore document schema must return an object`) |
 | `Error` | 비동기 스키마 |
 
 #### 엣지 케이스
 
-- **쓰기 시 sentinel placeholder 재시도:** `data`에 `FieldValueSentinel`이 있고 스키마가 거부하면, 파이프라인은 placeholder(`increment` → `[operand, 0]`, `arrayUnion`/`arrayRemove` → `[elements]`, `serverTimestamp` → `[TimestampLike, Date]`, `deleteField` → `[OMIT]`)로 재시도한다. 모든 placeholder를 써도 sentinel 경로에서만 실패한다면 예외를 던지지 않고 원본 `data`를 반환한다.
+- **쓰기 시 sentinel placeholder 재시도:** `data`에 `FieldValueSentinel`이 있고 스키마가 거부하면, 파이프라인은 placeholder(`increment` → `[operand, 0]`, `arrayUnion`/`arrayRemove` → `[elements]`, `serverTimestamp` → `[TimestampLike, Date]`, `deleteField` key는 검증용 복사본에서 제외)로 재시도한다. 성공하면 스키마 출력에 남아 있는 경로에만 sentinel을 복원하므로, 스키마가 제거한 key는 되살아나지 않는다. 어떤 placeholder도 스키마를 통과하지 못하면 `SchemaValidationError`를 던지며, 검증되지 않은 입력은 기록하지 않는다. placeholder는 Firestore에 저장될 값의 제약을 강제하지 않는다. 엄격한 제약이 필요하면 타임스탬프 필드에는 `timestampSchema()`를, sentinel을 명시적으로 허용하려면 `withFieldValueSchema()`를 사용한다.
 - **중첩 제외 후 빈 객체 제거:** dot-path 제외로 중첩 map의 모든 key가 사라지면, 기존 map을 `{}`로 덮어쓰지 않도록 부모 key도 함께 드롭한다. sentinel과 `TimestampLike`는 map으로 순회하지 않고 원자 값으로 취급한다.
 - **I/O 및 비용:** 순수 CPU. **Firestore RPC 0회.**
 
@@ -594,6 +595,8 @@ const pipeline: ConverterPipeline; // default options, no schemas
 
 타입: `FieldValueSentinel`, `FieldValueKind`, `ServerTimestampSentinel`, `IncrementSentinel`, `ArrayUnionSentinel<T>`, `ArrayRemoveSentinel<T>`, `DeleteFieldSentinel`, `TimestampLike`, `DateLike`.
 
+팩터리는 `Symbol.for('typed-firestore-odm.fieldValue')`로 브랜딩한 동결 객체를 반환하며, `isFieldValueSentinel`은 이 브랜드를 요구한다. `__odmFieldValue` 문자열만 일치하는 일반 객체나 파싱한 JSON은 일반 데이터다.
+
 같은 모델 코드가 Admin, Web, Memory 어댑터에서 똑같이 동작하도록 SDK 전용 `FieldValue` 객체 대신 이 sentinel을 사용한다.
 
 ---
@@ -622,8 +625,9 @@ const pipeline: ConverterPipeline; // default options, no schemas
 | `ModelGetData<M>` | `get()`의 결과. `injectId !== false`이고 스키마 출력에 `id`가 없으면 `{ readonly id: string }`을 자동 교차 |
 | `ModelSetInput<M>` | `WithFieldValue<InferSetInput<M['schemas']>>` |
 | `ModelCreateInput<M>` | `WithFieldValue<InferCreateInput<M['schemas']>>` |
-| `ModelUpdateInput<M>` | `update`와 merge `set`의 입력(`UpdateData<InferSetInput<M['schemas']>>`) |
-| `ModelArchivedData<M>` | `Omit<InferBaseData<M['schemas']>, 'id'> & { archivedAt?: TimestampLike }` |
+| `ModelMergeSetInput<M>` | merge `set`의 입력: `PartialWithFieldValue<InferSetInput<M['schemas']>>`(중첩 객체, 점 경로 key 없음) |
+| `ModelUpdateInput<M>` | `update`의 입력(`UpdateData<InferSetInput<M['schemas']>>`, 점 경로 허용) |
+| `ModelArchivedData<M>` | `InferBaseData<M['schemas']> & { archivedAt?: TimestampLike }`. `injectId: false`가 아니면 `id`를 제외 |
 | `ModelSubcollections<M>` | 선언한 자식 모델 |
 
 그 밖의 export 타입: `AnyModel`, `ModelOptions`, `ModelExtendOptions`, `BoundModel`, `Database`, `DatabaseCollections`, `DatabaseGroups`, `DatabaseArchives`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `CreateSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`, `IsLeafValue<T>`.
@@ -646,6 +650,7 @@ const pipeline: ConverterPipeline; // default options, no schemas
 ### Memory adapter
 
 ```ts
+// import { createMemoryAdapter } from 'typed-firestore-odm/memory';  // 또는 'typed-firestore-odm'
 function createMemoryAdapter(): MemoryAdapter;
 
 interface MemoryAdapter extends FirestoreAdapter {
@@ -695,7 +700,7 @@ const adapter = createAdminAdapter(getFirestore());
 
 - 시그니처: `createAdminAdapter(db: Firestore): FirestoreAdapter`.
 - peer dependency `firebase-admin >= 12` 필요.
-- `kind`: `'admin'`. 네이티브 `db.getAll()`, 네이티브 `doc.create()`, 서버 측 `.select()`, `AggregateField`, `Timestamp.now()`를 사용한다.
+- `kind`: `'admin'`. 네이티브 `db.getAll()`(경로 500개 단위 청크), 네이티브 `doc.create()`, 서버 측 `.select()`, `AggregateField`, `Timestamp.now()`를 사용한다.
 
 ---
 
@@ -711,7 +716,7 @@ const adapter = createWebAdapter(getFirestore(app));
 - 시그니처: `createWebAdapter(db: Firestore): FirestoreAdapter`.
 - peer dependency `firebase >= 11` 필요.
 - `kind`: `'web'`. 주요 차이점:
-  - `getDocuments`는 컬렉션 경로별로 그룹화하고 ID 중복을 제거한 뒤 최대 **30개 ID** 단위 `where(documentId(), 'in', chunk)` 쿼리를 병렬 실행한다.
+  - `getDocuments`는 경로를 정규화해 컬렉션별로 그룹화하고 ID 중복을 제거한 뒤, 최대 **30개 ID** 단위 `where(documentId(), 'in', chunk)` 쿼리를 동시에 최대 **20개**씩 실행한다.
   - `createDocument`와 `create`가 하나라도 포함된 `createBatch()`는 존재 여부 선검사를 위해 `runTransaction` 안에서 실행된다.
   - `select()`는 전체 문서를 내려받은 뒤 `projectFields`로 클라이언트에서 필드를 추려낸다.
 
@@ -741,7 +746,7 @@ const schemas = createModelSchemas({
 });
 ```
 
-sentinel은 쓰기 검증 시 `ConverterPipeline`이 이미 처리하므로, 모델에 sentinel을 전달하려는 목적만이라면 `withFieldValueSchema`가 필요 없다.
+sentinel은 쓰기 검증 시 `ConverterPipeline`이 이미 처리하므로, 모델에 sentinel을 전달하려는 목적만이라면 대개 `withFieldValueSchema`가 필요 없다. 어떤 placeholder도 통과할 수 없는 제약(예: 숫자·배열의 `.min()`)에는 필요하며, 없으면 쓰기가 `SchemaValidationError`를 던진다.
 
 ---
 
@@ -777,11 +782,9 @@ sentinel은 쓰기 검증 시 `ConverterPipeline`이 이미 처리하므로, 모
 - **원인:** SDK에서 `ignoreUndefinedProperties`를 켜지 않으면 `undefined`는 금지되며, `MemoryAdapter`는 `mergeFields`에 적힌 필드가 `data`에서 `undefined`이면 거부한다.
 - **해결:** 선택적 key를 생략하거나 `deleteField()`(`update()`·merge `set()` 전용)를 사용한다. `mergeFields`에 나열한 모든 key는 페이로드에 명시적으로 포함해야 한다. [스키마와 마이그레이션](./schemas-and-migrations.ko.md) 참고.
 
-### 6. `paginate()` / `stream()`에서 문서 건너뛰기 또는 중복
+### 6. `paginate()` / `stream()` 커서 형식 변경
 
-- **증상:** `status`, `score`, `createdAt`처럼 중복 값이 있는 필드로 정렬하면 페이지가 겹치거나 문서가 누락된다.
-- **원인:** `nextCursor`는 명시한 정렬 필드 값만 담으므로 경계값이 중복되면 `startAfter`가 모호해진다.
-- **해결:** 결정적 tie-breaker로 `.orderBy('__name__')`을 항상 추가한다(대응 색인 필요). `CollectionGroup`의 `'__name__'` cursor는 `id`가 아니라 전체 문서 `path`를 기대한다는 점에 주의한다. [쿼리와 성능](./queries-and-performance.ko.md) 참고.
+`nextCursor`에는 정렬 값과 문서 키가 포함된다. 같은 쿼리에서 받은 값을 그대로 전달한다. 새 정렬이 커서 필드를 추가하면 이전 버전에서 저장한 커서는 첫 페이지부터 다시 생성한다.
 
 ### 7. `Transaction reads must precede writes` 또는 어댑터 불일치 `TypeError`
 

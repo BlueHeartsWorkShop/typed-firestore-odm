@@ -1,8 +1,7 @@
 import type { FirestoreAdapter } from '../adapters/types';
-import { ArchiveCollection } from './archive-collection';
-import { Collection } from './collection';
 import { CollectionGroup } from './collection-group';
-import type { AnyModel } from './model';
+import { ArchiveCollection, Collection } from './references';
+import type { AnyModel } from './model-types';
 import { createTypedBatch, runTypedTransaction } from './transaction';
 import type { TypedBatch, TypedTransaction } from './transaction';
 

@@ -17,7 +17,9 @@ function snapshotOf(snapshot: DocumentSnapshot): DocumentSnapshotLike {
   return { id: snapshot.id, path: snapshot.ref.path, exists: snapshot.exists, data: () => snapshot.data() };
 }
 
-function applyConstraint(query: Query, constraint: QueryConstraintSpec): Query {
+const MAX_GET_ALL_BATCH = 500;
+
+function applyConstraint(query: Query, constraint: Exclude<QueryConstraintSpec, { readonly type: 'select' }>): Query {
   switch (constraint.type) {
     case 'where':
       return query.where(
@@ -36,12 +38,20 @@ function applyConstraint(query: Query, constraint: QueryConstraintSpec): Query {
     case 'startAfter': return query.startAfter(...constraint.values.map(encodeValue));
     case 'endAt': return query.endAt(...constraint.values.map(encodeValue));
     case 'endBefore': return query.endBefore(...constraint.values.map(encodeValue));
-    case 'select': return query.select(...constraint.fields);
   }
 }
 
 async function getQuery(query: Query, constraints: readonly QueryConstraintSpec[]) {
-  return (await constraints.reduce(applyConstraint, query).get()).docs.map(snapshotOf);
+  let selectedFields: readonly string[] | undefined;
+  for (const constraint of constraints) {
+    if (constraint.type === 'select') {
+      selectedFields = constraint.fields;
+    } else {
+      query = applyConstraint(query, constraint);
+    }
+  }
+  if (selectedFields !== undefined) query = query.select(...selectedFields);
+  return (await query.get()).docs.map(snapshotOf);
 }
 
 async function aggregateQuery<TSpec extends AggregateSpec>(
@@ -85,8 +95,13 @@ export function createAdminAdapter(db: Firestore): FirestoreAdapter {
     getDocument: async path => snapshotOf(await db.doc(path).get()),
     async getDocuments(paths) {
       if (paths.length === 0) return [];
-      const snaps = await db.getAll(...paths.map(path => db.doc(path)));
-      return snaps.map(snapshotOf);
+      const snapshots: DocumentSnapshotLike[] = [];
+      for (let i = 0; i < paths.length; i += MAX_GET_ALL_BATCH) {
+        const refs = paths.slice(i, i + MAX_GET_ALL_BATCH).map(path => db.doc(path));
+        const batch = await db.getAll(...refs);
+        for (const snapshot of batch) snapshots.push(snapshotOf(snapshot));
+      }
+      return snapshots;
     },
     async createDocument(path, data) { await db.doc(path).create(encodeData(data)); },
     async setDocument(path, data, options) { await db.doc(path).set(encodeData(data), normalizeSetOptions(options)); },

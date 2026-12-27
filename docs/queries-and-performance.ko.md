@@ -18,7 +18,7 @@
 | `collection.getMany(N)` | `db.getAll(...refs)` — 전체 `N`개 ID에 대해 **1 RPC** | 컬렉션별로 중복 제거 후 30개씩 분할하여 `where(documentId(), 'in', chunk)` — **`ceil(U / 30)` 병렬 RPC** (`U` = 고유 ID 수) | **Admin:** 반환된 기존 문서당 읽기 1회. **Web:** 일치하는 문서당 읽기 1회, **쿼리 RPC당 최소 1회**(0건 일치 포함) | 일치하는 문서의 전체 바이트 |
 | `collection.getMany([])` | SDK 호출 없음 — **0 RPC** | SDK 호출 없음 — **0 RPC** | **읽기 0회** | 0 바이트 |
 | `query.get()` / `collection.getAll()` | `query.get()` — **1 RPC** | `getDocs(query)` — **1 RPC** | 일치하는 문서당 읽기 1회, 0건 일치 시 **최소 1회** | 일치하는 모든 문서의 전체 바이트 |
-| `query.first()` | `limit`/`limitToLast`가 없으면 `limit(1)` 추가 — **1 RPC** | 동일 — **1 RPC** | 일치 시 읽기 1회, 0건 일치 시 **최소 1회** | 최대 1개 문서 |
+| `query.first()` | 일반 쿼리에 `limit(1)` 적용 — **1 RPC** | 동일 — **1 RPC** | 일치 시 읽기 1회, 0건 일치 시 **최소 1회** | 일반 쿼리에서 최대 1개 문서 |
 | `count()` / `sum(f)` / `average(f)` / `aggregate(spec)` | `query.aggregate(spec).get()` — **1 RPC** | `getAggregateFromServer(query, spec)` — **1 RPC** | **일치하는 인덱스 엔트리 1,000개당 읽기 1회**(올림, 0건 일치 시에도 쿼리당 **최소 1회**) | **문서 페이로드 전송 없음**(스칼라 숫자 결과만 전송) |
 | `query.select(...fields).get()` | 네이티브 `query.select(...fields)` — **1 RPC** | `getDocs(query)` + 클라이언트 `projectFields()` — **1 RPC** | **변동 없음:** 일치하는 문서당 읽기 1회(최소 1회) | **Admin:** 프로젝션된 필드로 축소. **Web:** **전체 문서 페이로드**(네트워크 절감 없음) |
 | `query.paginate({ pageSize })` | `query.limit(pageSize + 1).get()` — 페이지당 **1 RPC** | 동일 — 페이지당 **1 RPC** | 최대 `pageSize + 1`회 읽기(최소 1회). `hasMore`가 `true`일 때마다 lookahead `+1` 문서도 읽고 과금됨 | 최대 `pageSize + 1`개 문서 |
@@ -77,7 +77,7 @@ const stats = await orders
 1. **Admin vs Web 전송 비용:**
    - **Admin SDK**는 네이티브 `query.select(...fields)`를 호출해 서버가 요청되지 않은 필드를 제거한 뒤 전송한다.
    - **Web SDK**는 서버 측 필드 프로젝션이 없으므로 `createWebAdapter`가 `getDocs()`로 전체 문서를 받은 뒤 클라이언트에서 `projectFields(raw, selectFields)`를 실행한다(`src/adapters/shared.ts`).
-2. **자동 검증 생략:** `TypedQuery.resolveReadOptions()`(`src/core/collection.ts`)는 쿼리에 `select` 제약이 있고 `options?.validate`가 `undefined`이면 자동으로 `{ validate: false }`를 적용하여 부분 프로젝션이 `SchemaValidationError`를 던지지 않게 한다. `{ validate: true }`를 명시하면 전체 스키마 검증이 강제된다(필수 필드 누락 시 예외 발생).
+2. **자동 검증 생략:** `TypedQuery.resolveReadOptions()`(`src/core/query.ts`)는 쿼리에 `select` 제약이 있고 `options?.validate`가 `undefined`이면 자동으로 `{ validate: false }`를 적용하여 부분 프로젝션이 `SchemaValidationError`를 던지지 않게 한다. `{ validate: true }`를 명시하면 전체 스키마 검증이 강제된다(필수 필드 누락 시 예외 발생).
 3. **페이지네이션과 함께 쓸 때 `orderBy` 필드를 `select()`에서 빼지 말 것:** `paginate()`는 `lastSnapshot.data()`에서 커서 값을 읽는다. `.orderBy('price', 'desc').select('name').paginate({ pageSize: 20 })`처럼 정렬 필드를 누락하면 `getFieldByPath(data, 'price')`가 `undefined`를 반환해 다음 페이지 커서가 깨진다.
 4. **경로 충돌 처리:** `projectFields()`는 `undefined` 값을 건너뛰고 빈 경로 세그먼트를 무시하며, 앞서 선택된 경로가 이미 원시값으로 채워진 키 아래에 중첩 경로를 프로젝션하려 하면(예: `'meta'`가 원시값인데 `'meta.tag'`도 선택) 충돌 경로를 조용히 건너뛴다.
 
@@ -172,29 +172,23 @@ Firestore의 자동 단일 필드 인덱스는 `COLLECTION` 범위에만 적용�
 
 ## 3. 커서 페이지네이션(`paginate`) 및 스트리밍(`stream`) 심층 분석
 
-Firestore에서 오프셋 기반 페이지네이션은 건너뛴 문서까지 모두 읽고 과금하므로 피해야 한다. `typed-firestore-odm`은 `TypedQuery`, `Collection`, `CollectionGroup`에 커서 기반 페이지네이션을 기본 제공한다(`src/core/collection.ts`, `src/core/collection-group.ts`).
+Firestore에서 오프셋 기반 페이지네이션은 건너뛴 문서까지 모두 읽고 과금하므로 피해야 한다. `typed-firestore-odm`은 `TypedQuery`, `Collection`, `CollectionGroup`에 커서 기반 페이지네이션을 기본 제공한다(`src/core/query.ts`, `src/core/collection-group.ts`).
 
 ### `paginate()` 내부 동작 원리 (`limit(pageSize + 1)`)
 
 `paginate({ pageSize, cursor, validate })`는 별도 `count()` 호출 없이 **페이지당 정확히 1회 쿼리 RPC**로 동작한다.
 
-1. `pageSize`가 1 이상의 정수인지 검증한다(아니면 `RangeError`).
-2. 기존 `orderBy` 제약을 확인한다:
-   - **명시적 `orderBy`가 있는 경우:** 해당 필드명 목록을 `orderFields`로 사용한다.
-   - **명시적 `orderBy`가 없는 경우:** `orderBy('__name__', 'asc')`를 추가하고 `orderFields = ['__name__']`로 설정한다.
-3. `cursor !== undefined`이면 `startAfter(...cursor)`를 추가한다.
-4. **lookahead 프로브**로 `limit(pageSize + 1)`을 추가한다.
-5. `hasMore = snapshots.length > pageSize`를 판별한다:
-   - `true`이면 `pageSnapshots = snapshots.slice(0, pageSize)`로 자르고 `pageSnapshots.at(-1)`에서 `nextCursor`를 계산한다.
-   - `false`이면 전체 스냅샷을 반환하고 `nextCursor = undefined`로 설정한다.
-6. `pageSnapshots`를 `readModel(model, snapshot, readOptions)`에 통과시켜 반환한다(`select()` 사용 시 별도 지정이 없으면 `validate: false` 적용).
+1. `pageSize`가 1 이상의 정수인지 확인하고 `limit()` 또는 `limitToLast()`가 포함된 쿼리는 거부한다.
+2. 정렬 목록에 없는 부등식 필드를 필드명 순으로 `__name__` 앞에 추가한다. `__name__` 정렬이 없으면 마지막에 추가한다. 자동으로 추가하는 정렬은 마지막 명시적 정렬과 같은 방향을 쓰며, 기본값은 오름차순이다.
+3. 마지막 `select()`가 `__name__` 외의 모든 정렬 필드를 포함하는지 확인한다. 상위 필드 선택은 하위 필드도 포함한다.
+4. 커서가 있으면 `startAfter(...cursor)`를 적용한 뒤 `limit(pageSize + 1)`로 조회한다.
+5. 다음 페이지가 있으면 반환할 마지막 문서의 정렬 값과 키로 `nextCursor`를 만든다. 최대 `pageSize`개 문서를 변환하며 `select()` 사용 시 기본값은 `validate: false`다.
 
 ```ts
 // 첫 페이지
 const page1 = await orders
   .where('status', '==', 'paid')
   .orderBy('createdAt', 'desc')
-  .orderBy('__name__', 'desc') // 동률 깨기(tie-breaker)
   .paginate({ pageSize: 25 });
 
 // 다음 페이지 (nextCursor를 그대로 전달)
@@ -202,14 +196,13 @@ if (page1.hasMore && page1.nextCursor !== undefined) {
   const page2 = await orders
     .where('status', '==', 'paid')
     .orderBy('createdAt', 'desc')
-    .orderBy('__name__', 'desc')
     .paginate({ pageSize: 25, cursor: page1.nextCursor });
 }
 ```
 
 ### 기본 `__name__` 정렬 (`id` vs `path`)
 
-`nextCursor`를 만들 때 쿼리 범위에 따라 `'__name__'`에서 추출하는 값이 달라진다(`src/core/collection.ts`):
+`nextCursor`를 만들 때 쿼리 범위에 따라 `'__name__'`에서 추출하는 값이 달라진다(`src/core/query.ts`):
 
 | 쿼리 범위 | `'__name__'` 추출 값 | 어댑터 변환 |
 | --- | --- | --- |
@@ -218,25 +211,9 @@ if (page1.hasMore && page1.nextCursor !== undefined) {
 
 컬렉션 그룹에서는 서로 다른 부모 아래에 동일한 자식 문서 ID(예: `users/ada/posts/shared`와 `users/grace/posts/shared`)가 존재할 수 있으므로 Firestore가 `documentId()` 커서에 전체 문서 경로를 요구한다.
 
-### 동률 깨기(Tie-Breaker) 필수 규칙 (건너뜀·중복 방지)
+### 정렬 값이 같은 문서의 커서
 
-> [!CAUTION]
-> **핵심 정합성 규칙:** 고유성이 보장되지 않는 `orderBy` 필드만으로 페이지네이션하지 말 것.
-
-동일한 `createdAt = 1000`을 가진 문서 A, B, C에 `pageSize = 2`를 적용한다고 가정해 보자.
-
-- **동률 깨기 없음**(`.orderBy('createdAt', 'desc')`):
-  - `orderFields`가 `['createdAt']`이다.
-  - 1페이지가 `[A, B]`를 반환하고 `nextCursor = [1000]`을 생성한다.
-  - 2페이지는 `startAfter(1000)`을 실행한다.
-  - 문서 C 역시 `createdAt = 1000`이므로 **문서 C가 영구히 건너뛰어진다.**
-- **동률 깨기 포함**(`.orderBy('createdAt', 'desc').orderBy('__name__', 'desc')`):
-  - `orderFields`가 `['createdAt', '__name__']`이다.
-  - 1페이지가 `[C, B]`(내림차순 ID 결정론적 정렬)를 반환하고 `nextCursor = [1000, 'B']`를 생성한다.
-  - 2페이지는 `startAfter(1000, 'B')`를 실행한다.
-  - 문서 A(`[1000, 'A']`)는 내림차순에서 `[1000, 'B']`보다 엄격히 뒤에 있으므로 **건너뜀·중복이 0건**이다.
-
-`__name__` 동률 깨기 방향은 `firestore.indexes.json`의 복합 인덱스 정의와 일치시킨다.
+문서 A, B, C의 `createdAt`이 모두 `1000`이면 `.orderBy('createdAt', 'desc')`에 문서 키 내림차순 정렬이 추가된다. 페이지 크기가 2일 때 첫 페이지는 C와 B를 반환하며, 다음 페이지는 커서 `[1000, 'B']`를 사용해 A부터 읽는다.
 
 ### 정확한 경계값 동작 및 직렬화
 
@@ -282,7 +259,7 @@ if (pendingUpdates.length > 0) {
 
 ## 4. 대량 쓰기 엔지니어링 (`bulkCreate` / `bulkUpdate` / `bulkDelete`)
 
-세 대량 쓰기 헬퍼는 모두 입력 배열을 고정 청크로 나누어 각 청크를 단일 Firestore 배치로 커밋한다(`src/core/collection.ts`).
+세 대량 쓰기 헬퍼는 모두 입력 배열을 고정 청크로 나누어 각 청크를 단일 Firestore 배치로 커밋한다(`src/core/references.ts`).
 
 ### 옵션 및 검증 규칙
 
@@ -424,7 +401,6 @@ const shouldValidate = options?.validate ?? (this.options.validateOnGet !== fals
 - [ ] 모든 컬렉션 쿼리가 `limit(N)`으로 제한되거나 `paginate()` / `stream()`을 사용한다.
 - [ ] 개수·합계·평균 계산은 `getAll()` 대신 `count()` / `sum()` / `average()` / `aggregate()`를 사용한다.
 - [ ] 다중 ID 조회는 `Promise.all(ids.map(id => doc(id).get()))` 대신 `collection.getMany(ids)`를 사용한다.
-- [ ] 고유하지 않은 `orderBy` 필드를 쓰는 모든 `paginate()` / `stream()`에 `.orderBy('__name__', direction)` 동률 깨기를 추가했다.
 - [ ] `paginate()` / `stream()`과 함께 쓰는 모든 `select(...)`에 모든 `orderBy` 필드가 포함되었다.
 - [ ] 모든 복합 인덱스와 `COLLECTION_GROUP` 필드 오버라이드가 `firestore.indexes.json`에 정의되고 Emulator에서 검증되었다.
 - [ ] 대량 `bulkCreate` 작업은 추가 사전 읽기 트랜잭션을 피하기 위해 Web SDK가 아닌 Admin SDK에서 실행한다.

@@ -57,6 +57,16 @@
         "default": "./dist/adapters/web.cjs"
       }
     },
+    "./memory": {
+      "import": {
+        "types": "./dist/adapters/memory.d.mts",
+        "default": "./dist/adapters/memory.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters/memory.d.cts",
+        "default": "./dist/adapters/memory.cjs"
+      }
+    },
     "./zod": {
       "import": {
         "types": "./dist/zod/index.d.mts",

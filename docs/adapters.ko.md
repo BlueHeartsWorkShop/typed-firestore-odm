@@ -32,10 +32,10 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ## Memory
 
-단위 테스트용이다. emulator와 네트워크가 필요 없다.
+단위 테스트용이다. emulator와 네트워크가 필요 없다. `typed-firestore-odm/memory` 서브패스에서 import한다. 호환성을 위해 루트 `typed-firestore-odm` export도 계속 제공한다.
 
 ```ts
-import { createMemoryAdapter } from 'typed-firestore-odm';
+import { createMemoryAdapter } from 'typed-firestore-odm/memory';
 import { beforeEach, expect, it } from 'vitest';
 import { User } from './models';
 
@@ -68,12 +68,19 @@ it('creates a user', async () => {
 | 배치 | 네이티브 | `writeBatch`, `create`가 있으면 트랜잭션 | 메모리에서 원자적 commit |
 | 트랜잭션 쓰기 | SDK 트랜잭션으로 전달 | 버퍼링 후 callback 종료 뒤 적용 | 버퍼링 후 충돌 검사 뒤 적용 |
 | 트랜잭션에서 쓰기 후 읽기 | SDK 오류 | adapter의 `Error` | adapter의 `Error` |
-| `create` 충돌 오류 | Firestore 코드 `6`(`ALREADY_EXISTS`) | `Error: Document already exists: <path>` | `Error: Document already exists: <path>` |
-| `getDocuments(paths)` | 네이티브 `db.getAll(...refs)` | 30개 단위 `where(documentId(), 'in', chunk)` 청크 쿼리 | 메모리 맵 직접 조회 |
+| `create` 충돌 오류 | Firestore 코드 `6`(`ALREADY_EXISTS`) | `Error: Document already exists: <path>`, `code: 'already-exists'` | `Error: Document already exists: <path>` |
+| `getDocuments(paths)` | 500개 단위 청크의 `db.getAll(...refs)` | 경로 정규화 후 `where(documentId(), 'in', chunk)`(쿼리당 ID 30개, 동시 쿼리 20개) | 메모리 맵 직접 조회 |
 | `select(...fields)` | 네이티브 `query.select(...fields)` | `getDocs` 이후 클라이언트 필드 프로젝션 | 메모리 필드 프로젝션 |
 | 집계(`count`/`sum`/`average`) | 네이티브 `query.aggregate(spec).get()` | 네이티브 `getAggregateFromServer(...)` | 필터된 문서 메모리 스캔 |
 | 오프라인 쓰기 | — | `create`는 불가 | — |
 | Timestamp 클래스 | Admin `Timestamp` | Web `Timestamp` | `MemoryTimestamp` |
+
+### 모든 adapter의 공통 동작
+
+- `select()`를 여러 번 호출하면 마지막 호출이 적용된다.
+- 빈 `select()`는 일치하는 문서를 데이터 `{}`로 반환한다.
+
+Memory는 다음 두 경우에도 Firestore와 동작이 같다. `!= null`은 필드가 존재하고 `null`이 아닌 문서만 반환하며, 뒤에 지정한 `startAt` / `startAfter`(또는 `endAt` / `endBefore`)가 앞의 것을 대체한다.
 
 ### Web `create` 동작
 
@@ -82,6 +89,8 @@ Web SDK에는 `create` 메서드가 없으므로 `doc.create`, `collection.creat
 - 클라이언트에 `create` 권한뿐 아니라 대상 경로의 **읽기** 권한이 필요하다.
 - 트랜잭션은 서버 연결이 필요하므로 오프라인에서는 이 호출들이 실패한다.
 - `set`, `update`, `delete` 쓰기를 포함해 배치 전체가 트랜잭션이 된다.
+
+`runTransaction` 안에서 Web adapter는 `tx.get()`으로 읽은 문서의 존재 여부를 기억해 `create` 검사 때 다시 읽지 않는다. 나머지 `create` 대상은 쓰기를 대기열에 넣기 전에 병렬로 읽는다. 충돌하면 `code: 'already-exists'`를 가진 오류를 던진다.
 
 Web과 memory adapter에서 배치는 한 번만 commit할 수 있다.
 
@@ -122,7 +131,7 @@ interface FirestoreAdapter {
 
 계약 체크리스트:
 
-- 모든 쓰기 값과 쿼리 값에서 중첩된 것까지 ODM sentinel(`__odmFieldValue`)을 인코딩한다. 내부 인코더는 export하지 않는다.
+- 모든 쓰기 값과 쿼리 값에서 중첩된 것까지 ODM sentinel을 인코딩한다. `isFieldValueSentinel`로 판별한다(심벌로 브랜딩되어 있어 `__odmFieldValue` 문자열 일치만으로는 부족하다). 내부 인코더는 export하지 않는다.
 - `createDocument`와 배치·트랜잭션의 `create`는 문서가 있으면 실패해야 한다.
 - `updateDocument`는 문서가 없으면 실패해야 하며, 점이 포함된 key를 field path로 처리해야 한다.
 - snapshot은 문서의 전체 `path`를 담아야 한다. `parentId`를 여기서 구한다.

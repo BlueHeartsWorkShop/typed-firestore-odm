@@ -1,14 +1,13 @@
 import type { AdapterBatch, AdapterTransaction, FirestoreAdapter, SetOptions } from '../adapters/types';
-import type { ArchiveCollection } from './archive-collection';
-import { readModel, readRaw, writeData } from './conversion';
-import type { ReadOptions } from './conversion';
-import { DocumentNotFoundError } from './document';
-import type { Document } from './document';
-import type { AnyModel, ModelCreateInput, ModelGetData, ModelSetInput, ModelUpdateInput } from './model';
+import { archiveDocumentInTransaction } from './archiving';
+import { prepareSetWrite, readModel, readRaw, writeData } from './conversion';
+import type { MergeSetOptions, ReadOptions } from './conversion';
+import type { ArchiveCollection, Document } from './references';
+import type { AnyModel, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelSetInput, ModelUpdateInput } from './model-types';
 
 class TypedWrites {
   constructor(
-    private readonly adapter: FirestoreAdapter,
+    protected readonly adapter: FirestoreAdapter,
     protected readonly writes: Omit<AdapterTransaction, 'get'>,
   ) {}
 
@@ -23,12 +22,12 @@ class TypedWrites {
     this.writes.create(doc.path, writeData(doc, 'create', data));
   }
 
-  set<M extends AnyModel>(doc: Document<M>, data: ModelSetInput<M>): void;
-  set<M extends AnyModel>(doc: Document<M>, data: ModelUpdateInput<M>, options: SetOptions & { merge: true }): void;
-  set<M extends AnyModel>(doc: Document<M>, data: ModelSetInput<M> | ModelUpdateInput<M>, options?: SetOptions): void;
-  set<M extends AnyModel>(doc: Document<M>, data: ModelSetInput<M> | ModelUpdateInput<M>, options?: SetOptions): void {
+  set<M extends AnyModel>(doc: Document<M>, data: ModelMergeSetInput<NoInfer<M>>, options: MergeSetOptions): void;
+  set<M extends AnyModel>(doc: Document<M>, data: ModelSetInput<NoInfer<M>>, options?: SetOptions): void;
+  set<M extends AnyModel>(doc: Document<M>, data: ModelSetInput<M> | ModelMergeSetInput<M>, options?: SetOptions): void {
     this.requireSameAdapter(doc);
-    this.writes.set(doc.path, writeData(doc, 'set', data, options), options);
+    const write = prepareSetWrite(doc, data, options);
+    this.writes.set(doc.path, write.data, write.options);
   }
 
   update<M extends AnyModel>(doc: Document<M>, data: ModelUpdateInput<M>): void {
@@ -49,7 +48,7 @@ export class TypedTransaction extends TypedWrites {
 
   async get<M extends AnyModel>(doc: Document<M>, options?: ReadOptions): Promise<ModelGetData<M> | undefined> {
     this.requireSameAdapter(doc);
-    return readModel(doc.model, await this.tx.get(doc.path), options);
+    return readModel(doc.model, await this.tx.get(doc.path), options, doc.parentId ?? null);
   }
 
   async getRaw(doc: Document<AnyModel>): Promise<Record<string, unknown> | undefined> {
@@ -59,13 +58,7 @@ export class TypedTransaction extends TypedWrites {
 
   async archive<M extends AnyModel>(doc: Document<M>, archiveCollection: ArchiveCollection<M> = doc.archiveCollection()): Promise<void> {
     this.requireSameAdapter(archiveCollection);
-    const target = archiveCollection.doc(doc.id);
-    if (target.path === doc.path) throw new TypeError('Document and archive paths must differ');
-
-    const data = await this.getRaw(doc);
-    if (data === undefined) throw new DocumentNotFoundError(doc.path, doc.id);
-    this.tx.create(target.path, writeData(doc, 'archive', data));
-    this.delete(doc);
+    await archiveDocumentInTransaction(this.adapter, this.tx, doc, archiveCollection.doc(doc.id).path);
   }
 }
 

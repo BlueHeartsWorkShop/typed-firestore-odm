@@ -296,7 +296,7 @@ flowchart TD
    - `toFirestoreSet`은 검증 *전에* 보호 필드를 제거해 호출자가 넘긴 `id`/`createdAt`이 검증을 망가뜨리지 않게 하고, 검증 *후에* 다시 제거해 스키마 `.default()`가 보호 필드를 재삽입하는 것도 막는다.
 
 > [!NOTE]
-> `mergeFields: [...]`를 쓰면 검증을 생략하고 보호 필드를 제거한다. `ConverterPipeline`은 `updatedAt`을 payload에 추가하지만, `MemoryAdapter`는 `mergeFields`에 나열된 필드만 기록하므로 어댑터 간 동작을 일치시키려면 `mergeFields`에 `'updatedAt'`을 포함한다.
+> `mergeFields: [...]`를 쓰면 검증을 생략하고 보호 필드를 제거한다. 자동 타임스탬프가 켜져 있으면 ODM이 설정된 수정 타임스탬프 필드(기본값 `updatedAt`)를 `mergeFields`에 추가하므로 직접 나열할 필요가 없다.
 
 ---
 
@@ -312,7 +312,7 @@ flowchart TD
 2. **Sentinel 경로 (`containsSentinel(data) === true`)**:
    - `copyForValidation`으로 데이터를 깊은 복사하며 `path.length > 0` 위치의 모든 sentinel을 `{ path, value }`로 기록한다.
    - `safeValidateSchema(schema, copy)`를 실행한다.
-     - **경우 A — 스키마가 sentinel을 허용**(`withFieldValueSchema()`, `fieldValueSchema()` 사용): `restoreSentinels(result.value, sentinels)`로 원래 경로에 sentinel을 복원하고 다른 필드의 transform/기본값은 모두 보존한다.
+     - **경우 A — 스키마가 sentinel을 허용**(`withFieldValueSchema()`, `fieldValueSchema()` 사용): `restoreSentinels(result.value, sentinels)`로 스키마 출력에 남아 있는 원래 경로에 sentinel을 복원하고 다른 필드의 transform/기본값은 모두 보존한다.
      - **경우 B — sentinel이 아닌 필드에서 검증 실패**: `issue.path`가 어떤 sentinel의 경로 이하(`isAtOrBelow`)에도 속하지 않으면 해당 이슈만 담아 즉시 `SchemaValidationError`를 던진다.
      - **경우 C — sentinel 경로에서만 검증 실패**: Standard Schema v1에는 부분 출력(partial output)이 없으므로 실패한 sentinel을 아래 순서의 플레이스홀더로 치환해 루프 재시도한다.
 
@@ -324,17 +324,18 @@ flowchart TD
 | `deleteField()` | `[OMIT]` (부모 맵에서 키 생략, 배열 내부에서는 `undefined`) | `.optional()` 스키마 대응 |
 
    - 첫 번째로 성공한 재시도 결과에 `restoreSentinels(retry.value, sentinels)`를 적용해 실제 sentinel을 복원한다.
-   - **소진 시 폴백:** 모든 플레이스홀더를 시도해도 여전히 실패하면(예: `z.number().min(10)`에 `increment(5)`, `z.array(z.string()).min(1)`에 빈 `arrayUnion()`), 유효한 sentinel 쓰기를 오탐 거부하지 않도록 **원본 `data`를 그대로 반환**한다.
+   - **소진 시:** 모든 플레이스홀더를 시도해도 여전히 실패하면(예: `z.number().min(10)`에 `increment(5)`, `z.array(z.string()).min(1)`에 빈 `arrayUnion()`), **`SchemaValidationError`를 던진다**. 검증되지 않은 입력은 기록하지 않는다. 이런 필드에는 `timestampSchema()`나 `withFieldValueSchema()`를 사용한다.
+   - ODM 팩터리가 만든 객체만 sentinel로 인정한다. 이 객체에는 일반 JSON으로 위조할 수 없는 `Symbol.for('typed-firestore-odm.fieldValue')` 브랜드가 붙는다.
 
 ### 스키마 transform과의 상호작용 함정
 
 | 함정 | 발생하는 일 | 해결책 |
 | --- | --- | --- |
-| 플레이스홀더 소진 + 다른 필드의 `.transform()` | `validateWrite`가 원본 `data`를 반환하므로, **다른 필드**의 `.trim()`, `.toLowerCase()`, `.default()`가 그 쓰기에서 실행되지 않는다. | sentinel이 들어가는 필드를 `withFieldValueSchema(...)`로 감싸 1차 검증에서 바로 통과시킨다. |
+| 플레이스홀더 소진 | `validateWrite`가 `SchemaValidationError`를 던지며 아무것도 기록하지 않는다. | sentinel이 들어가는 필드를 `withFieldValueSchema(...)`로 감싸 1차 검증에서 바로 통과시킨다. |
 | 루트 레벨의 크로스 필드 `.refine()` / `.superRefine()` | 이슈 경로가 `[]`라서 `nonSentinelIssues`로 분류되어 `SchemaValidationError`를 던진다. | 특정 필드 경로를 지정하거나 refinement 내부에서 `isFieldValueSentinel(val)`을 가드한다. |
-| sentinel이 들어 있는 맵/배열의 구조적 transform | `restoreSentinel`은 *원본* `path`를 따라 결과에 sentinel을 재삽입한다. transform이 키 이름을 바꾸거나 배열을 필터링/재정렬하면 엉뚱한 인덱스·키에 복원된다. | sentinel을 포함하는 컨테이너의 키·인덱스를 유지하고, 구조적 변환은 쓰기 대신 읽기(`readFilters`)에서 수행한다. |
-| `.min(1)` 등 제약이 붙은 배열의 `arrayUnion()` | 요소가 제약을 통과하면 transform이 유지되지만, 빈 `arrayUnion()`이 `.min(1)`에 실패하면 폴백되어 transform이 생략된다. | `withFieldValueSchema()` 사용 또는 요소 타입 명시적 검증. |
-| `create()` 내부의 `deleteField()` | 플레이스홀더 `OMIT`으로 검증을 통과하더라도 `create()`에서 의미가 맞지 않으며 비-merge `set`에서는 실제 Firestore가 에러를 낼 수 있다. | `deleteField()`는 `update()` 또는 `set(..., { merge: true })`에서만 사용한다. |
+| sentinel이 들어 있는 맵/배열의 구조적 transform | `restoreSentinel`은 *원본* `path`를 따라 결과에 sentinel을 재삽입한다. transform이 키 이름을 바꾸거나 키를 제거하면 sentinel은 버려지고(키를 다시 만들지 않는다), 배열을 필터링/재정렬하면 이전 인덱스에 복원된다. | sentinel을 포함하는 컨테이너의 키·인덱스를 유지하고, 구조적 변환은 쓰기 대신 읽기(`readFilters`)에서 수행한다. |
+| `.min(1)` 등 제약이 붙은 배열의 `arrayUnion()` | 요소가 제약을 통과하면 transform이 유지되지만, 빈 `arrayUnion()`이 `.min(1)`에 실패하면 `SchemaValidationError`를 던진다. | `withFieldValueSchema()` 사용 또는 요소 타입 명시적 검증. |
+| `create()` 내부의 `deleteField()` | 스키마가 있으면 검증 출력에서 해당 키가 빠진다. `create()`와 비-merge `set`에서 `deleteField()`는 의미가 없다. | `deleteField()`는 `update()` 또는 `set(..., { merge: true })`에서만 사용한다. |
 
 ---
 

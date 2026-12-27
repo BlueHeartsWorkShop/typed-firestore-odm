@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     'index': 'src/index.ts',
     'adapters/admin': 'src/adapters/admin.ts',
+    'adapters/memory': 'src/adapters/memory.ts',
     'adapters/web': 'src/adapters/web.ts',
     'zod/index': 'src/zod/index.ts',
   },

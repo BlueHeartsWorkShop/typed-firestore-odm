@@ -1,7 +1,7 @@
 import type { DocumentSnapshotLike, SetOptions } from '../adapters/types';
 import type { WriteContext } from '../converters/pipeline';
-import { getParentCollectionPath, getParentDocumentId, splitPath } from '../types/paths';
-import type { AnyModel, ModelGetData } from './model';
+import { getDocumentParentId, splitPath } from '../types/paths';
+import type { AnyModel, ModelGetData } from './model-types';
 
 export function assertPathSegment(value: string, label: string): void {
   if (value.length === 0 || value.includes('/')) {
@@ -26,16 +26,27 @@ export function readModel<M extends AnyModel>(
   model: M,
   snapshot: DocumentSnapshotLike,
   options?: ReadOptions,
+  knownParentId?: string | null,
 ): ModelGetData<M> | undefined {
-  const data = readRaw(model, snapshot);
+  return readModelData(model, snapshot, snapshot.exists ? snapshot.data() : undefined, options, knownParentId);
+}
+
+export function readModelData<M extends AnyModel>(
+  model: M,
+  snapshot: DocumentSnapshotLike,
+  data: Record<string, unknown> | undefined,
+  options?: ReadOptions,
+  knownParentId?: string | null,
+): ModelGetData<M> | undefined {
   if (data === undefined) return undefined;
 
   const { id, path } = snapshot;
-  const parentId = getParentDocumentId(getParentCollectionPath(path) ?? '');
-  return model.pipeline.fromFirestoreGet(data, { id, path, parentId }, options) as ModelGetData<M>;
+  // null identifies a known top-level collection without parsing the snapshot path.
+  const parentId = knownParentId === undefined ? getDocumentParentId(path) : knownParentId ?? undefined;
+  return model.pipeline.fromFirestoreGet(model.pipeline.fromFirestoreRaw(data), { id, path, parentId }, options) as ModelGetData<M>;
 }
 
-type WriteReference = {
+export type WriteReference = {
   readonly id: string;
   readonly path: string;
   readonly parentId: string | undefined;
@@ -58,4 +69,17 @@ export function writeData(
     case 'update': return model.pipeline.toFirestoreUpdate(input, context);
     case 'archive': return model.pipeline.toFirestoreArchive(input, context);
   }
+}
+
+export type MergeSetOptions = SetOptions & ({ readonly merge: true } | { readonly mergeFields: readonly string[] });
+
+export function prepareSetWrite(reference: WriteReference, input: unknown, options?: SetOptions) {
+  const data = writeData(reference, 'set', input, options);
+  const mergeFields = options?.mergeFields;
+  const { updatedAtField } = reference.model.pipeline;
+  if (mergeFields !== undefined && reference.model.pipeline.autoTimestamps &&
+      Object.hasOwn(data, updatedAtField) && !mergeFields.includes(updatedAtField)) {
+    return { data, options: { ...options, mergeFields: [...mergeFields, updatedAtField] } };
+  }
+  return { data, options };
 }

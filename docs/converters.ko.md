@@ -11,12 +11,12 @@
 | 모드 | 메서드 | 스키마 | 제거 | 추가 |
 | --- | --- | --- | --- | --- |
 | `raw` | `fromFirestoreRaw` | — | — | — |
-| `get` | `fromFirestoreGet` | `get ?? base` | 스키마가 제거하는 것 | `id` |
-| `create` | `toFirestoreCreate` | `create ?? set ?? base` | `id` | `createdAt`, `updatedAt`, `parentalId` |
+| `get` | `fromFirestoreGet` | `get ?? base` | 스키마가 제거하는 것 | `id` (`injectId !== false`) |
+| `create` | `toFirestoreCreate` | `create ?? set ?? base` | `id` (`injectId !== false`) | `createdAt`, `updatedAt`, `parentalId` |
 | `set` | `toFirestoreSet` | `set ?? base`(merge 아닐 때만) | 보호 필드 | `updatedAt` |
 | `update` | `toFirestoreUpdate` | 검증 안 함 | 보호 필드 | `updatedAt` |
-| `archive` | `toFirestoreArchive` | 검증 안 함 | `id` | `archivedAt`, `updatedAt` |
-| restore | `toFirestoreRestore` | 검증 안 함 | `id`, `archivedAt` | `updatedAt` |
+| `archive` | `toFirestoreArchive` | 검증 안 함 | `id` (`injectId !== false`) | `archivedAt`, `updatedAt` |
+| restore | `toFirestoreRestore` | 검증 안 함 | `id` (`injectId !== false`), `archivedAt` | `updatedAt` |
 
 "보호 필드"는 `id`, `immutableFields`, `ignoreAttributesAtUpdate`를 말한다.
 
@@ -39,7 +39,7 @@
 
 ### `create`
 
-1. 입력에서 `id`를 제거한다.
+1. ID 주입이 켜져 있으면 입력에서 `id`를 제거한다. `injectId: false`이면 사용자가 전달한 `id`도 일반 필드처럼 필터와 스키마를 거친다.
 2. `writeFilters`를 순서대로 실행한다(`id` 제거 후, 검증 전).
 3. `create ?? set ?? base`로 검증하고 스키마 출력을 사용한다(transform과 기본값이 적용된다).
 4. `createdAt`과 `updatedAt`에 `serverTimestamp()`를 넣는다. 직접 넘긴 값은 덮어쓴다.
@@ -49,14 +49,14 @@
 
 보호 필드 제거를 우회할 수 없도록 `stripUpdateFields` **전에** `writeFilters`를 순서대로 실행한다. merge가 아닌 `set`은 이후 보호 필드를 제거하고, `set ?? base`로 검증한 뒤, 다시 제거하고, `updatedAt`을 추가한다.
 
-`merge: true`나 `mergeFields`를 쓰면 검증을 생략한다.
+`merge: true`나 `mergeFields`를 쓰면 검증을 생략한다. 입력 타입은 sentinel을 허용하는 중첩 부분 타입 `ModelMergeSetInput<M>`이다. 데이터는 중첩 객체로 전달하고, 점으로 구분한 경로는 `mergeFields` 마스크에 넣는다.
 
 > [!WARNING]
 > merge가 아닌 `set`은 문서를 교체하며, `createdAt`은 기본 보호 필드다. 기존 문서를 이렇게 덮어쓰면 **`createdAt`이 사라진다**(직접 넘기지 않은 `parentalId`도 사라진다). 유지하려면 `update`나 merge `set`을 사용한다.
 
 보호 필드는 검증 전에 제거되므로, `id`나 `createdAt`을 *필수*로 요구하는 `set` 스키마는 merge가 아닌 `set`을 거부한다.
 
-`mergeFields`를 쓰면 나열한 경로만 기록한다. 타임스탬프를 갱신하려면 목록에 `'updatedAt'`을 포함한다.
+`mergeFields`를 쓰면 마스크에 포함된 경로만 기록한다. 자동 타임스탬프가 켜져 있으면 ODM이 설정된 수정 타임스탬프 필드(기본값 `updatedAt`)를 마스크에 추가한다.
 
 ### `update`
 
@@ -64,11 +64,11 @@
 
 ### `archive`
 
-저장된 데이터를 복사해 `id`를 제거하고 `archivedAt`과 `updatedAt`을 넣는다. `createdAt`, `parentalId`를 포함한 다른 필드는 모두 유지한다.
+저장된 데이터를 복사하고 ID 주입이 켜져 있으면 `id`를 제거한 뒤 `archivedAt`과 `updatedAt`을 넣는다. `createdAt`, `parentalId`를 포함한 다른 필드는 모두 유지한다.
 
 ### `restore`
 
-`id`와 `archivedAt`을 제거하고 `updatedAt`을 넣는다. `createdAt`은 보존한다. 다시 검증하지 않고 `parentalId`를 다시 계산하지도 않으므로, 다른 부모 아래로 복원하면 이전 값이 남는다.
+`archivedAt`을 제거하고, ID 주입이 켜져 있으면 `id`도 제거한 뒤 `updatedAt`을 넣는다. `createdAt`은 보존한다. 다시 검증하지 않고 `parentalId`를 다시 계산하지도 않으므로, 다른 부모 아래로 복원하면 이전 값이 남는다.
 
 ## Read filter
 
@@ -185,6 +185,8 @@ defineModel({
 
 ## FieldValue sentinel과 검증
 
+sentinel 팩터리는 반환 객체를 동결하고 `Symbol.for("typed-firestore-odm.fieldValue")`로 브랜딩한다. 일반 JSON에는 이 심벌 키를 담을 수 없으므로 `__odmFieldValue` 문자열이 일치해도 일반 데이터로 처리한다.
+
 `number`를 기대하는 스키마는 `increment(1)`을 거부한다. 그래서 `create`와 merge가 아닌 `set`에서 파이프라인은 먼저 `containsSentinel`로 sentinel 존재 여부를 확인하고, 일반 객체는 깊은 복사 없이 곧바로 검증한다. sentinel이 포함된 경우에는 다음과 같이 처리한다.
 
 1. 입력을 복사하면서 각 sentinel을 일반 객체 복사본으로 바꾸고 경로를 기록한다.
@@ -199,15 +201,13 @@ defineModel({
    | `serverTimestamp()` | timestamp 형태의 객체, 실패하면 `Date` |
    | `deleteField()` | 해당 key를 제외 |
 
-   성공하면 원래 sentinel을 다시 넣는다. 따라서 다른 필드의 transform, 기본값, coercion이 유지된다.
-5. 어떤 placeholder도 스키마를 통과하지 못하면 **원래 입력**을 기록한다.
+   성공하면 스키마 출력에 남아 있는 경로에만 원래 sentinel을 복원한다. 다른 필드의 transform, 기본값, coercion이 유지되며 스키마가 제거한 알 수 없는 키는 복원되지 않는다.
+5. 어떤 placeholder도 스키마를 통과하지 못하면 `SchemaValidationError`를 던진다.
 
 > [!IMPORTANT]
-> 5번의 경우(예: `min(100)` 필드에 `increment(1)`) transform, 기본값, coercion, 알 수 없는 key 제거가 **어느 필드에도 적용되지 않는다**. placeholder 값에서만 실패하는 객체 수준 refinement도 여기에 해당하며, 쓰기를 거부하지 않는다.
->
 > placeholder는 Firestore에 저장될 값이 아니므로, sentinel의 결과값에는 스키마 제약이 강제되지 않는다.
 
-placeholder에 의존하지 않으려면 스키마가 sentinel을 허용하게 한다.
+`z.instanceof(Timestamp)`나 배열·숫자의 `.min()`처럼 제약이 엄격한 필드에서 sentinel을 쓰려면 타임스탬프 형태의 placeholder를 받는 `timestampSchema()`나 sentinel을 명시적으로 허용하는 `withFieldValueSchema()`를 사용한다. 읽기 스키마를 엄격하게 유지하려면 이 정의를 `schemas.create`나 `schemas.set`에 둔다.
 
 ```ts
 import { z } from 'zod';

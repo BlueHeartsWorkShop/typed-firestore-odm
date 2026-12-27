@@ -3,7 +3,7 @@ import { deleteApp as deleteAdminApp, initializeApp as initializeAdminApp } from
 import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectFirestoreEmulator, getFirestore, terminate } from 'firebase/firestore';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 import { createAdminAdapter } from '../../src/adapters/admin';
 import { createWebAdapter } from '../../src/adapters/web';
@@ -153,6 +153,95 @@ describe.each(['admin', 'web'] as const)('Firestore Emulator I/O optimizations (
     await expect(items.select('name').get({ validate: true })).rejects.toThrow(SchemaValidationError);
   });
 
+  it('uses the last projection, including an empty projection', async () => {
+    const items = models.items.collection(adapter);
+    await items.create({ name: 'Book', category: 'media', price: 15 }, 'book');
+
+    await expect(items.select('name').select('price').get()).resolves.toEqual([{ id: 'book', price: 15 }]);
+    await expect(items.select('name').select().getRaw()).resolves.toEqual([{}]);
+    await expect(items.select().first()).resolves.toEqual({ id: 'book' });
+  });
+
+  it('paginates tied sort keys with document IDs for collections and paths for collection groups', async () => {
+    const items = models.items.collection(adapter);
+    for (const id of ['a!', 'a', 'c']) {
+      const parent = await items.create({ name: id, category: 'c', price: 10 }, id);
+      await parent.subcollection('comments').create({ text: id, votes: 2 }, 'same');
+    }
+
+    const query = items.orderBy('price', 'desc').startAt(10).select('price');
+    const first = await query.paginate({ pageSize: 1 });
+    expect(first.nextCursor).toEqual([10, 'c']);
+    const second = await query.paginate({ pageSize: 1, cursor: first.nextCursor });
+    expect(second.nextCursor).toEqual([10, 'a!']);
+    const third = await query.paginate({ pageSize: 1, cursor: second.nextCursor });
+    expect([first, second, third].flatMap(page => page.items.map(item => item.id))).toEqual(['c', 'a!', 'a']);
+    expect(third).toMatchObject({ hasMore: false, nextCursor: undefined });
+
+    const group = models.comments.collectionGroup(adapter).where('votes', '>=', 2);
+    const groupFirst = await group.paginate({ pageSize: 1 });
+    expect(groupFirst.nextCursor).toEqual([2, `${items.path}/a/${models.comments.name}/same`]);
+    const groupSecond = await group.paginate({ pageSize: 1, cursor: groupFirst.nextCursor });
+    expect(groupSecond.nextCursor).toEqual([2, `${items.path}/a!/${models.comments.name}/same`]);
+    const groupThird = await group.paginate({ pageSize: 1, cursor: groupSecond.nextCursor });
+    expect([groupFirst, groupSecond, groupThird].flatMap(page => page.items.map(item => item.text)))
+      .toEqual(['a', 'a!', 'c']);
+    expect(groupThird.hasMore).toBe(false);
+  });
+
+  it.each([
+    ['<', 30], ['<=', 20], ['>', 0], ['>=', 10], ['!=', 0], ['not-in', [0, 30]],
+  ] as const)('paginates unordered %s filters using the filtered field before the document key', async (op, value) => {
+    const items = models.items.collection(adapter);
+    await items.bulkCreate([
+      { id: 'a', data: { name: 'A', category: 'c', price: 20 } },
+      { id: 'b', data: { name: 'B', category: 'c', price: 10 } },
+      { id: 'c', data: { name: 'C', category: 'c', price: 10 } },
+    ]);
+    const filtered = items.where('price', op, value);
+    await expect(filtered.select('name').paginate({ pageSize: 1 })).rejects.toThrow(/select.*price/);
+    const query = filtered.select('price');
+    const first = await query.paginate({ pageSize: 1 });
+    expect(first.nextCursor).toEqual([10, 'b']);
+    const second = await query.paginate({ pageSize: 1, cursor: first.nextCursor });
+    expect(second.nextCursor).toEqual([10, 'c']);
+    const third = await query.paginate({ pageSize: 1, cursor: second.nextCursor });
+    expect([first, second, third].flatMap(page => page.items.map(item => item.id))).toEqual(['b', 'c', 'a']);
+    expect(third.hasMore).toBe(false);
+  });
+
+  it('gets one snapshot from Firestore with first(), even after limit(n)', async () => {
+    const items = models.items.collection(adapter);
+    await items.bulkCreate(['a', 'b', 'c'].map(id => ({ id, data: { name: id, category: 'c', price: 10 } })));
+    const queryCollection = vi.spyOn(adapter, 'queryCollection');
+    try {
+      await expect(items.limit(3).first()).resolves.toMatchObject({ id: 'a' });
+      expect(queryCollection).toHaveBeenCalledTimes(1);
+      expect(queryCollection.mock.calls[0]?.[1]?.at(-1)).toEqual({ type: 'limit', count: 1 });
+      await expect(queryCollection.mock.results[0]?.value).resolves.toHaveLength(1);
+    } finally {
+      queryCollection.mockRestore();
+    }
+  });
+
+  it.runIf(kind === 'web')('creates multiple documents after tx.get() and preserves create preconditions', async () => {
+    const path = models.items.name;
+    await adapter.runTransaction(async tx => {
+      expect((await tx.get(`${path}/cached`)).exists).toBe(false);
+      tx.create(`${path}/cached`, { price: 1 });
+      tx.create(`${path}/uncached-a`, { price: 2 });
+      tx.create(`${path}/uncached-b`, { price: 3 });
+    });
+
+    await expect(adapter.runTransaction(async tx => {
+      expect((await tx.get(`${path}/cached`)).exists).toBe(true);
+      tx.create(`${path}/rolled-back`, { price: 0 });
+      tx.create(`${path}/cached`, { price: 99 });
+    })).rejects.toThrow(/already exists/);
+    const snapshots = await adapter.getDocuments(['cached', 'uncached-a', 'uncached-b', 'rolled-back'].map(id => `${path}/${id}`));
+    expect(snapshots.map(snapshot => snapshot.data())).toEqual([{ price: 1 }, { price: 2 }, { price: 3 }, undefined]);
+  });
+
   it('supports paginate and stream on Collection and CollectionGroup', async () => {
     const items = models.items.collection(adapter);
     const p1 = await items.create({ name: 'A', category: 'c', price: 30 }, 'id-1');
@@ -181,5 +270,56 @@ describe.each(['admin', 'web'] as const)('Firestore Emulator I/O optimizations (
       groupComments.push(comment.text);
     }
     expect(groupComments).toEqual(['a', 'b', 'c']);
+  });
+
+  function auditCollection() {
+    const base = z.object({ name: z.string(), score: z.number().nullable().optional() });
+    return defineModel({
+      name: `audit_${randomUUID().replaceAll('-', '')}`,
+      schemas: { base, get: base.extend({ id: z.string() }) },
+    }).collection(adapter);
+  }
+
+  it('paginates an inequality with an explicit name order and tied names', async () => {
+    const items = auditCollection();
+    await items.bulkCreate([
+      { id: 'a', data: { name: 'A', score: 2 } },
+      { id: 'b', data: { name: 'A', score: 1 } },
+      { id: 'c', data: { name: 'B', score: 1 } },
+      { id: 'd', data: { name: 'A', score: 0 } },
+    ]);
+    const query = items.where('score', '>', 0).orderBy('name').select('name', 'score');
+    const first = await query.paginate({ pageSize: 1 });
+    expect(first.items.map(item => item.id)).toEqual(['b']);
+    expect(first.nextCursor).toEqual(['A', 1, 'b']);
+    const next = await query.paginate({ pageSize: 2, cursor: first.nextCursor });
+    expect(next.items.map(item => item.id)).toEqual(['a', 'c']);
+    expect(next.hasMore).toBe(false);
+  });
+
+  it('updates the server timestamp through a field mask', async () => {
+    const doc = auditCollection().doc('masked');
+    const old = new Date(0);
+    await adapter.setDocument(doc.path, { name: 'A', score: 2, updatedAt: old });
+    const mergeFields = Object.freeze(['name']);
+    await doc.set({ name: 'B', score: 3 }, { mergeFields });
+    const data = await doc.getRaw();
+    expect(data).toMatchObject({ name: 'B', score: 2 });
+    expect((data?.updatedAt as { toMillis(): number }).toMillis()).toBeGreaterThan(old.getTime());
+    expect(mergeFields).toEqual(['name']);
+  });
+
+  it('excludes null and absent fields from != null', async () => {
+    const items = auditCollection();
+    await items.bulkCreate([
+      { id: 'null', data: { name: 'Null', score: null } },
+      { id: 'missing', data: { name: 'Missing' } },
+      { id: 'zero', data: { name: 'Zero', score: 0 } },
+      { id: 'one', data: { name: 'One', score: 1 } },
+    ]);
+    const matching = await items.where('score', '!=', null).get();
+    expect(matching.map(item => item.id)).toEqual(['zero', 'one']);
+    await expect(items.where('score', 'not-in', [null, 0]).get()).resolves.toEqual([]);
+    expect((await items.where('score', 'not-in', [0]).get()).map(item => item.id)).toEqual(['one']);
   });
 });

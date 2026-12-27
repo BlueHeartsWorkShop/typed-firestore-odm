@@ -1,4 +1,4 @@
-import type { DeleteFieldSentinel, FieldValueSentinel, PartialWithFieldValue, TimestampLike, WhereFilterOp } from './firestore';
+import type { DeleteFieldSentinel, FieldValueSentinel, PartialWithFieldValue, TimestampLike, WhereFilterOp } from './firestore-values';
 
 type Prev = [never, 0, 1, 2, 3, 4];
 

@@ -7,6 +7,7 @@ import {
   defineModel,
   deleteField,
   increment,
+  transaction,
 } from '../../src/index';
 import type {
   DotUpdateData,
@@ -32,6 +33,7 @@ const userSchema = z.object({
   note: z.string().optional(),
   profile: z.object({
     city: z.string(),
+    name: z.string().optional(),
     visits: z.number(),
     rating: z.number().optional(),
   }),
@@ -372,4 +374,35 @@ describe('auto-meta id, schemas.create, extend, bind, and database types', () =>
     expectTypeOf(db.collections.users.doc('1').get).returns.toEqualTypeOf<Promise<ModelGetData<typeof User> | undefined>>();
     expectTypeOf(db.groups.auto.where('views', '>', 0).get).returns.toEqualTypeOf<Promise<readonly ModelGetData<typeof extended>[]>>();
   });
+});
+
+it('accepts nested merge-set data and rejects dotted keys for each write API', () => {
+  const adapter = createMemoryAdapter();
+  const doc = User.collection(adapter).doc('ada');
+  const checkWrites = () => {
+    void doc.set({ profile: { name: 'z' } }, { merge: true });
+    void doc.set({ profile: { name: 'z' } }, { mergeFields: ['profile.name'] });
+    // @ts-expect-error merge-set data must use literal, nested keys
+    void doc.set({ 'profile.name': 'z' }, { merge: true });
+    // @ts-expect-error only the mask accepts dotted paths
+    void doc.set({ 'profile.name': 'z' }, { mergeFields: ['profile.name'] });
+
+    const batch = transaction.batch(adapter);
+    batch.set(doc, { profile: { name: 'z', visits: increment(1) } }, { merge: true });
+    batch.set(doc, { profile: { name: 'z' } }, { mergeFields: ['profile.name'] });
+    // @ts-expect-error batch merge data must use nested keys
+    batch.set(doc, { 'profile.name': 'z' }, { merge: true });
+    // @ts-expect-error only the mask accepts dotted paths
+    batch.set(doc, { 'profile.name': 'z' }, { mergeFields: ['profile.name'] });
+
+    void transaction.run(adapter, tx => {
+      tx.set(doc, { profile: { name: 'z' } }, { merge: true });
+      tx.set(doc, { profile: { name: 'z' } }, { mergeFields: ['profile.name'] });
+      // @ts-expect-error transaction merge data must use nested keys
+      tx.set(doc, { 'profile.name': 'z' }, { merge: true });
+      // @ts-expect-error only the mask accepts dotted paths
+      tx.set(doc, { 'profile.name': 'z' }, { mergeFields: ['profile.name'] });
+    });
+  };
+  void checkWrites;
 });

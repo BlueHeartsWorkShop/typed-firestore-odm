@@ -290,12 +290,12 @@ Immutable: every builder returns a new `TypedQuery` with the appended constraint
 | --- | --- | --- | --- |
 | `get(options?)` | `Promise<readonly TResult[]>` | Converts & validates (auto-disabled if `select()` was called and `options.validate` is `undefined`) | 1 query RPC |
 | `getRaw()` | `Promise<readonly Record<string, unknown>[]>` | Runs `pipeline.fromFirestoreRaw(data)`; no `id`, no `readFilters`, no validation | 1 query RPC |
-| `first(options?)` | `Promise<TResult \| undefined>` | Injects `limit(1)` **only** when neither `limit` nor `limitToLast` is already set | 1 query RPC |
+| `first(options?)` | `Promise<TResult \| undefined>` | Applies `limit(1)` to forward queries | 1 query RPC |
 | `aggregate<TSpec extends TypedAggregateSpec<TQuery>>(spec)` | `Promise<AggregateResult<TSpec>>` | Strips `select` constraints before running; `sum`/`average` restricted to `NumericFieldPath<TQuery>` | 1 aggregation RPC |
 | `count()` | `Promise<number>` | Returns `0` on empty result set | 1 aggregation RPC |
 | `sum(field)` | `Promise<number>` | `field: NumericFieldPath<TQuery>`; returns `0` on empty result set or no numeric values | 1 aggregation RPC |
 | `average(field)` | `Promise<number \| null>` | `field: NumericFieldPath<TQuery>`; returns `null` on empty result set or no numeric values | 1 aggregation RPC |
-| `paginate(options)` | `Promise<PageResult<TResult>>` | `{ items, nextCursor, hasMore }`; adds `orderBy('__name__', 'asc')` if unordered | 1 query RPC with `limit(pageSize + 1)` |
+| `paginate(options)` | `Promise<PageResult<TResult>>` | Appends `__name__` ordering when needed | 1 query RPC with `limit(pageSize + 1)` |
 | `stream(options?)` | `AsyncGenerator<TResult>` | Iterates `paginate` with default `pageSize = 100` | 1 RPC per page; stops on `break` |
 
 #### Parameter constraints & defaults
@@ -303,7 +303,7 @@ Immutable: every builder returns a new `TypedQuery` with the appended constraint
 | Type / Option | Field | Type | Default | Constraint |
 | --- | --- | --- | --- | --- |
 | `PaginateOptions` | `pageSize` | `number` | required | Integer `>= 1` |
-| `PaginateOptions` | `cursor` | `readonly unknown[] \| undefined` | `undefined` | Matches `orderFields` (or `['__name__']` if unordered) |
+| `PaginateOptions` | `cursor` | `readonly unknown[] \| undefined` | `undefined` | Pass the previous `nextCursor` from the same query |
 | `PaginateOptions` | `validate` | `boolean \| undefined` | `false` with `select()`, else `model.validateOnGet` | Explicit override wins |
 | `StreamOptions` | `pageSize` | `number \| undefined` | `100` | Integer `>= 1` (validated lazily when first page is requested) |
 | `StreamOptions` | `validate` | `boolean \| undefined` | Same as `paginate` | Explicit override wins |
@@ -314,6 +314,7 @@ Immutable: every builder returns a new `TypedQuery` with the appended constraint
 | Error | Condition |
 | --- | --- |
 | `RangeError` | `paginate` or `stream` receives `pageSize` that is not an integer `>= 1` (`pageSize must be an integer >= 1`) |
+| `Error` | `paginate()` or `stream()` has a `limit()` or `limitToLast()` constraint, or the final `select()` omits an order field other than `__name__` |
 | `SchemaValidationError` | Any matched document fails `get ?? base` validation on `get()`, `first()`, `paginate()`, or `stream()` |
 | `TypeError` | Schema returns a non-plain object |
 | `Error` | Asynchronous schema during read validation |
@@ -324,10 +325,10 @@ Immutable: every builder returns a new `TypedQuery` with the appended constraint
 
 - **`select()` auto-disable:** Passing `select('name')` without `{ validate }` sets `validate: false` automatically so partial projections do not trip required-field checks. Passing `select('name').get({ validate: true })` re-enables validation (and will fail unless omitted fields are optional in `get ?? base`).
 - **Web `select()` cost:** The Web SDK has no server-side projection; `createWebAdapter` downloads full documents and projects fields client-side with `projectFields`. Billing is still 1 read per document on both Admin and Web.
-- **`first()` with existing limit:** If you call `.limit(5).first()` or `.limitToLast(3).first()`, `limit(1)` is **not** injected — the query runs with your existing limit and returns snapshot `[0]`.
+- `.limit(5).first()` runs with `limit(1)`. `.limitToLast(3).first()` returns the first in sort order among the last three matching documents.
 - **Whole-query failure on validation:** If 1 out of 50 documents fails validation, `get()` rejects the entire call with `SchemaValidationError`.
 - **Empty aggregations:** `count()` returns `0`, `sum(field)` returns `0`, and `average(field)` returns `null`. On Memory, non-number and non-finite (`NaN` / `Infinity`) values are ignored by `sum` and `average`.
-- **Cursor drift on duplicate sort keys:** `nextCursor` extracts the ordered field values without appending `'__name__'` unless you include `.orderBy('__name__')` yourself. If multiple documents share the boundary value, `startAfter` may skip or repeat documents. See [Queries & Performance](./queries-and-performance.md).
+- `paginate()` adds missing inequality fields in lexical order before the `__name__` tie-breaker. Automatically added fields use the final sort direction and must appear in `select()` when a projection is applied. The cursor includes their values.
 - **`Collection` vs `CollectionGroup` cursor on `'__name__'`:** `Collection` emits `lastSnapshot.id`; `CollectionGroup` emits `lastSnapshot.path`.
 
 ---
@@ -378,7 +379,7 @@ Properties: `id`, `path` (normalized via `joinPath`), `parentId` (`string | unde
 #### Parameter constraints & defaults
 
 - Constructor `path`: normalized with `joinPath(path)`; must have an even segment count (`>= 2`) so `getDocumentIdFromPath(path)` is non-empty.
-- `set(data, options)`: passing either `merge: true` or a defined `mergeFields` array puts `ConverterPipeline.toFirestoreSet` into merge mode (skips schema validation). When both are passed, `normalizeSetOptions` keeps `mergeFields`.
+- `set(data, options)`: passing either `merge: true` or a defined `mergeFields` array puts `ConverterPipeline.toFirestoreSet` into merge mode (skips schema validation). When both are passed, `mergeFields` takes precedence. The merge payload type is `ModelMergeSetInput<M>`, which has no dot-path keys: use nested objects in the payload and dotted paths only in the `mergeFields` mask. When automatic timestamps are enabled, the ODM adds the configured update timestamp field (`updatedAt` by default) to the mask, including on transaction and batch writes. With `injectId: false`, `id` is an ordinary field and is kept on writes.
 - `archive(archiveCollection)`: defaults to `this.archiveCollection()`.
 
 #### Throws / Error matrix
@@ -429,7 +430,7 @@ Properties: `path` (normalized via `joinPath`), `model`, `adapter`.
 | `doc(id)` | `Document<M>` inside the archive | **0 RPCs** |
 | `get(id)` / `getRaw(id)` | **Raw** stored data or `undefined` | 1 read RPC |
 | `getAll()` | All archived records, **raw** | 1 query RPC |
-| `query()` | `TypedQuery<M>` (**does** apply `injectId`, `readFilters`, and validation on `.get()`) | **0 RPCs** until terminal |
+| `query()` | Queries archive fields such as `archivedAt`. `get()`, `first()` and `paginate()` apply model conversion. `getRaw()` returns typed stored fields and respects projections. | **0 RPCs** until terminal |
 | `archiveDocument(sourceDoc)` | Runs `runTypedTransaction(this.adapter, tx => tx.archive(sourceDoc, this))` | 1 transaction (1 read + 1 create + 1 delete) |
 | `restore(id, targetCollection)` | Moves back via transaction; returns restored `Document<M>` | 1 transaction (1 read + 1 create + 1 delete) |
 | `purge(id)` | Permanently deletes archived record (idempotent) | 1 write RPC |
@@ -449,7 +450,7 @@ Properties: `path` (normalized via `joinPath`), `model`, `adapter`.
 
 - **`get()` / `getAll()` skip conversion:** Even though they are typed as `ModelArchivedData<M>`, they call `getRaw()` and do **not** validate, run `readFilters`, or inject `id`.
 - **`query().get()` does convert:** Unlike `archive.get(id)`, `archive.query().get()` runs `fromFirestoreGet` and validates against `get ?? base`. Pass `{ validate: false }` if archived docs omit required fields or add `archivedAt` not present in your schema.
-- **`restore()` skips `set` validation:** Uses `pipeline.toFirestoreRestore`, which strips `id` and `archivedAtField` and stamps `updatedAt` while preserving the original `createdAt` and stored fields.
+- **`restore()` skips `set` validation:** Uses `pipeline.toFirestoreRestore`, which strips `archivedAtField` (and `id`, unless `injectId: false`) and stamps `updatedAt` while preserving the original `createdAt` and stored fields.
 
 ---
 
@@ -537,24 +538,24 @@ const pipeline: ConverterPipeline; // default options, no schemas
 | --- | :---: | :---: | :---: | --- |
 | `fromFirestoreRaw` | — | — | — | Returns `data` unchanged |
 | `fromFirestoreGet` | — | — | `get ?? base` (if enabled) | Injects `id` (`injectId !== false`), runs `readFilters` |
-| `toFirestoreCreate` | `id` only | `createdAt`, `updatedAt` | `create ?? set ?? base` (if enabled) | Runs `writeFilters` after `id` strip and before validation; adds `parentalId` if nested & absent |
+| `toFirestoreCreate` | `id` only (`injectId !== false`) | `createdAt`, `updatedAt` | `create ?? set ?? base` (if enabled) | Runs `writeFilters` after `id` strip and before validation; adds `parentalId` if nested & absent |
 | `toFirestoreSet` (`merge: false`) | Before & after validate | `updatedAt` | `set ?? base` (if enabled) | Runs `writeFilters` before `stripUpdateFields`; does **not** add `createdAt` |
 | `toFirestoreSet` (`merge: true`) | Yes | `updatedAt` | — | Runs `writeFilters` before `stripUpdateFields`; skips schema validation |
 | `toFirestoreUpdate` | Yes | `updatedAt` | — | Runs `writeFilters` before `stripUpdateFields`; zero-copy fast path when no nested exclusions |
-| `toFirestoreArchive` | `id` only | `archivedAt`, `updatedAt` | — | Preserves remaining fields verbatim |
-| `toFirestoreRestore` | `id`, `archivedAtField` | `updatedAt` | — | Preserves remaining fields (incl. `createdAt`) |
+| `toFirestoreArchive` | `id` only (`injectId !== false`) | `archivedAt`, `updatedAt` | — | Preserves remaining fields verbatim |
+| `toFirestoreRestore` | `id` (`injectId !== false`), `archivedAtField` | `updatedAt` | — | Preserves remaining fields (incl. `createdAt`) |
 
 #### Throws / Error matrix
 
 | Error | Condition |
 | --- | --- |
-| `SchemaValidationError` | Schema validation fails (non-sentinel issues on write, or any issue on read) |
+| `SchemaValidationError` | Schema validation fails on write (including when no sentinel placeholder satisfies the schema) or on read |
 | `TypeError` | Schema returns a non-plain object (`A Firestore document schema must return an object`) |
 | `Error` | Asynchronous schema |
 
 #### Edge cases
 
-- **Sentinel placeholder retry on write:** When `data` contains `FieldValueSentinel` values and the schema rejects them, the pipeline retries with placeholders (`increment` → `[operand, 0]`, `arrayUnion`/`arrayRemove` → `[elements]`, `serverTimestamp` → `[TimestampLike, Date]`, `deleteField` → `[OMIT]`). If only sentinel paths fail after exhausting placeholders, validation returns the original `data` without throwing.
+- **Sentinel placeholder retry on write:** When `data` contains `FieldValueSentinel` values and the schema rejects them, the pipeline retries with placeholders (`increment` → `[operand, 0]`, `arrayUnion`/`arrayRemove` → `[elements]`, `serverTimestamp` → `[TimestampLike, Date]`, and `deleteField` keys are left out of the validated copy). On success, sentinels are restored only at paths present in the schema output, so keys the schema stripped are never brought back. If no placeholder satisfies the schema, the pipeline throws `SchemaValidationError`; the unvalidated input is never written. Placeholders do not enforce constraints on the value Firestore will store. For strict constraints, use `timestampSchema()` for timestamp fields or `withFieldValueSchema()` to accept sentinels explicitly.
 - **Nested exclusion cleanup:** When dot-path exclusions remove every key inside a nested map, the emptied parent map is dropped so an update does not overwrite the stored map with `{}`. Sentinels and `TimestampLike` objects are treated as atomic leaf values, never traversed as maps.
 - **I/O & cost:** Pure CPU; **0 Firestore RPCs**.
 
@@ -594,6 +595,8 @@ Helpers: `fieldValues` (object containing all five), `isFieldValueSentinel(value
 
 Types: `FieldValueSentinel`, `FieldValueKind`, `ServerTimestampSentinel`, `IncrementSentinel`, `ArrayUnionSentinel<T>`, `ArrayRemoveSentinel<T>`, `DeleteFieldSentinel`, `TimestampLike`, `DateLike`.
 
+The factories return frozen objects branded with `Symbol.for('typed-firestore-odm.fieldValue')`, and `isFieldValueSentinel` requires that brand. A plain object or parsed JSON with a matching `__odmFieldValue` string is ordinary data.
+
 Use these sentinels instead of SDK-specific `FieldValue` objects so model code runs identically on Admin, Web, and Memory adapters.
 
 ---
@@ -622,8 +625,9 @@ Use these sentinels instead of SDK-specific `FieldValue` objects so model code r
 | `ModelGetData<M>` | Result of `get()`; automatically intersects `{ readonly id: string }` when `injectId !== false` and `id` is not already in the schema output |
 | `ModelSetInput<M>` | `WithFieldValue<InferSetInput<M['schemas']>>` |
 | `ModelCreateInput<M>` | `WithFieldValue<InferCreateInput<M['schemas']>>` |
-| `ModelUpdateInput<M>` | Input of `update` and merge `set` (`UpdateData<InferSetInput<M['schemas']>>`) |
-| `ModelArchivedData<M>` | `Omit<InferBaseData<M['schemas']>, 'id'> & { archivedAt?: TimestampLike }` |
+| `ModelMergeSetInput<M>` | Input of merge `set`: `PartialWithFieldValue<InferSetInput<M['schemas']>>` (nested objects, no dot-path keys) |
+| `ModelUpdateInput<M>` | Input of `update` (`UpdateData<InferSetInput<M['schemas']>>`, dot paths allowed) |
+| `ModelArchivedData<M>` | `InferBaseData<M['schemas']> & { archivedAt?: TimestampLike }`; `id` is omitted unless `injectId: false` |
 | `ModelSubcollections<M>` | Declared child models |
 
 Other exported types: `AnyModel`, `ModelOptions`, `ModelExtendOptions`, `BoundModel`, `Database`, `DatabaseCollections`, `DatabaseGroups`, `DatabaseArchives`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `CreateSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`, `IsLeafValue<T>`.
@@ -646,6 +650,7 @@ Other exported types: `AnyModel`, `ModelOptions`, `ModelExtendOptions`, `BoundMo
 ### Memory adapter
 
 ```ts
+// import { createMemoryAdapter } from 'typed-firestore-odm/memory';  // or from 'typed-firestore-odm'
 function createMemoryAdapter(): MemoryAdapter;
 
 interface MemoryAdapter extends FirestoreAdapter {
@@ -695,7 +700,7 @@ const adapter = createAdminAdapter(getFirestore());
 
 - Signature: `createAdminAdapter(db: Firestore): FirestoreAdapter`.
 - Requires peer dependency `firebase-admin >= 12`.
-- `kind`: `'admin'`. Uses native `db.getAll()`, native `doc.create()`, server-side `.select()`, `AggregateField`, and `Timestamp.now()`.
+- `kind`: `'admin'`. Uses native `db.getAll()` (in chunks of 500 paths), native `doc.create()`, server-side `.select()`, `AggregateField`, and `Timestamp.now()`.
 
 ---
 
@@ -711,7 +716,7 @@ const adapter = createWebAdapter(getFirestore(app));
 - Signature: `createWebAdapter(db: Firestore): FirestoreAdapter`.
 - Requires peer dependency `firebase >= 11`.
 - `kind`: `'web'`. Key differences:
-  - `getDocuments` groups paths by collection, deduplicates IDs, and executes parallel `where(documentId(), 'in', chunk)` queries of up to **30 IDs** each.
+  - `getDocuments` normalizes paths, groups them by collection, deduplicates IDs, and runs `where(documentId(), 'in', chunk)` queries of up to **30 IDs** each, at most **20** at a time.
   - `createDocument` and any `createBatch()` containing a `create` run inside `runTransaction` to enforce existence preconditions.
   - `select()` downloads full documents and projects fields client-side via `projectFields`.
 
@@ -741,7 +746,7 @@ const schemas = createModelSchemas({
 });
 ```
 
-Sentinels are already handled by `ConverterPipeline` during write validation, so `withFieldValueSchema` is **not** required just to write sentinels through a model.
+Sentinels are already handled by `ConverterPipeline` during write validation, so `withFieldValueSchema` is usually **not** required just to write sentinels through a model. It is required when no placeholder can satisfy a constraint (for example `.min()` on a number or array), otherwise the write throws `SchemaValidationError`.
 
 ---
 
@@ -777,11 +782,9 @@ Sentinels are already handled by `ConverterPipeline` during write validation, so
 - **Cause:** Firestore forbids `undefined` values unless `ignoreUndefinedProperties` is enabled on the SDK instance; `MemoryAdapter` rejects `mergeFields` entries whose value is `undefined` in `data`.
 - **Fix:** Omit optional keys or use `deleteField()` (only in `update()` / merge `set()`). Ensure every key listed in `mergeFields` is explicitly present in the payload. See [Schemas & Migrations](./schemas-and-migrations.md).
 
-### 6. `paginate()` / `stream()` skips or duplicates documents
+### 6. `paginate()` / `stream()` cursor format changed
 
-- **Symptom:** Pages overlap or drop documents when ordering by a field with repeated values (e.g., `status`, `score`, or `createdAt`).
-- **Cause:** `nextCursor` only contains the ordered fields you specified. Duplicate boundary values are ambiguous for `startAfter`.
-- **Fix:** Always append `.orderBy('__name__')` as a deterministic tie-breaker (and ensure the corresponding index exists). Note that `CollectionGroup` cursors on `'__name__'` expect the full document `path`, not `id`. See [Queries & Performance](./queries-and-performance.md).
+`nextCursor` includes the sort values and document key. Pass it back unchanged to the same query. If the new ordering adds a cursor field, restart from the first page to replace a saved cursor from an older version.
 
 ### 7. `Transaction reads must precede writes` or cross-adapter `TypeError`
 

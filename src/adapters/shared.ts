@@ -2,6 +2,8 @@ import { isFieldValueSentinel } from '../types/firestore';
 import { isPlainObject } from '../types/plain-object';
 import type { AdapterBatch, SetOptions } from './types';
 
+export { getFieldByPath, projectFields } from '../types/object-path';
+
 type DocumentData = Record<string, unknown>;
 
 export type Write =
@@ -63,47 +65,17 @@ export function createEncoder(transforms: FieldTransforms) {
   }
 
   function encodeData(data: DocumentData): DocumentData {
-    return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, encodeValue(value)]));
+    const encoded: DocumentData = {};
+    for (const key of Object.keys(data)) {
+      const value = encodeValue(data[key]);
+      if (key === '__proto__') {
+        Object.defineProperty(encoded, key, { value, enumerable: true, writable: true, configurable: true });
+      } else {
+        encoded[key] = value;
+      }
+    }
+    return encoded;
   }
 
   return { encodeValue, encodeData };
-}
-
-export function getFieldByPath(data: DocumentData, field: string): unknown {
-  return field.split('.').reduce<unknown>(
-    (current, key) => isPlainObject(current) && Object.hasOwn(current, key) ? current[key] : undefined,
-    data,
-  );
-}
-
-export function projectFields(data: DocumentData, fields: readonly string[]): DocumentData {
-  const result: DocumentData = {};
-  for (const field of fields) {
-    const value = getFieldByPath(data, field);
-    if (value === undefined) continue;
-    const keys = field.split('.');
-    const last = keys.pop();
-    if (last === undefined || last === '' || keys.includes('')) continue;
-    let parent = result;
-    let conflict = false;
-    for (const key of keys) {
-      if (!Object.hasOwn(parent, key)) {
-        const child: DocumentData = {};
-        Object.defineProperty(parent, key, { value: child, enumerable: true, writable: true, configurable: true });
-        parent = child;
-      } else {
-        const existing = parent[key];
-        if (isPlainObject(existing)) {
-          parent = existing;
-        } else {
-          conflict = true;
-          break;
-        }
-      }
-    }
-    if (!conflict) {
-      Object.defineProperty(parent, last, { value, enumerable: true, writable: true, configurable: true });
-    }
-  }
-  return result;
 }

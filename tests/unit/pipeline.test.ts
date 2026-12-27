@@ -204,15 +204,18 @@ describe('FieldValue sentinels in write converters', () => {
   }) } });
 
   it.each([
-    { mode: 'create', convert: () => pipeline.toFirestoreCreate(transforms, createContext) },
-    { mode: 'overwrite', convert: () => pipeline.toFirestoreSet(transforms, setContext) },
+    { mode: 'create', omitDelete: true, convert: () => pipeline.toFirestoreCreate(transforms, createContext) },
+    { mode: 'overwrite', omitDelete: true, convert: () => pipeline.toFirestoreSet(transforms, setContext) },
     { mode: 'merge', convert: () => pipeline.toFirestoreSet(transforms, setContext, { merge: true }) },
     { mode: 'update', convert: () => pipeline.toFirestoreUpdate(transforms, updateContext) },
     { mode: 'archive', convert: () => pipeline.toFirestoreArchive(transforms, archiveContext) },
     { mode: 'restore', convert: () => pipeline.toFirestoreRestore(transforms, createContext) },
-  ])('preserves the sentinel objects in $mode', ({ convert }) => {
+  ])('preserves the sentinel objects in $mode', ({ convert, omitDelete }) => {
     const output = convert();
-    for (const [key, sentinel] of Object.entries(transforms)) expect(output[key]).toBe(sentinel);
+    for (const [key, sentinel] of Object.entries(transforms)) {
+      if (key === 'optional' && omitDelete) expect(output).not.toHaveProperty(key);
+      else expect(output[key]).toBe(sentinel);
+    }
   });
 
   it.each([
@@ -238,15 +241,14 @@ describe('FieldValue sentinels in write converters', () => {
     }));
   });
 
-  it('reinstates a nested sentinel on successful schema transformation', () => {
+  it('respects a schema transformation that drops a nested sentinel', () => {
     const base = z.object({ audit: z.object({ count: z.unknown(), label: z.string().trim() }) })
       .transform(({ audit }) => ({ audit: { label: audit.label } }));
     const pipeline = createConverterPipeline({ schemas: { base } });
     const count = increment(2);
 
     const output = pipeline.toFirestoreCreate({ audit: { count, label: ' note ' } }, createContext);
-    expect(output.audit).toEqual({ count, label: 'note' });
-    expect((output.audit as { count: unknown }).count).toBe(count);
+    expect(output.audit).toEqual({ label: 'note' });
   });
 });
 
@@ -361,8 +363,6 @@ describe('schema transforms alongside FieldValue sentinels', () => {
     { label: 'a negative increment on a nonnegative field', field: z.number().nonnegative(), value: increment(-1) },
     { label: 'serverTimestamp on a Date field', field: z.date(), value: serverTimestamp() },
     { label: 'arrayRemove', field: z.array(z.string()), value: arrayRemove('old') },
-    { label: 'deleteField on an optional field', field: z.string().optional(), value: deleteField() },
-    { label: 'deleteField on a defaulted field', field: z.string().default('x'), value: deleteField() },
     { label: 'a sentinel the schema accepts', field: withFieldValueSchema(z.number()), value: increment(1) },
   ])('keeps transforms with $label', ({ field, value }) => {
     const output = create(z.object({ name, nested: z.object({ field }) }), { name: ' Ada ', nested: { field: value } });
@@ -371,16 +371,16 @@ describe('schema transforms alongside FieldValue sentinels', () => {
     expect((output.nested as { field: unknown }).field).toBe(value);
   });
 
-  it('returns the input unchanged when no placeholder satisfies the schema', () => {
+  it('throws when no placeholder satisfies the schema', () => {
     const input = { name: ' Ada ', count: increment(1) };
 
-    expect(create(z.object({ name, count: z.number().min(100) }), input)).toEqual(input);
+    expect(() => create(z.object({ name, count: z.number().min(100) }), input)).toThrow(SchemaValidationError);
   });
 
-  it('does not reject a write because a refinement fails on placeholder values', () => {
+  it('throws when a refinement fails on placeholder values', () => {
     const base = z.object({ name, used: z.number(), limit: z.number() }).refine(data => data.used <= data.limit);
     const input = { name: ' Ada ', used: increment(5), limit: 1 };
 
-    expect(create(base, input)).toEqual(input);
+    expect(() => create(base, input)).toThrow(SchemaValidationError);
   });
 });

@@ -8,6 +8,32 @@ export function joinPath(...segments: readonly string[]): string {
   return segments.flatMap(segment => splitPath(segment)).join('/');
 }
 
+export function assertCollectionPath(path: string): string {
+  const segments = splitPath(path);
+  if (segments.length % 2 === 0) {
+    throw new TypeError(`Invalid Firestore collection path "${path}": expected an odd number of non-empty segments`);
+  }
+  return segments.join('/');
+}
+
+export function getDocumentParentId(documentPath: string): string | undefined {
+  let end = documentPath.length;
+  let start: number;
+  // Walk past the document ID and its collection name, ignoring empty segments.
+  for (let segment = 0; segment < 3; segment++) {
+    while (end > 0 && documentPath[end - 1] === '/') end--;
+    if (end === 0) return undefined;
+    start = documentPath.lastIndexOf('/', end - 1) + 1;
+    if (segment === 2) {
+      let parentCollectionEnd = start;
+      while (parentCollectionEnd > 0 && documentPath[parentCollectionEnd - 1] === '/') parentCollectionEnd--;
+      return parentCollectionEnd === 0 ? undefined : documentPath.slice(start, end);
+    }
+    end = start;
+  }
+  return undefined;
+}
+
 export function getDocumentIdFromPath(docPath: string): string {
   const segments = splitPath(docPath);
   return segments.length >= 2 && segments.length % 2 === 0

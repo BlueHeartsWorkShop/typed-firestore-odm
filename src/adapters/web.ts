@@ -14,6 +14,7 @@ import type {
 } from './types';
 
 const { encodeValue, encodeData } = createEncoder({ serverTimestamp, increment, arrayUnion, arrayRemove, deleteField });
+const MAX_WEB_GET_CONCURRENCY = 20;
 
 function snapshotOf(snapshot: DocumentSnapshot): DocumentSnapshotLike {
   return { id: snapshot.id, path: snapshot.ref.path, exists: snapshot.exists(), data: () => snapshot.data() };
@@ -39,24 +40,23 @@ function toConstraint(constraint: Exclude<QueryConstraintSpec, { readonly type: 
 }
 
 async function getQuery(base: Query, constraints: readonly QueryConstraintSpec[]) {
-  let hasSelect = false;
-  const selectFields: string[] = [];
+  let selectedFields: readonly string[] | undefined;
   const queryConstraints: QueryConstraint[] = [];
   for (const constraint of constraints) {
     if (constraint.type === 'select') {
-      hasSelect = true;
-      selectFields.push(...constraint.fields);
+      selectedFields = constraint.fields;
     } else {
       queryConstraints.push(toConstraint(constraint));
     }
   }
   const snapshots = (await getDocs(query(base, ...queryConstraints))).docs.map(snapshotOf);
-  if (!hasSelect) return snapshots;
+  if (selectedFields === undefined) return snapshots;
   return snapshots.map(snapshot => ({
     ...snapshot,
     data: () => {
+      if (selectedFields.length === 0) return {};
       const raw = snapshot.data();
-      return raw === undefined ? undefined : projectFields(raw, selectFields);
+      return raw === undefined ? undefined : projectFields(raw, selectedFields);
     },
   }));
 }
@@ -89,9 +89,11 @@ interface WriteTarget {
 }
 
 export function createWebAdapter(db: Firestore): FirestoreAdapter {
+  const docRef = (path: string) => doc(db, path);
+
   function applyWrites(target: WriteTarget, writes: readonly Write[]): void {
     for (const write of writes) {
-      const ref = doc(db, write.path);
+      const ref = docRef(write.path);
       switch (write.type) {
         case 'create': target.set(ref, write.data); break;
         case 'set': target.set(ref, write.data, normalizeSetOptions(write.options)); break;
@@ -101,20 +103,40 @@ export function createWebAdapter(db: Firestore): FirestoreAdapter {
     }
   }
 
-  async function applyTransactionWrites(transaction: Transaction, writes: readonly Write[]): Promise<void> {
-    const exists = new Map<string, boolean>();
-    // Resolve create preconditions before emitting any SDK writes.
-    for (const write of writes) {
-      const ref = doc(db, write.path);
-      switch (write.type) {
-        case 'create': {
-          const present = exists.get(ref.path) ?? (await transaction.get(ref)).exists();
-          if (present) throw new Error(`Document already exists: ${ref.path}`);
-          exists.set(ref.path, true);
+  async function applyTransactionWrites(
+    transaction: Transaction,
+    writes: readonly Write[],
+    readExistence?: ReadonlyMap<string, boolean>,
+  ): Promise<void> {
+    const entries = writes.map(write => ({ type: write.type, ref: docRef(write.path) }));
+    const pendingExistence = new Map(readExistence);
+    const pathsToCheck = new Map<string, DocumentReference>();
+    for (const { type, ref } of entries) {
+      switch (type) {
+        case 'create':
+          if (!pendingExistence.has(ref.path)) pathsToCheck.set(ref.path, ref);
+          pendingExistence.set(ref.path, true);
           break;
-        }
-        case 'set': exists.set(ref.path, true); break;
-        case 'delete': exists.set(ref.path, false); break;
+        case 'set': pendingExistence.set(ref.path, true); break;
+        case 'delete': pendingExistence.set(ref.path, false); break;
+      }
+    }
+
+    // Finish all precondition reads before queuing writes in the SDK transaction.
+    const knownExistence = new Map(readExistence);
+    await Promise.all(Array.from(pathsToCheck, async ([path, ref]) => {
+      knownExistence.set(path, (await transaction.get(ref)).exists());
+    }));
+    for (const { type, ref: { path } } of entries) {
+      switch (type) {
+        case 'create':
+          if (knownExistence.get(path)) {
+            throw Object.assign(new Error(`Document already exists: ${path}`), { code: 'already-exists' });
+          }
+          knownExistence.set(path, true);
+          break;
+        case 'set': knownExistence.set(path, true); break;
+        case 'delete': knownExistence.set(path, false); break;
       }
     }
     applyWrites(transaction, writes);
@@ -123,11 +145,12 @@ export function createWebAdapter(db: Firestore): FirestoreAdapter {
   return {
     kind: 'web',
     generateId: (path = '_') => doc(collection(db, path)).id,
-    getDocument: async path => snapshotOf(await getDoc(doc(db, path))),
+    getDocument: async path => snapshotOf(await getDoc(docRef(path))),
     async getDocuments(paths) {
       if (paths.length === 0) return [];
       const groups = new Map<string, Set<string>>();
-      for (const path of paths) {
+      const normalizedPaths = paths.map(path => docRef(path).path);
+      for (const path of normalizedPaths) {
         const idx = path.lastIndexOf('/');
         const colPath = path.slice(0, idx);
         const docId = path.slice(idx + 1);
@@ -138,22 +161,23 @@ export function createWebAdapter(db: Firestore): FirestoreAdapter {
         }
         ids.add(docId);
       }
-      const queries: Promise<readonly DocumentSnapshotLike[]>[] = [];
+      const batches: { colPath: string; ids: string[] }[] = [];
       for (const [colPath, idSet] of groups) {
         const docIds = [...idSet];
         for (let i = 0; i < docIds.length; i += 30) {
-          const chunk = docIds.slice(i, i + 30);
-          queries.push(
-            getDocs(query(collection(db, colPath), where(documentId(), 'in', chunk)))
-              .then(result => result.docs.map(snapshotOf)),
-          );
+          batches.push({ colPath, ids: docIds.slice(i, i + 30) });
         }
       }
       const found = new Map<string, DocumentSnapshotLike>();
-      for (const batch of await Promise.all(queries)) {
-        for (const snapshot of batch) found.set(snapshot.path, snapshot);
+      const pending = batches.values();
+      async function readBatches() {
+        for (const { colPath, ids } of pending) {
+          const result = await getDocs(query(collection(db, colPath), where(documentId(), 'in', ids)));
+          for (const snapshot of result.docs) found.set(snapshot.ref.path, snapshotOf(snapshot));
+        }
       }
-      return paths.map(path => found.get(path) ?? {
+      await Promise.all(Array.from({ length: Math.min(batches.length, MAX_WEB_GET_CONCURRENCY) }, readBatches));
+      return normalizedPaths.map(path => found.get(path) ?? {
         id: path.slice(path.lastIndexOf('/') + 1),
         path,
         exists: false,
@@ -194,14 +218,17 @@ export function createWebAdapter(db: Firestore): FirestoreAdapter {
     },
     runTransaction: callback => runTransaction(db, async transaction => {
       const writes: Write[] = [];
+      const readExistence = new Map<string, boolean>();
       const result = await callback({
         ...queueWrites(writes, encodeData),
         async get(path) {
           if (writes.length > 0) throw new Error('Transaction reads must precede writes');
-          return snapshotOf(await transaction.get(doc(db, path)));
+          const snapshot = snapshotOf(await transaction.get(docRef(path)));
+          readExistence.set(snapshot.path, snapshot.exists);
+          return snapshot;
         },
       });
-      await applyTransactionWrites(transaction, [...writes]);
+      await applyTransactionWrites(transaction, [...writes], readExistence);
       return result;
     }),
     encodeValue,

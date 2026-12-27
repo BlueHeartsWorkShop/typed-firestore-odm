@@ -21,8 +21,23 @@ All notable changes to this project are documented in this file. The format is b
 - Field projection with `select(...fields)` on `TypedQuery`, `Collection`, and `CollectionGroup` (defaults `validate` to `false` unless explicitly overridden).
 - Cursor-based pagination (`paginate`) and async iteration (`stream`) on `TypedQuery`, `Collection`, and `CollectionGroup`.
 - Vitest v5 benchmark suite (`pnpm bench`) covering `ConverterPipeline` hot paths and in-memory `Collection` I/O operations.
+- `typed-firestore-odm/memory` subpath export (the root export remains).
+
+### Security
+
+- FieldValue sentinels are branded with `Symbol.for('typed-firestore-odm.fieldValue')`, so plain JSON can no longer pose as a sentinel.
+- A write that no sentinel placeholder can validate now throws `SchemaValidationError` instead of writing the unvalidated input, and keys stripped by the schema are not restored.
+
+### Fixed
+
+- Merge `set` takes `ModelMergeSetInput<M>` (no dot-path keys), and the automatic `updatedAt` field is added to `mergeFields`.
+- `injectId: false` keeps the caller's `id` on writes.
+- `paginate()` / `stream()` keep explicit `orderBy('__name__')` ordering, add missing inequality and document-key ordering, and reject `limit()` / `limitToLast()`. Saved cursors may need to restart from the first page.
+- Adapter parity: Admin `getDocuments()` reads in chunks of 500; Web `getDocuments()` normalizes paths and limits concurrency to 20; Web transactions reuse `tx.get()` results for `create` checks and report `code: 'already-exists'`; all adapters apply the last `select()` and support an empty one; Memory matches Firestore for `!= null` and repeated cursors.
 
 ### Changed
+
+- Split the core into modules with no circular imports and no runtime `core` → `adapters` imports.
 
 - Hot-path optimizations in `ConverterPipeline`: precomputed flat/nested exclusion lookup and timestamp field names, zero-copy `stripUpdateFields` when no nested exclusions match, and a `containsSentinel` fast path that avoids deep cloning on plain writes.
 - Updated repository metadata and documentation links to `BlueHeartsWorkShop/typed-firestore-odm`.

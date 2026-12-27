@@ -40,6 +40,22 @@ flowchart TD
 
 core는 ODM sentinel이 담긴 일반 데이터를 adapter에 넘긴다. adapter는 각 sentinel을 SDK의 네이티브 값으로 바꾼다.
 
+## 모듈 구성
+
+`src/`에는 순환 import가 없으며, `src/core/`는 `src/adapters/`를 런타임에 import하지 않는다(adapter 타입만 사용).
+
+| 모듈 | 내용 |
+| --- | --- |
+| `core/model-types.ts` | 모델 타입 정의와 추론 |
+| `core/errors.ts` | `DocumentNotFoundError` |
+| `core/query.ts` | `TypedQuery`, 페이지네이션과 스트리밍 |
+| `core/references.ts` | `Collection`, `Document`, `ArchiveCollection` |
+| `core/archiving.ts` | 참조와 트랜잭션이 공유하는 트랜잭션 아카이브 절차 |
+| `types/object-path.ts` | core와 adapter가 공유하는 필드 경로 읽기·프로젝션 헬퍼 |
+| `types/firestore-values.ts` | sentinel과 `TimestampLike` |
+
+`core/collection.ts`, `core/document.ts`, `core/archive-collection.ts`는 위 모듈을 re-export만 한다.
+
 ## Entrypoint 분리
 
 | Import | 내용 | 런타임 import |
@@ -47,6 +63,7 @@ core는 ODM sentinel이 담긴 일반 데이터를 adapter에 넘긴다. adapter
 | `typed-firestore-odm` | core, types, schema 헬퍼, converters, adapter **타입**, memory adapter | Firebase SDK와 Zod 없음 |
 | `typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin/firestore` |
 | `typed-firestore-odm/web` | `createWebAdapter` | `firebase/firestore` |
+| `typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryTimestamp`(루트에서도 export) | Firebase SDK와 Zod 없음 |
 | `typed-firestore-odm/zod` | Zod 스키마 헬퍼 | `zod` |
 
 - `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency다. import하는 것만 설치하면 된다.
@@ -80,7 +97,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  create["create()"] --> c1["remove id"] --> c2["validate (set ?? base)"] --> c3["add createdAt, updatedAt, parentalId"]
+  create["create()"] --> c1["remove id (unless injectId: false)"] --> c2["validate (create ?? set ?? base)"] --> c3["add createdAt, updatedAt, parentalId"]
   set["set()"] --> s1["remove protected fields"] --> s2["validate, then remove protected fields again"] --> s3["add updatedAt"]
   merge["set(merge) / update()"] --> m1["remove protected fields"] --> s3
   c3 --> enc["Adapter encodes sentinels"]

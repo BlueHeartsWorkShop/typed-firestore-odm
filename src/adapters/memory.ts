@@ -36,6 +36,12 @@ export class MemoryTimestamp implements TimestampLike {
 }
 
 function cloneValue(value: unknown): unknown {
+  if (isFieldValueSentinel(value)) {
+    if (value.__odmFieldValue === 'arrayUnion' || value.__odmFieldValue === 'arrayRemove') {
+      return Object.freeze({ ...value, elements: Object.freeze(value.elements.map(cloneValue)) });
+    }
+    return value;
+  }
   if (value instanceof Date) return new Date(value.getTime());
   if (isTimestampLike(value)) return new MemoryTimestamp(value.seconds, value.nanoseconds);
   if (value instanceof Uint8Array) return new Uint8Array(value);
@@ -223,7 +229,7 @@ function matchesWhere(actual: unknown, op: WhereFilterOp, value: unknown): boole
     case '<': return sameType && comparison < 0;
     case '<=': return sameType && comparison <= 0;
     case '==': return comparison === 0;
-    case '!=': return value !== null && comparison !== 0;
+    case '!=': return comparison !== 0;
     case '>=': return sameType && comparison >= 0;
     case '>': return sameType && comparison > 0;
     case 'array-contains': return Array.isArray(actual) && includesValue(actual, value);
@@ -247,12 +253,18 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
       order.push({ type: 'orderBy', field, direction: lastDirection });
     }
   }
-  const cursors = constraints.filter(spec => 'values' in spec);
+  const start = constraints.filter(spec => spec.type === 'startAt' || spec.type === 'startAfter').at(-1);
+  const end = constraints.filter(spec => spec.type === 'endAt' || spec.type === 'endBefore').at(-1);
   const limits = constraints.filter(spec => 'count' in spec);
   const scopeParts = scope.split('/');
   const docKey = (path: string) => group ? path : path.slice(path.lastIndexOf('/') + 1);
   const valueAt = ([path, data]: [string, DocumentData], field: string) =>
     field === '__name__' ? docKey(path) : getFieldByPath(data, field);
+  const compareField = (field: string, left: unknown, right: unknown) =>
+    // Firestore compares collection-group document keys segment by segment.
+    group && field === '__name__' && typeof left === 'string' && typeof right === 'string' && left !== right
+      ? compareArrays(left.split('/'), right.split('/'))
+      : compareValues(left, right);
 
   let rows = [...store].filter(row => {
     const parts = row[0].split('/');
@@ -265,17 +277,19 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
   const direction = (index: number) => order[index]?.direction === 'desc' ? -1 : 1;
   rows.sort((left, right) => {
     for (const [index, spec] of order.entries()) {
-      const comparison = compareValues(valueAt(left, spec.field), valueAt(right, spec.field));
+      const comparison = compareField(spec.field, valueAt(left, spec.field), valueAt(right, spec.field));
       if (comparison !== 0) return comparison * direction(index);
     }
-    return comparePrimitive(left[0], right[0]) * direction(order.length - 1);
+    return compareField('__name__', docKey(left[0]), docKey(right[0])) * direction(order.length - 1);
   });
-  for (const cursor of cursors) {
+  for (const cursor of [start, end]) {
+    if (cursor === undefined) continue;
     if (cursor.values.length > Math.max(explicitOrder.length, 1)) throw new Error('Too many cursor values');
     rows = rows.filter(row => {
       let comparison = 0;
       for (const [index, value] of cursor.values.entries()) {
-        comparison = compareValues(valueAt(row, order[index]?.field ?? '__name__'), value) * direction(index);
+        const field = order[index]?.field ?? '__name__';
+        comparison = compareField(field, valueAt(row, field), value) * direction(index);
         if (comparison !== 0) break;
       }
       switch (cursor.type) {
@@ -291,9 +305,8 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
     if (limit.type === 'limitToLast' && explicitOrder.length === 0) throw new Error('limitToLast requires orderBy');
     rows = limit.type === 'limit' ? rows.slice(0, limit.count) : rows.slice(Math.max(0, rows.length - limit.count));
   }
-  const selects = constraints.filter(spec => spec.type === 'select');
-  const selectFields = selects.flatMap(spec => spec.fields);
-  return rows.map(([path, data]) => snapshot(path, selects.length > 0 ? projectFields(data, selectFields) : data));
+  const selectedFields = constraints.filter(spec => spec.type === 'select').at(-1)?.fields;
+  return rows.map(([path, data]) => snapshot(path, selectedFields === undefined ? data : projectFields(data, selectedFields)));
 }
 
 function computeAggregate<TSpec extends AggregateSpec>(

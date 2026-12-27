@@ -32,10 +32,10 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ## Memory
 
-For unit tests; no emulator or network.
+For unit tests; no emulator or network. Import it from the `typed-firestore-odm/memory` subpath. The root `typed-firestore-odm` export remains available for compatibility.
 
 ```ts
-import { createMemoryAdapter } from 'typed-firestore-odm';
+import { createMemoryAdapter } from 'typed-firestore-odm/memory';
 import { beforeEach, expect, it } from 'vitest';
 import { User } from './models';
 
@@ -68,12 +68,19 @@ Run integration tests against the emulator before relying on behavior.
 | Batch | Native | `writeBatch`; transaction if it has a `create` | Atomic in-memory commit |
 | Transaction writes | Sent through the SDK transaction | Buffered, applied after the callback | Buffered, applied after conflict check |
 | Read after write in a transaction | SDK error | `Error` from the adapter | `Error` from the adapter |
-| `create` conflict error | Firestore code `6` (`ALREADY_EXISTS`) | `Error: Document already exists: <path>` | `Error: Document already exists: <path>` |
-| `getDocuments(paths)` | Native `db.getAll(...refs)` | Chunked `where(documentId(), 'in', chunk)` (30 IDs/query) | Direct map lookup |
+| `create` conflict error | Firestore code `6` (`ALREADY_EXISTS`) | `Error: Document already exists: <path>` with `code: 'already-exists'` | `Error: Document already exists: <path>` |
+| `getDocuments(paths)` | `db.getAll(...refs)` in chunks of 500 | Normalized paths, `where(documentId(), 'in', chunk)` (30 IDs/query, 20 concurrent queries) | Direct map lookup |
 | `select(...fields)` | Native `query.select(...fields)` | Client-side projection after `getDocs` | Direct field projection |
 | Aggregations (`count`/`sum`/`average`) | Native `query.aggregate(spec).get()` | Native `getAggregateFromServer(...)` | In-memory scan over filtered docs |
 | Offline writes | — | Not for `create` | — |
 | Timestamp class | Admin `Timestamp` | Web `Timestamp` | `MemoryTimestamp` |
+
+### Behavior shared by all adapters
+
+- With several `select()` calls, the last one wins.
+- An empty `select()` returns each matching document with `{}` as its data.
+
+Memory also matches Firestore in two cases: `!= null` returns only documents where the field exists and is not `null`, and a later `startAt` / `startAfter` (or `endAt` / `endBefore`) replaces the earlier one.
 
 ### Web `create` behavior
 
@@ -82,6 +89,8 @@ The Web SDK has no `create` method, so `doc.create`, `collection.create` and any
 - The client needs **read** permission on the target path, not only `create`.
 - Transactions require a server connection, so these calls fail offline.
 - The whole batch becomes a transaction, including its `set`, `update` and `delete` writes.
+
+Inside `runTransaction`, the Web adapter remembers whether each document read with `tx.get()` exists and does not read it again for the `create` check. The remaining `create` targets are read in parallel before any write is queued. A conflict throws an error with `code: 'already-exists'`.
 
 A batch can be committed only once on the Web and memory adapters.
 
@@ -122,7 +131,7 @@ interface FirestoreAdapter {
 
 Contract checklist:
 
-- Encode ODM sentinels (`__odmFieldValue`), including nested ones, in every write and query value. The internal encoder is not exported.
+- Encode ODM sentinels, including nested ones, in every write and query value. Detect them with `isFieldValueSentinel` (they are symbol-branded; matching the `__odmFieldValue` string is not enough). The internal encoder is not exported.
 - `createDocument` and batch or transaction `create` must fail if the document exists.
 - `updateDocument` must fail if it does not, and must treat dotted keys as field paths.
 - Snapshots must carry the full document `path`; `parentId` is derived from it.
