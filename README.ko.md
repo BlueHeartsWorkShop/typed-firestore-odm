@@ -235,6 +235,56 @@ await batch.commit();
 
 트랜잭션이나 배치에 포함되는 모든 문서는 같은 어댑터 인스턴스를 사용해야 합니다.
 
+## 모델 조합, Database 파사드, 엄격한 필드 경로 타이핑
+
+```ts
+import { z } from 'zod';
+import { createDatabase, createMemoryAdapter, defineModel, increment } from 'typed-firestore-odm';
+
+const baseUser = defineModel({
+  name: 'users',
+  schemas: {
+    base: z.object({
+      email: z.string().email(),
+      profile: z.object({ displayName: z.string(), visits: z.number() }),
+    }),
+  },
+  // create에서는 `id` 제거 후(검증 전), set/update에서는 `stripUpdateFields` 전에 실행됩니다.
+  writeFilters: [
+    (data, { mode }) => ({
+      ...data,
+      ...(typeof data.email === 'string' ? { emailLower: data.email.toLowerCase() } : {}),
+      ...(mode === 'create' ? { schemaVersion: 1 } : {}),
+    }),
+  ],
+});
+
+const Post = defineModel({
+  name: 'posts',
+  schemas: { base: z.object({ title: z.string(), views: z.number() }) },
+});
+
+// 불변 모델 조합
+const User = baseUser.withSubcollections({ posts: Post }).extend({
+  immutableFields: ['profile.displayName'],
+});
+
+// 단일 공유 어댑터로 모델 묶기
+const db = createDatabase(createMemoryAdapter(), { users: User, posts: Post });
+const ada = await db.collections.users.create(
+  { email: 'Ada@Example.com', profile: { displayName: 'Ada', visits: 1 } },
+  'ada',
+);
+
+// update, where, select, 숫자 집계의 엄격한 dot-path 타이핑
+await ada.update({ 'profile.visits': increment(1) });
+const projected = await db.collections.users
+  .where('profile.visits', '>=', 1)
+  .select('email', 'profile.displayName')
+  .get(); // readonly { id: string; email: string; profile: { displayName: string } }[]
+const totalVisits = await db.collections.users.sum('profile.visits');
+```
+
 ## 성능 및 I/O 기능
 
 ```ts

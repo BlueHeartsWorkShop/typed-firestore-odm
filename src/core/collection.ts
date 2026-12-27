@@ -2,6 +2,9 @@ import { getFieldByPath } from '../adapters/shared';
 import type {
   AggregateResult, AggregateSpec, DocumentSnapshotLike, FirestoreAdapter, QueryConstraintSpec,
 } from '../adapters/types';
+import type {
+  FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue,
+} from '../types/field-paths';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import { getParentDocumentId, joinPath } from '../types/paths';
 import { ArchiveCollection } from './archive-collection';
@@ -92,7 +95,18 @@ async function runChunked<T>(
   await Promise.all(runners);
 }
 
-export class TypedQuery<TModel extends AnyModel> {
+export type TypedAggregateFieldSpec<T> =
+  | { readonly type: 'count' }
+  | { readonly type: 'sum'; readonly field: NumericFieldPath<T> }
+  | { readonly type: 'average'; readonly field: NumericFieldPath<T> };
+
+export type TypedAggregateSpec<T> = Readonly<Record<string, TypedAggregateFieldSpec<T>>>;
+
+export class TypedQuery<
+  TModel extends AnyModel,
+  TResult = ModelGetData<TModel>,
+  TQuery = ModelGetData<TModel>,
+> {
   constructor(
     readonly model: TModel,
     private readonly source: QuerySource,
@@ -101,7 +115,7 @@ export class TypedQuery<TModel extends AnyModel> {
     private readonly isCollectionGroup = false,
   ) {}
 
-  private append(constraint: QueryConstraintSpec): TypedQuery<TModel> {
+  private append<TNext = TResult>(constraint: QueryConstraintSpec): TypedQuery<TModel, TNext, TQuery> {
     return new TypedQuery(
       this.model,
       this.source,
@@ -116,47 +130,53 @@ export class TypedQuery<TModel extends AnyModel> {
     return this.constraints.some(({ type }) => type === 'select') ? { ...options, validate: false } : options;
   }
 
-  where(field: string, op: WhereFilterOp, value: unknown): TypedQuery<TModel> {
+  where<P extends QueryField<TQuery>, Op extends WhereFilterOp>(
+    field: P,
+    op: Op,
+    value: WhereValue<P extends '__name__' ? string : PathValue<TQuery, P>, Op>,
+  ): TypedQuery<TModel, TResult, TQuery> {
     return this.append({ type: 'where', field, op, value });
   }
 
-  orderBy(field: string, direction?: OrderByDirection): TypedQuery<TModel> {
+  orderBy(field: QueryField<TQuery>, direction?: OrderByDirection): TypedQuery<TModel, TResult, TQuery> {
     return this.append({ type: 'orderBy', field, direction });
   }
 
-  select(...fields: readonly string[]): TypedQuery<TModel> {
-    return this.append({ type: 'select', fields });
+  select<const Fields extends readonly FieldPath<TQuery>[]>(
+    ...fields: Fields
+  ): TypedQuery<TModel, SelectResult<TQuery, Fields[number]>, TQuery> {
+    return this.append<SelectResult<TQuery, Fields[number]>>({ type: 'select', fields });
   }
 
-  limit(count: number): TypedQuery<TModel> {
+  limit(count: number): TypedQuery<TModel, TResult, TQuery> {
     return this.append({ type: 'limit', count });
   }
 
-  limitToLast(count: number): TypedQuery<TModel> {
+  limitToLast(count: number): TypedQuery<TModel, TResult, TQuery> {
     return this.append({ type: 'limitToLast', count });
   }
 
-  startAt(...values: unknown[]): TypedQuery<TModel> {
+  startAt(...values: unknown[]): TypedQuery<TModel, TResult, TQuery> {
     return this.append({ type: 'startAt', values });
   }
 
-  startAfter(...values: unknown[]): TypedQuery<TModel> {
+  startAfter(...values: unknown[]): TypedQuery<TModel, TResult, TQuery> {
     return this.append({ type: 'startAfter', values });
   }
 
-  endAt(...values: unknown[]): TypedQuery<TModel> {
+  endAt(...values: unknown[]): TypedQuery<TModel, TResult, TQuery> {
     return this.append({ type: 'endAt', values });
   }
 
-  endBefore(...values: unknown[]): TypedQuery<TModel> {
+  endBefore(...values: unknown[]): TypedQuery<TModel, TResult, TQuery> {
     return this.append({ type: 'endBefore', values });
   }
 
-  async get(options?: ReadOptions): Promise<readonly ModelGetData<TModel>[]> {
+  async get(options?: ReadOptions): Promise<readonly TResult[]> {
     const readOptions = this.resolveReadOptions(options);
     return (await this.source(this.constraints)).flatMap(snapshot => {
       const data = readModel(this.model, snapshot, readOptions);
-      return data === undefined ? [] : [data];
+      return data === undefined ? [] : [data as TResult];
     });
   }
 
@@ -167,15 +187,15 @@ export class TypedQuery<TModel extends AnyModel> {
     });
   }
 
-  async first(options?: ReadOptions): Promise<ModelGetData<TModel> | undefined> {
+  async first(options?: ReadOptions): Promise<TResult | undefined> {
     const readOptions = this.resolveReadOptions(options);
     const hasLimit = this.constraints.some(({ type }) => type === 'limit' || type === 'limitToLast');
     const query = hasLimit ? this : this.limit(1);
     const snapshot = (await query.source(query.constraints))[0];
-    return snapshot === undefined ? undefined : readModel(this.model, snapshot, readOptions);
+    return snapshot === undefined ? undefined : readModel(this.model, snapshot, readOptions) as TResult;
   }
 
-  aggregate<TSpec extends AggregateSpec>(spec: TSpec): Promise<AggregateResult<TSpec>> {
+  aggregate<TSpec extends TypedAggregateSpec<TQuery>>(spec: TSpec): Promise<AggregateResult<TSpec>> {
     return this.aggregateSource(spec, this.constraints);
   }
 
@@ -183,15 +203,15 @@ export class TypedQuery<TModel extends AnyModel> {
     return (await this.aggregate({ value: { type: 'count' } })).value;
   }
 
-  async sum(field: string): Promise<number> {
+  async sum(field: NumericFieldPath<TQuery>): Promise<number> {
     return (await this.aggregate({ value: { type: 'sum', field } })).value;
   }
 
-  async average(field: string): Promise<number | null> {
+  async average(field: NumericFieldPath<TQuery>): Promise<number | null> {
     return (await this.aggregate({ value: { type: 'average', field } })).value;
   }
 
-  async paginate(options: PaginateOptions): Promise<PageResult<ModelGetData<TModel>>> {
+  async paginate(options: PaginateOptions): Promise<PageResult<TResult>> {
     if (!Number.isInteger(options.pageSize) || options.pageSize < 1) {
       throw new RangeError('pageSize must be an integer >= 1');
     }
@@ -224,12 +244,12 @@ export class TypedQuery<TModel extends AnyModel> {
     );
     const items = pageSnapshots.flatMap(snapshot => {
       const data = readModel(this.model, snapshot, readOptions);
-      return data === undefined ? [] : [data];
+      return data === undefined ? [] : [data as TResult];
     });
     return { items, nextCursor, hasMore };
   }
 
-  async *stream(options?: StreamOptions): AsyncGenerator<ModelGetData<TModel>, void, void> {
+  async *stream(options?: StreamOptions): AsyncGenerator<TResult, void, void> {
     const pageSize = options?.pageSize ?? 100;
     let cursor: readonly unknown[] | undefined;
     while (true) {
@@ -289,15 +309,21 @@ export class Collection<TModel extends AnyModel> {
     );
   }
 
-  where(field: string, op: WhereFilterOp, value: unknown): TypedQuery<TModel> {
+  where<P extends QueryField<ModelGetData<TModel>>, Op extends WhereFilterOp>(
+    field: P,
+    op: Op,
+    value: WhereValue<P extends '__name__' ? string : PathValue<ModelGetData<TModel>, P>, Op>,
+  ): TypedQuery<TModel> {
     return this.query().where(field, op, value);
   }
 
-  orderBy(field: string, direction?: OrderByDirection): TypedQuery<TModel> {
+  orderBy(field: QueryField<ModelGetData<TModel>>, direction?: OrderByDirection): TypedQuery<TModel> {
     return this.query().orderBy(field, direction);
   }
 
-  select(...fields: readonly string[]): TypedQuery<TModel> {
+  select<const Fields extends readonly FieldPath<ModelGetData<TModel>>[]>(
+    ...fields: Fields
+  ): TypedQuery<TModel, SelectResult<ModelGetData<TModel>, Fields[number]>> {
     return this.query().select(...fields);
   }
 
@@ -305,7 +331,7 @@ export class Collection<TModel extends AnyModel> {
     return this.query().limit(count);
   }
 
-  aggregate<TSpec extends AggregateSpec>(spec: TSpec): Promise<AggregateResult<TSpec>> {
+  aggregate<TSpec extends TypedAggregateSpec<ModelGetData<TModel>>>(spec: TSpec): Promise<AggregateResult<TSpec>> {
     return this.query().aggregate(spec);
   }
 
@@ -313,11 +339,11 @@ export class Collection<TModel extends AnyModel> {
     return this.query().count();
   }
 
-  sum(field: string): Promise<number> {
+  sum(field: NumericFieldPath<ModelGetData<TModel>>): Promise<number> {
     return this.query().sum(field);
   }
 
-  average(field: string): Promise<number | null> {
+  average(field: NumericFieldPath<ModelGetData<TModel>>): Promise<number | null> {
     return this.query().average(field);
   }
 

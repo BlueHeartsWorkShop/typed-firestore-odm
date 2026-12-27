@@ -1,7 +1,10 @@
-import type { AggregateResult, AggregateSpec, FirestoreAdapter } from '../adapters/types';
+import type { AggregateResult, FirestoreAdapter } from '../adapters/types';
+import type {
+  FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue,
+} from '../types/field-paths';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import { TypedQuery } from './collection';
-import type { PageResult, PaginateOptions, StreamOptions } from './collection';
+import type { PageResult, PaginateOptions, StreamOptions, TypedAggregateSpec } from './collection';
 import type { ReadOptions } from './conversion';
 import type { AnyModel, ModelGetData } from './model';
 
@@ -22,15 +25,21 @@ export class CollectionGroup<TModel extends AnyModel> {
     );
   }
 
-  where(field: string, op: WhereFilterOp, value: unknown): TypedQuery<TModel> {
+  where<P extends QueryField<ModelGetData<TModel>>, Op extends WhereFilterOp>(
+    field: P,
+    op: Op,
+    value: WhereValue<P extends '__name__' ? string : PathValue<ModelGetData<TModel>, P>, Op>,
+  ): TypedQuery<TModel> {
     return this.query().where(field, op, value);
   }
 
-  orderBy(field: string, direction?: OrderByDirection): TypedQuery<TModel> {
+  orderBy(field: QueryField<ModelGetData<TModel>>, direction?: OrderByDirection): TypedQuery<TModel> {
     return this.query().orderBy(field, direction);
   }
 
-  select(...fields: readonly string[]): TypedQuery<TModel> {
+  select<const Fields extends readonly FieldPath<ModelGetData<TModel>>[]>(
+    ...fields: Fields
+  ): TypedQuery<TModel, SelectResult<ModelGetData<TModel>, Fields[number]>> {
     return this.query().select(...fields);
   }
 
@@ -42,7 +51,7 @@ export class CollectionGroup<TModel extends AnyModel> {
     return this.query().get(options);
   }
 
-  aggregate<TSpec extends AggregateSpec>(spec: TSpec): Promise<AggregateResult<TSpec>> {
+  aggregate<TSpec extends TypedAggregateSpec<ModelGetData<TModel>>>(spec: TSpec): Promise<AggregateResult<TSpec>> {
     return this.query().aggregate(spec);
   }
 
@@ -50,11 +59,11 @@ export class CollectionGroup<TModel extends AnyModel> {
     return this.query().count();
   }
 
-  sum(field: string): Promise<number> {
+  sum(field: NumericFieldPath<ModelGetData<TModel>>): Promise<number> {
     return this.query().sum(field);
   }
 
-  average(field: string): Promise<number | null> {
+  average(field: NumericFieldPath<ModelGetData<TModel>>): Promise<number | null> {
     return this.query().average(field);
   }
 

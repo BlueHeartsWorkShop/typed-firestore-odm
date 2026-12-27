@@ -8,7 +8,7 @@ Related: [Converters](./converters.md) · [API reference](./api.md) · [Adapters
 
 ---
 
-## 1. Schema splitting (`base` vs `get` vs `set`)
+## 1. Schema splitting (`base` vs `get` vs `set` vs `create`)
 
 Every model accepts a `SchemaSet` implementing [Standard Schema v1](https://standardschema.dev/):
 
@@ -17,10 +17,12 @@ export interface SchemaSet<
   TBase extends AnyStandardSchema = AnyStandardSchema,
   TGet extends AnyStandardSchema | undefined = TBase,
   TSet extends AnyStandardSchema | undefined = TBase,
+  TCreate extends AnyStandardSchema | undefined = TSet,
 > {
   readonly base: TBase;
   readonly get?: TGet | undefined;
   readonly set?: TSet | undefined;
+  readonly create?: TCreate | undefined;
 }
 ```
 
@@ -30,10 +32,10 @@ export interface SchemaSet<
 | --- | --- | --- | --- |
 | `get()`, `getOrThrow()`, `getMany()`, `query().get()`, `first()`, `paginate()`, `stream()` | `schemas.get ?? schemas.base` | `validateOnGet !== false` and `options?.validate !== false` (defaults to `false` when `select()` is present) | Throws `SchemaValidationError` (or `TypeError` if output is not a plain object) |
 | `getRaw()`, `query().getRaw()`, `archive.get()`, `archive.getAll()` | None | Never validated | Returns stored data unchanged |
-| `create()`, `bulkCreate()`, `tx.create()`, `batch.create()` | `schemas.set ?? schemas.base` | `validateOnWrite !== false` | Throws `SchemaValidationError` (or `TypeError` if output is not a plain object) |
+| `create()`, `bulkCreate()`, `tx.create()`, `batch.create()` | `schemas.create ?? schemas.set ?? schemas.base` | `validateOnWrite !== false` | Throws `SchemaValidationError` (or `TypeError` if output is not a plain object) |
 | `set(data)` (non-merge) | `schemas.set ?? schemas.base` | `validateOnWrite !== false` | Throws `SchemaValidationError` |
-| `set(data, { merge: true })` / `set(data, { mergeFields })` | None | Skipped | Protected fields stripped; `updatedAt` added |
-| `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | None | Skipped | Protected fields stripped; `updatedAt` added |
+| `set(data, { merge: true })` / `set(data, { mergeFields })` | None | Skipped | `writeFilters` run; protected fields stripped; `updatedAt` added |
+| `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | None | Skipped | `writeFilters` run; protected fields stripped; `updatedAt` added |
 | `archive()`, `restore()` | None | Skipped | `id` (and `archivedAt` on restore) stripped; timestamps updated |
 
 ### Why splitting matters
@@ -88,7 +90,9 @@ export const User = defineModel({
 > Any schema stage must output a **plain object** (`isPlainObject(value) === true`). Returning a primitive, array, `null`, or class instance throws `TypeError: A Firestore document schema must return an object`.
 
 > [!NOTE]
-> `Model` also exposes synchronous type guards created from each stage: `User.isBase(value)`, `User.isGet(value)`, and `User.isSet(value)`. Because `safeValidateSchema` is synchronous, passing an async schema (one whose `~standard.validate()` returns a Promise/thenable) throws `Error: Schema validation is asynchronous. Use safeValidateSchemaAsync`.
+> `Model` also exposes synchronous type guards created from each stage: `User.isBase(value)`, `User.isGet(value)`, `User.isSet(value)`, and `User.isCreate(value)`. Because `safeValidateSchema` is synchronous, passing an async schema (one whose `~standard.validate()` returns a Promise/thenable) throws `Error: Schema validation is asynchronous. Use safeValidateSchemaAsync`.
+>
+> Pair `readFilters` with `writeFilters` when writes need normalization, derived search fields (such as `emailLower`), or automatic `schemaVersion` stamping. On `create`, `writeFilters` run after `id` is stripped and before `create ?? set ?? base` validation; on `set` and `update`, they run before `stripUpdateFields` so protected fields cannot be bypassed.
 
 ---
 
@@ -237,8 +241,8 @@ Firestore distinguishes between an absent field, a `null` value, and a rejected 
 
 ### TypeScript helper types in `src/types/firestore.ts`
 
-- `ModelCreateInput<M>` / `ModelSetInput<M>` = `WithFieldValue<InferSetInput<M['schemas']>>` (maps `Date`/`TimestampLike` → `| ServerTimestampSentinel`, `number` → `| IncrementSentinel`, arrays → `| ArrayUnionSentinel | ArrayRemoveSentinel`; does **not** include `DeleteFieldSentinel`).
-- `ModelUpdateInput<M>` = `PartialWithFieldValue<InferSetInput<M['schemas']>> & Record<string, unknown>` (adds `DeleteFieldSentinel` to every field and allows dot-notation keys).
+- `ModelCreateInput<M>` = `WithFieldValue<InferCreateInput<M['schemas']>>` and `ModelSetInput<M>` = `WithFieldValue<InferSetInput<M['schemas']>>` (maps `Date`/`TimestampLike` → `| ServerTimestampSentinel`, `number` → `| IncrementSentinel`, arrays → `| ArrayUnionSentinel | ArrayRemoveSentinel`; does **not** include `DeleteFieldSentinel`).
+- `ModelUpdateInput<M>` = `UpdateData<InferSetInput<M['schemas']>>` (alias of `DotUpdateData`, which extends `PartialWithFieldValue` with strictly typed nested dot-notation keys and allows `DeleteFieldSentinel`).
 
 ---
 

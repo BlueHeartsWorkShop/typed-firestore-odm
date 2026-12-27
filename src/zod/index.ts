@@ -21,16 +21,19 @@ export function withFieldValueSchema<T extends z.ZodType>(schema: T) {
 
 export function createModelSchemas<
   TBase extends z.ZodType,
-  TGet extends z.ZodType | undefined = undefined,
-  TSet extends z.ZodType | undefined = undefined,
->({ base, get, set }: {
+  TGet extends z.ZodType | undefined = TBase,
+  TSet extends z.ZodType | undefined = TBase,
+  TCreate extends z.ZodType | undefined = TSet,
+>({ base, get, set, create }: {
   readonly base: TBase;
   readonly get?: TGet | undefined;
   readonly set?: TSet | undefined;
-}): SchemaSet<TBase, TGet, TSet> {
+  readonly create?: TCreate | undefined;
+}): SchemaSet<TBase, TGet, TSet, TCreate> {
   return {
     base,
     ...(get === undefined ? {} : { get }),
     ...(set === undefined ? {} : { set }),
+    ...(create === undefined ? {} : { create }),
   };
 }

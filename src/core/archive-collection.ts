@@ -4,7 +4,7 @@ import { TypedQuery } from './collection';
 import type { Collection } from './collection';
 import { assertPathSegment, readRaw } from './conversion';
 import { Document, DocumentNotFoundError } from './document';
-import type { AnyModel, ModelArchivedData } from './model';
+import type { AnyModel, ModelArchivedData, ModelGetData } from './model';
 import { runTypedTransaction } from './transaction';
 
 export class ArchiveCollection<TModel extends AnyModel> {
@@ -35,7 +35,7 @@ export class ArchiveCollection<TModel extends AnyModel> {
     return await this.query().getRaw() as readonly ModelArchivedData<TModel>[];
   }
 
-  query(): TypedQuery<TModel> {
+  query(): TypedQuery<TModel, ModelGetData<TModel>, ModelArchivedData<TModel>> {
     return new TypedQuery(
       this.model,
       constraints => this.adapter.queryCollection(this.path, constraints),

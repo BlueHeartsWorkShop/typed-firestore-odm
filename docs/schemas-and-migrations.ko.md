@@ -8,7 +8,7 @@
 
 ---
 
-## 1. 스키마 분리 (`base` vs `get` vs `set`)
+## 1. 스키마 분리 (`base` vs `get` vs `set` vs `create`)
 
 모든 모델은 [Standard Schema v1](https://standardschema.dev/)을 구현하는 `SchemaSet`을 받는다.
 
@@ -17,10 +17,12 @@ export interface SchemaSet<
   TBase extends AnyStandardSchema = AnyStandardSchema,
   TGet extends AnyStandardSchema | undefined = TBase,
   TSet extends AnyStandardSchema | undefined = TBase,
+  TCreate extends AnyStandardSchema | undefined = TSet,
 > {
   readonly base: TBase;
   readonly get?: TGet | undefined;
   readonly set?: TSet | undefined;
+  readonly create?: TCreate | undefined;
 }
 ```
 
@@ -30,10 +32,10 @@ export interface SchemaSet<
 | --- | --- | --- | --- |
 | `get()`, `getOrThrow()`, `getMany()`, `query().get()`, `first()`, `paginate()`, `stream()` | `schemas.get ?? schemas.base` | `validateOnGet !== false` 및 `options?.validate !== false` (`select()` 사용 시 기본값 `false`) | `SchemaValidationError` 발생 (출력이 일반 객체가 아니면 `TypeError`) |
 | `getRaw()`, `query().getRaw()`, `archive.get()`, `archive.getAll()` | 없음 | 검증 안 함 | 저장된 데이터 그대로 반환 |
-| `create()`, `bulkCreate()`, `tx.create()`, `batch.create()` | `schemas.set ?? schemas.base` | `validateOnWrite !== false` | `SchemaValidationError` 발생 (출력이 일반 객체가 아니면 `TypeError`) |
+| `create()`, `bulkCreate()`, `tx.create()`, `batch.create()` | `schemas.create ?? schemas.set ?? schemas.base` | `validateOnWrite !== false` | `SchemaValidationError` 발생 (출력이 일반 객체가 아니면 `TypeError`) |
 | `set(data)` (merge 아님) | `schemas.set ?? schemas.base` | `validateOnWrite !== false` | `SchemaValidationError` 발생 |
-| `set(data, { merge: true })` / `set(data, { mergeFields })` | 없음 | 생략 | 보호 필드 제거 후 `updatedAt` 추가 |
-| `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | 없음 | 생략 | 보호 필드 제거 후 `updatedAt` 추가 |
+| `set(data, { merge: true })` / `set(data, { mergeFields })` | 없음 | 생략 | `writeFilters` 실행, 보호 필드 제거 후 `updatedAt` 추가 |
+| `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | 없음 | 생략 | `writeFilters` 실행, 보호 필드 제거 후 `updatedAt` 추가 |
 | `archive()`, `restore()` | 없음 | 생략 | `id`(restore 시 `archivedAt` 포함) 제거 후 타임스탬프 갱신 |
 
 ### 왜 분리해야 하는가
@@ -88,7 +90,9 @@ export const User = defineModel({
 > 모든 스키마 단계의 출력은 **일반 객체**(`isPlainObject(value) === true`)여야 한다. 원시값, 배열, `null`, 클래스 인스턴스를 반환하면 `TypeError: A Firestore document schema must return an object`가 발생한다.
 
 > [!NOTE]
-> `Model`은 각 단계의 동기 타입 가드 `User.isBase(value)`, `User.isGet(value)`, `User.isSet(value)`도 제공한다. `safeValidateSchema`는 동기 전용이므로 `~standard.validate()`가 Promise/thenable을 반환하는 비동기 스키마를 넘기면 `Error: Schema validation is asynchronous. Use safeValidateSchemaAsync`가 발생한다.
+> `Model`은 각 단계의 동기 타입 가드 `User.isBase(value)`, `User.isGet(value)`, `User.isSet(value)`, `User.isCreate(value)`도 제공한다. `safeValidateSchema`는 동기 전용이므로 `~standard.validate()`가 Promise/thenable을 반환하는 비동기 스키마를 넘기면 `Error: Schema validation is asynchronous. Use safeValidateSchemaAsync`가 발생한다.
+>
+> 쓰기 시 정규화, 파생 필드(예: `emailLower`), `schemaVersion` 기록이 필요하면 `readFilters`와 함께 `writeFilters`를 사용한다. `create`에서는 `id` 제거 후 `create ?? set ?? base` 검증 전에 실행되고, `set`과 `update`에서는 보호 필드 제거를 우회하지 못하도록 `stripUpdateFields` 전에 실행된다.
 
 ---
 
@@ -237,8 +241,8 @@ Firestore는 필드 부재, `null` 값, 거부되는 `undefined` 값을 명확�
 
 ### TypeScript 헬퍼 타입 (`src/types/firestore.ts`)
 
-- `ModelCreateInput<M>` / `ModelSetInput<M>` = `WithFieldValue<InferSetInput<M['schemas']>>` (`Date`/`TimestampLike` → `| ServerTimestampSentinel`, `number` → `| IncrementSentinel`, 배열 → `| ArrayUnionSentinel | ArrayRemoveSentinel`. `DeleteFieldSentinel`은 포함되지 **않음**)
-- `ModelUpdateInput<M>` = `PartialWithFieldValue<InferSetInput<M['schemas']>> & Record<string, unknown>` (모든 필드에 `DeleteFieldSentinel` 허용 + dot-notation 키 허용)
+- `ModelCreateInput<M>` = `WithFieldValue<InferCreateInput<M['schemas']>>` 및 `ModelSetInput<M>` = `WithFieldValue<InferSetInput<M['schemas']>>` (`Date`/`TimestampLike` → `| ServerTimestampSentinel`, `number` → `| IncrementSentinel`, 배열 → `| ArrayUnionSentinel | ArrayRemoveSentinel`. `DeleteFieldSentinel`은 포함되지 **않음**)
+- `ModelUpdateInput<M>` = `UpdateData<InferSetInput<M['schemas']>>` (`DotUpdateData` 별칭. `PartialWithFieldValue`에 엄격하게 타이핑된 중첩 dot-notation 키와 `DeleteFieldSentinel` 허용)
 
 ---
 

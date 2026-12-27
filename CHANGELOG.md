@@ -8,6 +8,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `schemas.create` stage (`create ?? set ?? base` resolution) in `SchemaSet`, `createModelSchemas`, `ConverterPipeline.toFirestoreCreate`, and `Model.isCreate` type guard.
+- `writeFilters` (`WriteFilter`) on `ConverterPipeline` / `defineModel`: runs on `create` after `id` strip and before `validateWrite`, and on `set` / `update` before `stripUpdateFields` so protected fields cannot be bypassed.
+- Model composition and binding helpers: `model.withSubcollections(subcollections)`, `model.extend(overrides)` (merging filters, deduplicated field lists preserving default `['id', 'createdAt']`, and subcollections), `model.bind(adapter, path?)`, and `BoundModel`.
+- `createDatabase(adapter, models)` and `Database<TModels>` (`adapter`, `models`, `collections`, `groups`, `archives`, `batch()`, `transaction()`).
+- Strict field-path type utilities (`FieldPath`, `PathValue`, `NumericFieldPath`, `QueryField`, `WhereValue`, `SelectResult`, `DotUpdateData`, `TypedAggregateFieldSpec`, `TypedAggregateSpec`) wired into `TypedQuery`, `Collection`, `CollectionGroup`, and `UpdateData` (`DotUpdateData` alias).
+- Automatic `{ readonly id: string }` intersection in `ModelGetData<M>` when `injectId !== false` and `id` is not already declared in the schema output.
 - `ReadOptions` (`{ validate?: boolean }`) on `Document.get`, `Document.getOrThrow`, `Collection.getAll`, `Collection.getMany`, `CollectionGroup.getAll`, `TypedQuery.get`, `TypedQuery.first`, `TypedQuery.paginate`, `TypedQuery.stream`, `TypedTransaction.get`, and `ConverterPipeline.fromFirestoreGet` to skip schema validation on trusted reads.
 - `Collection.getMany(ids, options?)` backed by adapter `getDocuments(paths)` (`db.getAll` on Admin SDK, chunked `documentId() in [...]` queries of 30 on Web SDK).
 - Server-side aggregations on `TypedQuery`, `Collection`, and `CollectionGroup`: `aggregate(spec)`, `count()`, `sum(field)`, and `average(field)` backed by `aggregateCollection` / `aggregateCollectionGroup`.

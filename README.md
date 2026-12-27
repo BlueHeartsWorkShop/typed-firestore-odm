@@ -235,6 +235,56 @@ await batch.commit();
 
 Every document in a transaction or batch must use the same adapter instance.
 
+## Model Composition, Database Facade, and Strict Field-Path Typing
+
+```ts
+import { z } from 'zod';
+import { createDatabase, createMemoryAdapter, defineModel, increment } from 'typed-firestore-odm';
+
+const baseUser = defineModel({
+  name: 'users',
+  schemas: {
+    base: z.object({
+      email: z.string().email(),
+      profile: z.object({ displayName: z.string(), visits: z.number() }),
+    }),
+  },
+  // Runs after `id` strip on create (before validation), and before `stripUpdateFields` on set/update.
+  writeFilters: [
+    (data, { mode }) => ({
+      ...data,
+      ...(typeof data.email === 'string' ? { emailLower: data.email.toLowerCase() } : {}),
+      ...(mode === 'create' ? { schemaVersion: 1 } : {}),
+    }),
+  ],
+});
+
+const Post = defineModel({
+  name: 'posts',
+  schemas: { base: z.object({ title: z.string(), views: z.number() }) },
+});
+
+// Immutable model composition
+const User = baseUser.withSubcollections({ posts: Post }).extend({
+  immutableFields: ['profile.displayName'],
+});
+
+// Group models behind one shared adapter
+const db = createDatabase(createMemoryAdapter(), { users: User, posts: Post });
+const ada = await db.collections.users.create(
+  { email: 'Ada@Example.com', profile: { displayName: 'Ada', visits: 1 } },
+  'ada',
+);
+
+// Strict dot-path typing on update, where, select, and numeric aggregations
+await ada.update({ 'profile.visits': increment(1) });
+const projected = await db.collections.users
+  .where('profile.visits', '>=', 1)
+  .select('email', 'profile.displayName')
+  .get(); // readonly { id: string; email: string; profile: { displayName: string } }[]
+const totalVisits = await db.collections.users.sum('profile.visits');
+```
+
 ## Performance & I/O Features
 
 ```ts

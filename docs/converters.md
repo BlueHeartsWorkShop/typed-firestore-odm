@@ -12,7 +12,7 @@ Every read and write through a model passes through its `ConverterPipeline`. Rel
 | --- | --- | --- | --- | --- |
 | `raw` | `fromFirestoreRaw` | — | — | — |
 | `get` | `fromFirestoreGet` | `get ?? base` | whatever the schema strips | `id` |
-| `create` | `toFirestoreCreate` | `set ?? base` | `id` | `createdAt`, `updatedAt`, `parentalId` |
+| `create` | `toFirestoreCreate` | `create ?? set ?? base` | `id` | `createdAt`, `updatedAt`, `parentalId` |
 | `set` | `toFirestoreSet` | `set ?? base` (non-merge only) | protected fields | `updatedAt` |
 | `update` | `toFirestoreUpdate` | not validated | protected fields | `updatedAt` |
 | `archive` | `toFirestoreArchive` | not validated | `id` | `archivedAt`, `updatedAt` |
@@ -40,13 +40,14 @@ The schema must return a plain object, otherwise a `TypeError` is thrown.
 ### `create`
 
 1. Removes `id` from the input.
-2. Validates with `set ?? base` and uses the schema output (transforms and defaults apply).
-3. Sets `createdAt` and `updatedAt` to `serverTimestamp()`, overwriting supplied values.
-4. Adds `parentalId` for nested documents, unless you supplied it.
+2. Runs `writeFilters` in order (after `id` strip, before validation).
+3. Validates with `create ?? set ?? base` and uses the schema output (transforms and defaults apply).
+4. Sets `createdAt` and `updatedAt` to `serverTimestamp()`, overwriting supplied values.
+5. Adds `parentalId` for nested documents, unless you supplied it in either the filtered input or the validated output.
 
 ### `set`
 
-A non-merge `set` removes protected fields, validates, removes them again, and adds `updatedAt`.
+Runs `writeFilters` in order **before** `stripUpdateFields` so a filter cannot bypass protected field removal. A non-merge `set` then removes protected fields, validates with `set ?? base`, removes them again, and adds `updatedAt`.
 
 With `merge: true` or `mergeFields`, validation is skipped.
 
@@ -59,7 +60,7 @@ With `mergeFields`, only the listed paths are written. Include `'updatedAt'` in 
 
 ### `update`
 
-Removes protected fields and adds `updatedAt`. **No validation**: an update can store data that a later `get()` rejects.
+Runs `writeFilters` in order **before** `stripUpdateFields` (so a filter cannot bypass protected field removal), removes protected fields, and adds `updatedAt`. **No validation**: an update can store data that a later `get()` rejects.
 
 ### `archive`
 
@@ -96,6 +97,39 @@ const Post = defineModel({
   readFilters: [
     (data, { parentId }) => ({ ...data, authorId: parentId }),
     data => ({ ...data, slug: String(data.title).toLowerCase().replaceAll(' ', '-') }),
+  ],
+});
+```
+
+## Write filters
+
+```ts
+type WriteFilter = (data: Record<string, unknown>, context: WriteContext) => Record<string, unknown>;
+
+interface WriteContext {
+  readonly id?: string | undefined;
+  readonly path?: string | undefined;
+  readonly parentId?: string | undefined;
+  readonly mode: Exclude<ConverterMode, 'raw' | 'get'>;
+}
+```
+
+Write filters are chained in order on `create`, `set`, and `update`. They do **not** run on `archive` or `restore`.
+
+- On `create`: runs **after** `id` is stripped and **before** `validateWrite` (using `schemas.create ?? schemas.set ?? schemas.base`).
+- On `set` (merge and non-merge): runs **before** `stripUpdateFields`, so protected fields cannot be bypassed by a filter.
+- On `update`: runs **before** `stripUpdateFields`, so protected fields cannot be bypassed by a filter.
+
+```ts
+const User = defineModel({
+  name: 'users',
+  schemas: { base: userSchema },
+  writeFilters: [
+    (data, { mode }) => ({
+      ...data,
+      ...(typeof data.email === 'string' ? { emailLower: data.email.toLowerCase() } : {}),
+      ...(mode === 'create' ? { schemaVersion: 1 } : {}),
+    }),
   ],
 });
 ```

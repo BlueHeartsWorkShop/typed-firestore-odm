@@ -9,7 +9,7 @@ entrypoint별로 정리했다. 각 섹션은 시그니처, 파라미터 제약 �
 ## 빠른 이동
 
 - [`typed-firestore-odm`](#typed-firestore-odm)
-  - [`defineModel`](#definemodel) · [`Model`](#model) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
+  - [`defineModel`](#definemodel) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
   - [트랜잭션과 배치](#트랜잭션과-배치) · [컨버터 파이프라인](#컨버터-파이프라인) · [Standard Schema 헬퍼](#standard-schema-헬퍼) · [FieldValue sentinel](#fieldvalue-sentinel) · [타입 유틸리티](#타입-유틸리티) · [경로 유틸리티](#경로-유틸리티) · [Memory adapter](#memory-adapter) · [Adapter 타입](#adapter-타입)
 - [`typed-firestore-odm/admin`](#typed-firestore-odmadmin)
 - [`typed-firestore-odm/web`](#typed-firestore-odmweb)
@@ -29,9 +29,10 @@ function defineModel<
   const TName extends string,
   TSchemas extends SchemaSet,
   const TSubcollections extends Record<string, AnyModel> = Record<string, never>,
+  TInjectId extends boolean = true,
 >(
-  options: ModelOptions<TName, TSchemas, TSubcollections>,
-): Model<TName, TSchemas, TSubcollections>;
+  options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId>,
+): Model<TName, TSchemas, TSubcollections, TInjectId>;
 ```
 
 #### 파라미터 제약 및 기본값
@@ -39,17 +40,18 @@ function defineModel<
 | 옵션 | 타입 | 기본값 | 제약 / 비고 |
 | --- | --- | --- | --- |
 | `name` | `string` | 필수 | 비어 있지 않고 `/`를 포함하지 않는 단일 경로 세그먼트 |
-| `schemas` | `SchemaSet` | 필수 | `{ base, get?, set? }` Standard Schema v1 객체. 검증은 **동기 방식**이어야 함 |
+| `schemas` | `SchemaSet` | 필수 | `{ base, get?, set?, create? }` Standard Schema v1 객체. 검증은 **동기 방식**이어야 함 |
 | `archiveCollectionName` | `string` | `` `archived_${name}` `` | 비어 있지 않고 `/`를 포함하지 않는 단일 경로 세그먼트 |
 | `subcollections` | `Record<string, AnyModel>` | `{}` | key로 접근하는 자식 모델. 컬렉션 ID는 자식 `model.name` |
 | `readFilters` | `readonly ReadFilter[]` | `undefined` | `fromFirestoreGet`에서 `id` 주입 후, 검증 전에 순서대로 적용 |
+| `writeFilters` | `readonly WriteFilter[]` | `undefined` | `create`(`id` 제거 후, 검증 전), `set`, `update`(`stripUpdateFields` 전)에서 순서대로 적용 |
 | `immutableFields` | `readonly string[]` | `['id', 'createdAt']` | `set` / `update`에서 제거(중첩 제거를 위한 dot path 지원) |
 | `ignoreAttributesAtUpdate` | `readonly string[]` | `[]` | `set` / `update`에서 추가로 제거(dot path 지원) |
-| `injectId` | `boolean` | `true` | `fromFirestoreGet`에서 문서 ID를 `id`로 주입 |
+| `injectId` | `boolean` | `true` | `fromFirestoreGet`에서 문서 ID를 `id`로 주입. `injectId !== false`일 때 `ModelGetData<M>`이 `{ readonly id: string }`을 자동 교차 |
 | `timestamps` | `{ enabled?, createdAtField?, updatedAtField?, archivedAtField? }` | 활성 | 기본 필드명: `'createdAt'`, `'updatedAt'`, `'archivedAt'`. [컨버터](./converters.ko.md#타임스탬프) 참고 |
 | `parentalIdField` | `string \| false` | `'parentalId'` | `parentId !== undefined`이고 입력·검증 출력 모두에 없을 때만 `create`에서 기록 |
 | `validateOnGet` | `boolean` | `true` | 기본 읽기 검증 여부(호출별 `{ validate }` 또는 `select()`로 덮어씀) |
-| `validateOnWrite` | `boolean` | `true` | `create`와 merge가 아닌 `set` 검증. `update`와 merge `set`은 검증하지 않음 |
+| `validateOnWrite` | `boolean` | `true` | `create`(`create ?? set ?? base`)와 merge가 아닌 `set`(`set ?? base`) 검증. `update`와 merge `set`은 검증하지 않음 |
 
 > **참고:** `immutableFields`를 `[]`로 지정해도 `'id'`는 `set` / `update`에서 항상 제거된다.
 
@@ -100,22 +102,27 @@ const ada = await users.doc('ada').get();
 | 멤버 | 타입 / 반환 | 비고 |
 | --- | --- | --- |
 | `name` | `TName` | 읽기 전용 컬렉션 ID |
-| `schemas` | `TSchemas` | 읽기 전용 `{ base, get?, set? }` |
+| `schemas` | `TSchemas` | 읽기 전용 `{ base, get?, set?, create? }` |
 | `pipeline` | `ConverterPipeline<TSchemas>` | 읽기 전용 파이프라인 인스턴스 |
 | `archiveCollectionName` | `string` | 읽기 전용 아카이브 컬렉션 ID |
 | `subcollections` | `TSubcollections` | 읽기 전용 자식 모델 맵 |
+| `injectId` | `TInjectId` | `id` 주입 제어 읽기 전용 플래그(기본값 `true`) |
 | `isBase(value)` | `value is InferSchemaInput<TSchemas['base']>` | `base` 스키마 입력의 동기 type guard |
 | `isGet(value)` | `value is InferGetInput<TSchemas>` | `get ?? base` 스키마 입력의 동기 type guard |
 | `isSet(value)` | `value is InferSetInput<TSchemas>` | `set ?? base` 스키마 입력의 동기 type guard |
+| `isCreate(value)` | `value is InferCreateInput<TSchemas>` | `create ?? set ?? base` 스키마 입력의 동기 type guard |
+| `withSubcollections(subcollections)` | `Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId>` | 서브컬렉션을 추가·덮어쓴 새 `Model` 반환 |
+| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId>` | `readFilters`/`writeFilters`(이어 붙임), `immutableFields`(중복 제거, 기본 `['id', 'createdAt']` 유지), `ignoreAttributesAtUpdate`(중복 제거), `subcollections`를 병합한 새 `Model` 반환 |
 | `collection(adapter, path = name)` | `Collection<this>` | `joinPath`로 `path` 정규화 |
 | `collectionGroup(adapter)` | `CollectionGroup<this>` | `collectionId = name` 범위 |
 | `archiveCollection(adapter, path = archiveCollectionName)` | `ArchiveCollection<this>` | 기본값은 **최상위** 아카이브 컬렉션 |
+| `bind(adapter, path = name)` | `BoundModel<this>` | `adapter`(및 선택적 `path`)를 한 번 바인딩해 `BoundModel` 반환 |
 
 #### 예외 매트릭스
 
 | 에러 | 발생 조건 |
 | --- | --- |
-| `Error` | `isBase` / `isGet` / `isSet` 호출 시 대상 스키마가 Promise / thenable을 반환함 |
+| `Error` | `isBase` / `isGet` / `isSet` / `isCreate` 호출 시 대상 스키마가 Promise / thenable을 반환함 |
 
 #### I/O 및 비용
 
@@ -124,7 +131,75 @@ const ada = await users.doc('ada').get();
 #### 엣지 케이스
 
 - `model.archiveCollection(adapter)`는 **최상위** 아카이브 컬렉션(`archived_<name>`)을 가리킨다. 서브컬렉션 문서는 같은 부모 아래의 형제 컬렉션을 쓰도록 `collection.archiveCollection()` 또는 `document.archiveCollection()`을 사용한다.
-- `isBase`, `isGet`, `isSet`은 동기 검증을 실행하며, 실패 시 `SchemaValidationError`를 던지지 않고 `false`를 반환한다.
+- `isBase`, `isGet`, `isSet`, `isCreate`는 동기 검증을 실행하며, 실패 시 `SchemaValidationError`를 던지지 않고 `false`를 반환한다.
+- `model.extend(overrides)`는 원본 모델을 변경하지 않고 병합된 옵션으로 새 `Model` 인스턴스를 만든다. `overrides.immutableFields`를 넘기면 기존 보호 필드를 버리지 않고 기존 값(또는 기본값 `['id', 'createdAt']`)과 병합한다.
+
+---
+
+### `BoundModel`
+
+`model.bind(adapter, path?)`의 반환 타입으로, 호출마다 `adapter`를 반복 전달하지 않도록 묶어 둔 헬퍼다.
+
+```ts
+interface BoundModel<TModel extends AnyModel> {
+  readonly model: TModel;
+  readonly adapter: FirestoreAdapter;
+  readonly collection: Collection<TModel>;
+  doc(id?: string): Document<TModel>;
+  collectionGroup(): CollectionGroup<TModel>;
+  archiveCollection(path?: string): ArchiveCollection<TModel>;
+}
+```
+
+- 인자 없이 `archiveCollection()`을 호출하면 `collection.archiveCollection()`(같은 부모 아래 형제 아카이브)에 위임한다. `path`를 명시하면 `model.archiveCollection(adapter, path)`에 위임한다.
+- 순수 인메모리 래퍼이며 **Firestore RPC 0회**다.
+
+---
+
+### `createDatabase`
+
+여러 모델을 단일 `FirestoreAdapter` 인스턴스 아래 묶어 컬렉션, 컬렉션 그룹, 아카이브, 배치, 트랜잭션을 하나의 타입 안전 인터페이스로 제공한다.
+
+```ts
+function createDatabase<const TModels extends Record<string, AnyModel>>(
+  adapter: FirestoreAdapter,
+  models: TModels,
+): Database<TModels>;
+
+interface Database<TModels extends Record<string, AnyModel>> {
+  readonly adapter: FirestoreAdapter;
+  readonly models: TModels;
+  readonly collections: DatabaseCollections<TModels>;
+  readonly groups: DatabaseGroups<TModels>;
+  readonly archives: DatabaseArchives<TModels>;
+  batch(): TypedBatch;
+  transaction<T>(callback: (tx: TypedTransaction) => T | Promise<T>): Promise<T>;
+}
+```
+
+| 멤버 | 타입 | 비고 |
+| --- | --- | --- |
+| `adapter` | `FirestoreAdapter` | 공유 어댑터 인스턴스 |
+| `models` | `TModels` | `createDatabase`에 전달한 원본 모델 맵 |
+| `collections` | `{ readonly [K in keyof TModels]: Collection<TModels[K]> }` | 모델 key별 사전 생성된 `Collection` |
+| `groups` | `{ readonly [K in keyof TModels]: CollectionGroup<TModels[K]> }` | 모델 key별 사전 생성된 `CollectionGroup` |
+| `archives` | `{ readonly [K in keyof TModels]: ArchiveCollection<TModels[K]> }` | 모델 key별 사전 생성된 최상위 `ArchiveCollection` |
+| `batch()` | `TypedBatch` | `createTypedBatch(adapter)` 단축 메서드 |
+| `transaction(callback)` | `Promise<T>` | `runTypedTransaction(adapter, callback)` 단축 메서드 |
+
+순수 인메모리 구성이며 **Firestore RPC 0회**다.
+
+```ts
+import { createDatabase, createMemoryAdapter } from 'typed-firestore-odm';
+
+const db = createDatabase(createMemoryAdapter(), { users: User, posts: Post });
+await db.collections.users.create({ name: 'Ada', age: 36 }, 'ada');
+const allPosts = await db.groups.posts.getAll();
+await db.transaction(async tx => {
+  const user = await tx.get(db.collections.users.doc('ada'));
+  if (user) tx.update(db.collections.users.doc('ada'), { age: user.age + 1 });
+});
+```
 
 ---
 
@@ -139,11 +214,11 @@ const ada = await users.doc('ada').get();
 | `getMany(ids, options?)` | `Promise<readonly (ModelGetData<M> \| undefined)[]>` | `[]` → **RPC 0회**. Admin: `db.getAll` 1회 · Web: `ceil(uniqueIds / 30)`개의 `in` 쿼리 |
 | `getAll(options?)` | `Promise<readonly ModelGetData<M>[]>` | 쿼리 RPC 1회. 문서당 읽기 1회 과금(빈 컬렉션도 Firestore는 최소 1회) |
 | `query()` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회** |
-| `where(field, op, value)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회** |
-| `orderBy(field, direction?)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회** |
-| `select(...fields)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회**. `validate` 기본값 `false` |
+| `where<P, Op>(field, op, value)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회**. `field`는 `QueryField<ModelGetData<M>>`, `value`는 `WhereValue<..., Op>` |
+| `orderBy(field, direction?)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회**. `field`는 `QueryField<ModelGetData<M>>` |
+| `select<const Fields>(...fields)` | `TypedQuery<M, SelectResult<ModelGetData<M>, Fields[number]>>` | 종결 메서드 호출 전까지 **RPC 0회**. 결과 타입을 좁히고 `validate` 기본값은 `false` |
 | `limit(count)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회** |
-| `aggregate(spec)` / `count()` / `sum(field)` / `average(field)` | 서버 집계 Promise | 집계 RPC 1회(Firestore는 색인 항목 1,000건당 읽기 1회, 최소 1회) |
+| `aggregate<TSpec>(spec)` / `count()` / `sum(field)` / `average(field)` | 서버 집계 Promise | 집계 RPC 1회(`spec`: `TypedAggregateSpec<ModelGetData<M>>`, `sum`/`average` `field`: `NumericFieldPath<ModelGetData<M>>`) |
 | `paginate(options)` | `Promise<PageResult<ModelGetData<M>>>` | `limit(pageSize + 1)` 쿼리 RPC 1회 |
 | `stream(options?)` | `AsyncGenerator<ModelGetData<M>>` | 페이지당 `paginate` RPC 1회(기본 `pageSize = 100`) |
 | `bulkCreate(items, options?)` | `Promise<readonly Document<M>[]>` | `[]` → **RPC 0회**. `ceil(items.length / chunkSize)`회 배치 커밋(Web은 청크마다 트랜잭션으로 승격) |
@@ -159,7 +234,7 @@ const ada = await users.doc('ada').get();
 | `BulkWriteOptions` | `chunkSize` | `number \| undefined` | `500` | 정수 `1..500` |
 | `BulkWriteOptions` | `concurrency` | `number \| undefined` | `1` | 정수 `>= 1` |
 | `BulkCreateItem<M>` | `id` | `string \| undefined` | 자동 생성 | 지정 시 비어 있지 않고 `/` 없음 |
-| `BulkCreateItem<M>` | `data` | `ModelCreateInput<M>` | 필수 | `validateOnWrite !== false`이면 `set ?? base`로 검증 |
+| `BulkCreateItem<M>` | `data` | `ModelCreateInput<M>` | 필수 | `validateOnWrite !== false`이면 `create ?? set ?? base`로 검증 |
 | `BulkUpdateItem<M>` | `id` | `string` | 필수 | 비어 있지 않고 `/` 없음 |
 | `BulkUpdateItem<M>` | `data` | `ModelUpdateInput<M>` | 필수 | 스키마 검증 없음. 제외 필드는 제거 |
 
@@ -187,15 +262,23 @@ const ada = await users.doc('ada').get();
 
 ### `TypedQuery`
 
-불변 객체다. 각 builder는 제약 조건을 추가한 새 `TypedQuery<M>`를 반환한다.
+```ts
+class TypedQuery<
+  TModel extends AnyModel,
+  TResult = ModelGetData<TModel>,
+  TQuery = ModelGetData<TModel>,
+>
+```
+
+불변 객체다. 각 builder는 제약 조건을 추가한 새 `TypedQuery`를 반환한다. `TQuery`는 전체 모델 쿼리 타입(`ModelGetData<M>`)을 추적하고, `TResult`는 출력 형태(`select()` 호출 시 `SelectResult<TQuery, Fields[number]>`로 축소)를 추적한다.
 
 #### Builders
 
 | Builder | 시그니처 / 허용 값 | 제약 / 비고 |
 | --- | --- | --- |
-| `where(field, op, value)` | `op`: `< <= == != >= > array-contains in array-contains-any not-in` | `field`는 일반 `string`(정적 타입 검사 없음). `'__name__'`은 문서 ID |
-| `orderBy(field, direction?)` | `direction`: `'asc' \| 'desc'`(SDK 기본 `'asc'`) | Firestore에서는 다중 필드·필터 정렬 시 색인이 필요함 |
-| `select(...fields)` | `...fields: readonly string[]` | `{ validate }`를 명시하지 않으면 `validate`를 자동으로 `false`로 설정 |
+| `where<P extends QueryField<TQuery>, Op extends WhereFilterOp>(field, op, value)` | `op`: `< <= == != >= > array-contains in array-contains-any not-in` | `TQuery` 기준 엄격한 필드 경로 타이핑. `value`는 `WhereValue<P extends '__name__' ? string : PathValue<TQuery, P>, Op>` |
+| `orderBy(field, direction?)` | `field: QueryField<TQuery>`, `direction?: 'asc' \| 'desc'`(SDK 기본 `'asc'`) | Firestore에서는 다중 필드·필터 정렬 시 색인이 필요함 |
+| `select<const Fields extends readonly FieldPath<TQuery>[]>(...fields)` | 반환: `TypedQuery<TModel, SelectResult<TQuery, Fields[number]>, TQuery>` | `{ validate }`를 명시하지 않으면 `validate`를 자동으로 `false`로 설정 |
 | `limit(count)` | `count: number` | 0 이상 정수(Memory는 위반 시 `Error('Invalid query limit')`) |
 | `limitToLast(count)` | `count: number` | 최소 1개 이상의 `orderBy` 필요 |
 | `startAt(...values)` / `startAfter(...values)` | snapshot이 아닌 cursor **값** | `orderBy` 개수·순서와 일치해야 함(Memory는 초과 시 `Error('Too many cursor values')`) |
@@ -205,15 +288,15 @@ const ada = await users.doc('ada').get();
 
 | 종결 메서드 | 반환 | 기본값 / 동작 | I/O 및 비용 |
 | --- | --- | --- | --- |
-| `get(options?)` | `Promise<readonly ModelGetData<M>[]>` | 변환·검증(`select()` 사용 시 `options.validate`가 `undefined`이면 자동 비활성) | 쿼리 RPC 1회 |
+| `get(options?)` | `Promise<readonly TResult[]>` | 변환·검증(`select()` 사용 시 `options.validate`가 `undefined`이면 자동 비활성) | 쿼리 RPC 1회 |
 | `getRaw()` | `Promise<readonly Record<string, unknown>[]>` | `pipeline.fromFirestoreRaw(data)`만 실행. `id`, `readFilters`, 검증 없음 | 쿼리 RPC 1회 |
-| `first(options?)` | `Promise<ModelGetData<M> \| undefined>` | `limit` 또는 `limitToLast`가 **없을 때만** `limit(1)` 추가 | 쿼리 RPC 1회 |
-| `aggregate(spec)` | `Promise<AggregateResult<TSpec>>` | 실행 전 `select` 제약 제거 | 집계 RPC 1회 |
+| `first(options?)` | `Promise<TResult \| undefined>` | `limit` 또는 `limitToLast`가 **없을 때만** `limit(1)` 추가 | 쿼리 RPC 1회 |
+| `aggregate<TSpec extends TypedAggregateSpec<TQuery>>(spec)` | `Promise<AggregateResult<TSpec>>` | 실행 전 `select` 제약 제거. `sum`/`average`는 `NumericFieldPath<TQuery>`만 허용 | 집계 RPC 1회 |
 | `count()` | `Promise<number>` | 빈 결과셋에서 `0` 반환 | 집계 RPC 1회 |
-| `sum(field)` | `Promise<number>` | 빈 결과셋 또는 숫자 필드 없음 시 `0` 반환 | 집계 RPC 1회 |
-| `average(field)` | `Promise<number \| null>` | 빈 결과셋 또는 숫자 필드 없음 시 `null` 반환 | 집계 RPC 1회 |
-| `paginate(options)` | `Promise<PageResult<ModelGetData<M>>>` | `{ items, nextCursor, hasMore }`. 정렬이 없으면 `orderBy('__name__', 'asc')` 추가 | `limit(pageSize + 1)` 쿼리 RPC 1회 |
-| `stream(options?)` | `AsyncGenerator<ModelGetData<M>>` | 기본 `pageSize = 100`으로 `paginate` 반복 | 페이지당 RPC 1회. `break` 시 즉시 중단 |
+| `sum(field)` | `Promise<number>` | `field: NumericFieldPath<TQuery>`. 빈 결과셋 또는 숫자 필드 없음 시 `0` 반환 | 집계 RPC 1회 |
+| `average(field)` | `Promise<number \| null>` | `field: NumericFieldPath<TQuery>`. 빈 결과셋 또는 숫자 필드 없음 시 `null` 반환 | 집계 RPC 1회 |
+| `paginate(options)` | `Promise<PageResult<TResult>>` | `{ items, nextCursor, hasMore }`. 정렬이 없으면 `orderBy('__name__', 'asc')` 추가 | `limit(pageSize + 1)` 쿼리 RPC 1회 |
+| `stream(options?)` | `AsyncGenerator<TResult>` | 기본 `pageSize = 100`으로 `paginate` 반복 | 페이지당 RPC 1회. `break` 시 즉시 중단 |
 
 #### 파라미터 제약 및 기본값
 
@@ -224,7 +307,7 @@ const ada = await users.doc('ada').get();
 | `PaginateOptions` | `validate` | `boolean \| undefined` | `select()` 사용 시 `false`, 아니면 `model.validateOnGet` | 명시한 값이 우선 |
 | `StreamOptions` | `pageSize` | `number \| undefined` | `100` | 정수 `>= 1`(첫 페이지 요청 시점에 지연 검사) |
 | `StreamOptions` | `validate` | `boolean \| undefined` | `paginate`와 동일 | 명시한 값이 우선 |
-| `AggregateSpec` | `[key]` | `{ type: 'count' } \| { type: 'sum'; field: string } \| { type: 'average'; field: string }` | 필수 | 결과 key가 spec key와 일치 |
+| `TypedAggregateSpec<T>` | `[key]` | `{ type: 'count' } \| { type: 'sum'; field: NumericFieldPath<T> } \| { type: 'average'; field: NumericFieldPath<T> }` | 필수 | 결과 key가 spec key와 일치 |
 
 #### 예외 매트릭스
 
@@ -253,7 +336,9 @@ const ada = await users.doc('ada').get();
 
 속성: `collectionId`(`model.name`과 같음), `model`, `adapter`.
 
-메서드: `query()`, `where(field, op, value)`, `orderBy(field, direction?)`, `select(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
+메서드: `query()`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
+
+`Collection` 및 `TypedQuery`와 동일한 엄격한 필드 경로 타이핑(`QueryField`, `WhereValue`, `SelectResult`, `TypedAggregateSpec`, `NumericFieldPath`)을 사용한다.
 
 - `limitToLast`, `startAt`, `startAfter`, `endAt`, `endBefore`, `first`, `getRaw`는 `.query()`를 거쳐 사용한다.
 - 단일 문서·쓰기 메서드(`doc`, `create`, `getMany`, `bulk*`, `archiveCollection`)는 의도적으로 제공하지 않는다.
@@ -280,7 +365,7 @@ const ada = await users.doc('ada').get();
 | `getRaw()` | `fromFirestoreRaw`를 거친 저장 데이터 또는 `undefined` | 읽기 RPC 1회 |
 | `getOrThrow(options?)` | 변환된 데이터. 없으면 `DocumentNotFoundError` | 읽기 RPC 1회 |
 | `exists()` | `snapshot.exists` (`boolean`) 반환 | 읽기 RPC 1회(Firestore에서 전체 문서 읽기 과금) |
-| `create(data)` | `set ?? base` 검증, 타임스탬프·`parentalId` 추가. 있으면 실패 | Admin: 쓰기 1회 · Web: 트랜잭션 1회(읽기 1 + 쓰기 1) |
+| `create(data)` | `create ?? set ?? base` 검증, 타임스탬프·`parentalId` 추가. 있으면 실패 | Admin: 쓰기 1회 · Web: 트랜잭션 1회(읽기 1 + 쓰기 1) |
 | `set(data)` | 문서 전체 덮어쓰기. `set ?? base` 검증, 제외 필드 이중 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
 | `set(data, { merge: true })` | 부분 병합. 스키마 검증 **안 함**, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
 | `set(data, { mergeFields })` | 지정 필드 병합. 스키마 검증 **안 함**, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
@@ -452,10 +537,10 @@ const pipeline: ConverterPipeline; // default options, no schemas
 | --- | :---: | :---: | :---: | --- |
 | `fromFirestoreRaw` | — | — | — | `data` 그대로 반환 |
 | `fromFirestoreGet` | — | — | `get ?? base`(활성 시) | `id` 주입(`injectId !== false`), `readFilters` 실행 |
-| `toFirestoreCreate` | `id`만 | `createdAt`, `updatedAt` | `set ?? base`(활성 시) | 중첩 문서이고 없으면 `parentalId` 추가 |
-| `toFirestoreSet` (`merge: false`) | 검증 전후 모두 | `updatedAt` | `set ?? base`(활성 시) | `createdAt`은 추가하지 **않음** |
-| `toFirestoreSet` (`merge: true`) | 예 | `updatedAt` | — | 스키마 검증 생략 |
-| `toFirestoreUpdate` | 예 | `updatedAt` | — | 중첩 제외가 없으면 제로카피 패스트패스 |
+| `toFirestoreCreate` | `id`만 | `createdAt`, `updatedAt` | `create ?? set ?? base`(활성 시) | `id` 제거 후, 검증 전 `writeFilters` 실행. 중첩 문서이고 없으면 `parentalId` 추가 |
+| `toFirestoreSet` (`merge: false`) | 검증 전후 모두 | `updatedAt` | `set ?? base`(활성 시) | `stripUpdateFields` 전 `writeFilters` 실행. `createdAt`은 추가하지 **않음** |
+| `toFirestoreSet` (`merge: true`) | 예 | `updatedAt` | — | `stripUpdateFields` 전 `writeFilters` 실행. 스키마 검증 생략 |
+| `toFirestoreUpdate` | 예 | `updatedAt` | — | `stripUpdateFields` 전 `writeFilters` 실행. 중첩 제외가 없으면 제로카피 패스트패스 |
 | `toFirestoreArchive` | `id`만 | `archivedAt`, `updatedAt` | — | 나머지 필드 원문 유지 |
 | `toFirestoreRestore` | `id`, `archivedAtField` | `updatedAt` | — | 나머지 필드(`createdAt` 포함) 유지 |
 
@@ -473,7 +558,7 @@ const pipeline: ConverterPipeline; // default options, no schemas
 - **중첩 제외 후 빈 객체 제거:** dot-path 제외로 중첩 map의 모든 key가 사라지면, 기존 map을 `{}`로 덮어쓰지 않도록 부모 key도 함께 드롭한다. sentinel과 `TimestampLike`는 map으로 순회하지 않고 원자 값으로 취급한다.
 - **I/O 및 비용:** 순수 CPU. **Firestore RPC 0회.**
 
-타입: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `ConverterPipelineOptions`. [컨버터](./converters.ko.md)를 참고한다.
+타입: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `WriteFilter`, `ConverterPipelineOptions`. [컨버터](./converters.ko.md)를 참고한다.
 
 ---
 
@@ -519,19 +604,29 @@ const pipeline: ConverterPipeline; // default options, no schemas
 | --- | --- |
 | `WithFieldValue<T>` | `Date`, `TimestampLike`, `number`, 배열, 중첩 객체에 맞는 sentinel을 허용한 `T` |
 | `PartialWithFieldValue<T>` | deep partial. `deleteField()`도 허용 |
-| `UpdateData<T>` | `PartialWithFieldValue<T> & Record<string, unknown>`(타입 없는 dot-path key 허용) |
-| `SchemaSet<TBase, TGet, TSet>` | `{ base, get?, set? }` |
+| `DotUpdateData<T>` | `PartialWithFieldValue<T>`에 중첩 dot-path key(`Exclude<FieldPath<T>, keyof T>`)를 더해 `PartialWithFieldValue<PathValue<T, P>> \| DeleteFieldSentinel` 허용 |
+| `UpdateData<T>` | `DotUpdateData<T>`의 별칭 |
+| `FieldPath<T, D = 5>` | 깊이 `D`까지 `T`의 점 표기법 필드 경로 유니온(`Date`, `TimestampLike`, `Uint8Array`, 배열, 함수, sentinel은 리프로 취급) |
+| `PathValue<T, P>` | `T`에서 dot-path `P`의 값 타입(상위 optional/nullable의 `undefined`/`null` 전파) |
+| `NumericFieldPath<T>` | non-nullish 값 타입이 `number`에 할당 가능한 `FieldPath<T>`의 부분집합 |
+| `QueryField<T>` | `FieldPath<T> \| '__name__'` |
+| `WhereValue<V, Op>` | 연산자별 `where()` 값 타입(`in`/`not-in` → 배열, `array-contains` → 원소, `array-contains-any` → 원소 배열) |
+| `SelectResult<T, F>` | 선택한 필드 경로 `F`로 좁혀진 프로젝션 타입(`T`에 `id`가 있으면 유지) |
+| `TypedAggregateFieldSpec<T>` / `TypedAggregateSpec<T>` | `sum`/`average`를 `NumericFieldPath<T>`로 제한한 집계 스펙 |
+| `SchemaSet<TBase, TGet, TSet, TCreate>` | `{ base, get?, set?, create? }` |
 | `InferSchemaInput<S>` / `InferSchemaOutput<S>` | 스키마 입력 / 출력 |
 | `InferBaseData<TSchemas>` | `base` 출력 |
 | `InferGetInput<TSchemas>` / `InferGetData<TSchemas>` | `get ?? base` 입력 / 출력 |
 | `InferSetInput<TSchemas>` / `InferSetOutput<TSchemas>` | `set ?? base` 입력 / 출력 |
-| `ModelGetData<M>` | `get()`의 결과 |
-| `ModelSetInput<M>` / `ModelCreateInput<M>` | `set` / `create`의 입력 |
-| `ModelUpdateInput<M>` | `update`와 merge `set`의 입력 |
+| `InferCreateInput<TSchemas>` / `InferCreateOutput<TSchemas>` | `create ?? set ?? base` 입력 / 출력 |
+| `ModelGetData<M>` | `get()`의 결과. `injectId !== false`이고 스키마 출력에 `id`가 없으면 `{ readonly id: string }`을 자동 교차 |
+| `ModelSetInput<M>` | `WithFieldValue<InferSetInput<M['schemas']>>` |
+| `ModelCreateInput<M>` | `WithFieldValue<InferCreateInput<M['schemas']>>` |
+| `ModelUpdateInput<M>` | `update`와 merge `set`의 입력(`UpdateData<InferSetInput<M['schemas']>>`) |
 | `ModelArchivedData<M>` | `Omit<InferBaseData<M['schemas']>, 'id'> & { archivedAt?: TimestampLike }` |
 | `ModelSubcollections<M>` | 선언한 자식 모델 |
 
-그 밖의 export 타입: `AnyModel`, `ModelOptions`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`.
+그 밖의 export 타입: `AnyModel`, `ModelOptions`, `ModelExtendOptions`, `BoundModel`, `Database`, `DatabaseCollections`, `DatabaseGroups`, `DatabaseArchives`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `CreateSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`, `IsLeafValue<T>`.
 
 ---
 
@@ -632,7 +727,7 @@ peer dependency `zod >= 3.24.0 || >= 4.0.0` 필요.
 | `dateOrTimestampSchema()` | `Date` 또는 `TimestampLike` | `z.union([z.date(), timestampSchema()])` |
 | `fieldValueSchema()` | 모든 ODM `FieldValueSentinel` | `isFieldValueSentinel` 기반 커스텀 Zod 스키마 |
 | `withFieldValueSchema(schema)` | `schema` 또는 모든 ODM sentinel | 스키마 출력 타입을 sentinel까지 확장 |
-| `createModelSchemas({ base, get?, set? })` | 타입 지정 `SchemaSet<TBase, TGet, TSet>` | `undefined`인 `get` / `set` key 생략 |
+| `createModelSchemas({ base, get?, set?, create? })` | 타입 지정 `SchemaSet<TBase, TGet, TSet, TCreate>` | `undefined`인 `get` / `set` / `create` key 생략 |
 
 ```ts
 import { z } from 'zod';

@@ -22,10 +22,12 @@ export interface WriteContext {
 }
 
 export type ReadFilter = (data: DocumentData, context: ReadContext) => DocumentData;
+export type WriteFilter = (data: DocumentData, context: WriteContext) => DocumentData;
 
 export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet> {
   readonly schemas?: TSchemas | undefined;
   readonly readFilters?: readonly ReadFilter[] | undefined;
+  readonly writeFilters?: readonly WriteFilter[] | undefined;
   readonly immutableFields?: readonly string[] | undefined;
   readonly ignoreAttributesAtUpdate?: readonly string[] | undefined;
   readonly injectId?: boolean | undefined;
@@ -229,26 +231,30 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
 
   toFirestoreCreate(data: DocumentData, context: WriteContext): DocumentData {
     const { id: _id, ...input } = data;
-    const { id: _validatedId, ...output } = this.validateWrite(input);
+    const filtered = this.applyWriteFilters(input, context);
+    const createSchema = this.options.schemas?.create ?? this.options.schemas?.set ?? this.options.schemas?.base;
+    const { id: _validatedId, ...output } = this.validateWrite(filtered, createSchema);
     const parentalIdField = this.options.parentalIdField ?? 'parentalId';
     return {
       ...output,
       ...(this.options.timestamps?.enabled !== false ? { [this.createdAtField]: serverTimestamp() } : {}),
       ...this.updatedAt(),
       ...(parentalIdField !== false && context.parentId !== undefined &&
-        !Object.hasOwn(input, parentalIdField) && !Object.hasOwn(output, parentalIdField)
+        !Object.hasOwn(filtered, parentalIdField) && !Object.hasOwn(output, parentalIdField)
         ? { [parentalIdField]: context.parentId }
         : {}),
     };
   }
 
-  toFirestoreSet(data: DocumentData, _context: WriteContext, options?: { merge?: boolean }): DocumentData {
-    const input = this.stripUpdateFields(data);
+  toFirestoreSet(data: DocumentData, context: WriteContext, options?: { merge?: boolean }): DocumentData {
+    const filtered = this.applyWriteFilters(data, context);
+    const input = this.stripUpdateFields(filtered);
     return { ...(options?.merge ? input : this.stripUpdateFields(this.validateWrite(input))), ...this.updatedAt() };
   }
 
-  toFirestoreUpdate(data: DocumentData, _context: WriteContext): DocumentData {
-    return { ...this.stripUpdateFields(data), ...this.updatedAt() };
+  toFirestoreUpdate(data: DocumentData, context: WriteContext): DocumentData {
+    const filtered = this.applyWriteFilters(data, context);
+    return { ...this.stripUpdateFields(filtered), ...this.updatedAt() };
   }
 
   toFirestoreArchive(data: DocumentData, _context: WriteContext): DocumentData {
@@ -265,8 +271,16 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     return { ...output, ...this.updatedAt() };
   }
 
-  private validateWrite(data: DocumentData): DocumentData {
-    const schema = this.options.schemas?.set ?? this.options.schemas?.base;
+  private applyWriteFilters(data: DocumentData, context: WriteContext): DocumentData {
+    const filters = this.options.writeFilters;
+    if (!filters || filters.length === 0) return data;
+    return filters.reduce((value, filter) => filter(value, context), data);
+  }
+
+  private validateWrite(
+    data: DocumentData,
+    schema: StandardSchemaV1 | undefined = this.options.schemas?.set ?? this.options.schemas?.base,
+  ): DocumentData {
     return schema && this.options.validateOnWrite !== false ? validateWrite(schema, data) : data;
   }
 

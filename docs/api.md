@@ -9,7 +9,7 @@ Related manuals: [Architecture](./architecture.md) · [Converters](./converters.
 ## Quick navigation
 
 - [`typed-firestore-odm`](#typed-firestore-odm)
-  - [`defineModel`](#definemodel) · [`Model`](#model) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
+  - [`defineModel`](#definemodel) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
   - [Transactions and batches](#transactions-and-batches) · [Converter pipeline](#converter-pipeline) · [Standard Schema helpers](#standard-schema-helpers) · [FieldValue sentinels](#fieldvalue-sentinels) · [Type utilities](#type-utilities) · [Path utilities](#path-utilities) · [Memory adapter](#memory-adapter) · [Adapter types](#adapter-types)
 - [`typed-firestore-odm/admin`](#typed-firestore-odmadmin)
 - [`typed-firestore-odm/web`](#typed-firestore-odmweb)
@@ -29,9 +29,10 @@ function defineModel<
   const TName extends string,
   TSchemas extends SchemaSet,
   const TSubcollections extends Record<string, AnyModel> = Record<string, never>,
+  TInjectId extends boolean = true,
 >(
-  options: ModelOptions<TName, TSchemas, TSubcollections>,
-): Model<TName, TSchemas, TSubcollections>;
+  options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId>,
+): Model<TName, TSchemas, TSubcollections, TInjectId>;
 ```
 
 #### Parameter constraints & defaults
@@ -39,17 +40,18 @@ function defineModel<
 | Option | Type | Default | Constraint / Notes |
 | --- | --- | --- | --- |
 | `name` | `string` | required | Non-empty single path segment; must not contain `/` |
-| `schemas` | `SchemaSet` | required | `{ base, get?, set? }` Standard Schema v1 objects; validation **must be synchronous** |
+| `schemas` | `SchemaSet` | required | `{ base, get?, set?, create? }` Standard Schema v1 objects; validation **must be synchronous** |
 | `archiveCollectionName` | `string` | `` `archived_${name}` `` | Non-empty single path segment; must not contain `/` |
 | `subcollections` | `Record<string, AnyModel>` | `{}` | Child models addressed by key; collection ID is child `model.name` |
 | `readFilters` | `readonly ReadFilter[]` | `undefined` | Applied in order on `fromFirestoreGet` after `id` injection and before validation |
+| `writeFilters` | `readonly WriteFilter[]` | `undefined` | Applied in order on `create` (after `id` strip, before validation), `set`, and `update` (before `stripUpdateFields`) |
 | `immutableFields` | `readonly string[]` | `['id', 'createdAt']` | Stripped from `set` / `update` (supports dot paths for nested stripping) |
 | `ignoreAttributesAtUpdate` | `readonly string[]` | `[]` | Additional fields stripped from `set` / `update` (supports dot paths) |
-| `injectId` | `boolean` | `true` | Injects document ID as `id` during `fromFirestoreGet` |
+| `injectId` | `boolean` | `true` | Injects document ID as `id` during `fromFirestoreGet`; when `injectId !== false`, `ModelGetData<M>` automatically intersects `{ readonly id: string }` if not already present |
 | `timestamps` | `{ enabled?, createdAtField?, updatedAtField?, archivedAtField? }` | enabled | Field defaults: `'createdAt'`, `'updatedAt'`, `'archivedAt'`. See [Converters](./converters.md#timestamps) |
 | `parentalIdField` | `string \| false` | `'parentalId'` | Written on `create` only when `parentId !== undefined` and absent from both input & validated output |
 | `validateOnGet` | `boolean` | `true` | Default read validation flag (overridden per call by `{ validate }` or `select()`) |
-| `validateOnWrite` | `boolean` | `true` | Validates `create` and non-merge `set`; never validates `update` or merge `set` |
+| `validateOnWrite` | `boolean` | `true` | Validates `create` (`create ?? set ?? base`) and non-merge `set` (`set ?? base`); never validates `update` or merge `set` |
 
 > **Note:** `'id'` is always excluded from `set` / `update` even if you override `immutableFields` to `[]`.
 
@@ -100,22 +102,27 @@ const ada = await users.doc('ada').get();
 | Member | Type / Return | Notes |
 | --- | --- | --- |
 | `name` | `TName` | Read-only collection ID |
-| `schemas` | `TSchemas` | Read-only `{ base, get?, set? }` |
+| `schemas` | `TSchemas` | Read-only `{ base, get?, set?, create? }` |
 | `pipeline` | `ConverterPipeline<TSchemas>` | Read-only pipeline instance |
 | `archiveCollectionName` | `string` | Read-only archive collection ID |
 | `subcollections` | `TSubcollections` | Read-only child model map |
+| `injectId` | `TInjectId` | Read-only flag controlling `id` injection (default `true`) |
 | `isBase(value)` | `value is InferSchemaInput<TSchemas['base']>` | Synchronous type guard for `base` schema input |
 | `isGet(value)` | `value is InferGetInput<TSchemas>` | Synchronous type guard for `get ?? base` schema input |
 | `isSet(value)` | `value is InferSetInput<TSchemas>` | Synchronous type guard for `set ?? base` schema input |
+| `isCreate(value)` | `value is InferCreateInput<TSchemas>` | Synchronous type guard for `create ?? set ?? base` schema input |
+| `withSubcollections(subcollections)` | `Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId>` | Returns a new `Model` with additional/overridden subcollections |
+| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId>` | Returns a new `Model` merging `readFilters`/`writeFilters` (appended), `immutableFields` (deduplicated; preserves `['id', 'createdAt']` default when base omits it), `ignoreAttributesAtUpdate` (deduplicated), and `subcollections` |
 | `collection(adapter, path = name)` | `Collection<this>` | Normalizes `path` with `joinPath` |
 | `collectionGroup(adapter)` | `CollectionGroup<this>` | Scoped to `collectionId = name` |
 | `archiveCollection(adapter, path = archiveCollectionName)` | `ArchiveCollection<this>` | Points at the **top-level** archive by default |
+| `bind(adapter, path = name)` | `BoundModel<this>` | Binds `adapter` (and optional `path`) once and returns a `BoundModel` helper |
 
 #### Throws / Error matrix
 
 | Error | Condition |
 | --- | --- |
-| `Error` | Calling `isBase` / `isGet` / `isSet` when the target schema returns a Promise / thenable |
+| `Error` | Calling `isBase` / `isGet` / `isSet` / `isCreate` when the target schema returns a Promise / thenable |
 
 #### I/O & cost
 
@@ -124,7 +131,75 @@ All `Model` members and factory methods are synchronous and execute **0 Firestor
 #### Edge cases
 
 - `model.archiveCollection(adapter)` points at the **top-level** archive collection (`archived_<name>`). For subcollection documents, use `collection.archiveCollection()` or `document.archiveCollection()` so the archive stays a sibling under the same parent.
-- `isBase`, `isGet`, and `isSet` validate synchronously and return `false` on validation failure rather than throwing `SchemaValidationError`.
+- `isBase`, `isGet`, `isSet`, and `isCreate` validate synchronously and return `false` on validation failure rather than throwing `SchemaValidationError`.
+- `model.extend(overrides)` never mutates the original model; it constructs a new `Model` instance with merged options. Passing `overrides.immutableFields` merges with the base model's `immutableFields` (or `['id', 'createdAt']` if the base model left it unset) rather than discarding existing protections.
+
+---
+
+### `BoundModel`
+
+Returned by `model.bind(adapter, path?)` to avoid repeating `adapter` at every call site.
+
+```ts
+interface BoundModel<TModel extends AnyModel> {
+  readonly model: TModel;
+  readonly adapter: FirestoreAdapter;
+  readonly collection: Collection<TModel>;
+  doc(id?: string): Document<TModel>;
+  collectionGroup(): CollectionGroup<TModel>;
+  archiveCollection(path?: string): ArchiveCollection<TModel>;
+}
+```
+
+- `archiveCollection()` with no argument delegates to `collection.archiveCollection()` (sibling archive under the same parent). Passing an explicit `path` delegates to `model.archiveCollection(adapter, path)`.
+- Pure in-memory wrapper; **0 Firestore RPCs.**
+
+---
+
+### `createDatabase`
+
+Groups multiple models behind a single `FirestoreAdapter` instance so collections, collection groups, archives, batches, and transactions share one typed facade.
+
+```ts
+function createDatabase<const TModels extends Record<string, AnyModel>>(
+  adapter: FirestoreAdapter,
+  models: TModels,
+): Database<TModels>;
+
+interface Database<TModels extends Record<string, AnyModel>> {
+  readonly adapter: FirestoreAdapter;
+  readonly models: TModels;
+  readonly collections: DatabaseCollections<TModels>;
+  readonly groups: DatabaseGroups<TModels>;
+  readonly archives: DatabaseArchives<TModels>;
+  batch(): TypedBatch;
+  transaction<T>(callback: (tx: TypedTransaction) => T | Promise<T>): Promise<T>;
+}
+```
+
+| Member | Type | Notes |
+| --- | --- | --- |
+| `adapter` | `FirestoreAdapter` | Shared adapter instance |
+| `models` | `TModels` | Original model map passed to `createDatabase` |
+| `collections` | `{ readonly [K in keyof TModels]: Collection<TModels[K]> }` | Pre-instantiated `Collection` for each model key |
+| `groups` | `{ readonly [K in keyof TModels]: CollectionGroup<TModels[K]> }` | Pre-instantiated `CollectionGroup` for each model key |
+| `archives` | `{ readonly [K in keyof TModels]: ArchiveCollection<TModels[K]> }` | Pre-instantiated top-level `ArchiveCollection` for each model key |
+| `batch()` | `TypedBatch` | Shortcut for `createTypedBatch(adapter)` |
+| `transaction(callback)` | `Promise<T>` | Shortcut for `runTypedTransaction(adapter, callback)` |
+
+Pure in-memory construction. **0 Firestore RPCs.**
+
+```ts
+import { createDatabase, createMemoryAdapter } from 'typed-firestore-odm';
+
+const db = createDatabase(createMemoryAdapter(), { users: User, posts: Post });
+await db.collections.users.create({ name: 'Ada', age: 36 }, 'ada');
+const allPosts = await db.groups.posts.getAll();
+await db.transaction(async tx => {
+  const user = await tx.get(db.collections.users.doc('ada'));
+  if (user) tx.update(db.collections.users.doc('ada'), { age: user.age + 1 });
+});
+```
 
 ---
 
@@ -139,11 +214,11 @@ Properties: `path` (normalized via `joinPath`), `parentId` (`string | undefined`
 | `getMany(ids, options?)` | `Promise<readonly (ModelGetData<M> \| undefined)[]>` | `[]` → **0 RPCs**. Admin: 1 `db.getAll` RPC · Web: `ceil(uniqueIds / 30)` `in` queries |
 | `getAll(options?)` | `Promise<readonly ModelGetData<M>[]>` | 1 query RPC; bills 1 read per document (min 1 on empty collection in Firestore) |
 | `query()` | `TypedQuery<M>` | **0 RPCs** until terminal method |
-| `where(field, op, value)` | `TypedQuery<M>` | **0 RPCs** until terminal method |
-| `orderBy(field, direction?)` | `TypedQuery<M>` | **0 RPCs** until terminal method |
-| `select(...fields)` | `TypedQuery<M>` | **0 RPCs** until terminal method; defaults `validate` to `false` |
+| `where<P, Op>(field, op, value)` | `TypedQuery<M>` | **0 RPCs** until terminal method; `field` typed as `QueryField<ModelGetData<M>>`, `value` as `WhereValue<..., Op>` |
+| `orderBy(field, direction?)` | `TypedQuery<M>` | **0 RPCs** until terminal method; `field` typed as `QueryField<ModelGetData<M>>` |
+| `select<const Fields>(...fields)` | `TypedQuery<M, SelectResult<ModelGetData<M>, Fields[number]>>` | **0 RPCs** until terminal method; narrows result type and defaults `validate` to `false` |
 | `limit(count)` | `TypedQuery<M>` | **0 RPCs** until terminal method |
-| `aggregate(spec)` / `count()` / `sum(field)` / `average(field)` | Server aggregation promise | 1 aggregation RPC (Firestore bills 1 read per up to 1,000 index entries, min 1) |
+| `aggregate<TSpec>(spec)` / `count()` / `sum(field)` / `average(field)` | Server aggregation promise | 1 aggregation RPC (`spec`: `TypedAggregateSpec<ModelGetData<M>>`; `sum`/`average` `field`: `NumericFieldPath<ModelGetData<M>>`) |
 | `paginate(options)` | `Promise<PageResult<ModelGetData<M>>>` | 1 query RPC with `limit(pageSize + 1)` |
 | `stream(options?)` | `AsyncGenerator<ModelGetData<M>>` | 1 `paginate` RPC per yielded page (default `pageSize = 100`) |
 | `bulkCreate(items, options?)` | `Promise<readonly Document<M>[]>` | `[]` → **0 RPCs**. `ceil(items.length / chunkSize)` batch commits (Web upgrades each chunk to a transaction) |
@@ -159,7 +234,7 @@ Properties: `path` (normalized via `joinPath`), `parentId` (`string | undefined`
 | `BulkWriteOptions` | `chunkSize` | `number \| undefined` | `500` | Integer `1..500` |
 | `BulkWriteOptions` | `concurrency` | `number \| undefined` | `1` | Integer `>= 1` |
 | `BulkCreateItem<M>` | `id` | `string \| undefined` | generated | If provided, non-empty & no `/` |
-| `BulkCreateItem<M>` | `data` | `ModelCreateInput<M>` | required | Validated with `set ?? base` if `validateOnWrite !== false` |
+| `BulkCreateItem<M>` | `data` | `ModelCreateInput<M>` | required | Validated with `create ?? set ?? base` if `validateOnWrite !== false` |
 | `BulkUpdateItem<M>` | `id` | `string` | required | Non-empty & no `/` |
 | `BulkUpdateItem<M>` | `data` | `ModelUpdateInput<M>` | required | Not schema-validated; excluded fields stripped |
 
@@ -187,15 +262,23 @@ Properties: `path` (normalized via `joinPath`), `parentId` (`string | undefined`
 
 ### `TypedQuery`
 
-Immutable: every builder returns a new `TypedQuery<M>` with the appended constraint.
+```ts
+class TypedQuery<
+  TModel extends AnyModel,
+  TResult = ModelGetData<TModel>,
+  TQuery = ModelGetData<TModel>,
+>
+```
+
+Immutable: every builder returns a new `TypedQuery` with the appended constraint. `TQuery` tracks the full model query schema (`ModelGetData<M>`), while `TResult` tracks the output shape (narrowed to `SelectResult<TQuery, Fields[number]>` after `select()`).
 
 #### Builders
 
 | Builder | Signature / Values | Constraint / Notes |
 | --- | --- | --- |
-| `where(field, op, value)` | `op`: `< <= == != >= > array-contains in array-contains-any not-in` | `field` is a plain `string` (not statically type-checked); `'__name__'` refers to document ID |
-| `orderBy(field, direction?)` | `direction`: `'asc' \| 'desc'` (SDK default `'asc'`) | Firestore requires an index for multi-field or filtered ordering |
-| `select(...fields)` | `...fields: readonly string[]` | Auto-sets `validate` to `false` unless caller explicitly passes `{ validate }` |
+| `where<P extends QueryField<TQuery>, Op extends WhereFilterOp>(field, op, value)` | `op`: `< <= == != >= > array-contains in array-contains-any not-in` | Strict field-path typing against `TQuery`; `value` is `WhereValue<P extends '__name__' ? string : PathValue<TQuery, P>, Op>` |
+| `orderBy(field, direction?)` | `field: QueryField<TQuery>`, `direction?: 'asc' \| 'desc'` (SDK default `'asc'`) | Firestore requires an index for multi-field or filtered ordering |
+| `select<const Fields extends readonly FieldPath<TQuery>[]>(...fields)` | Returns `TypedQuery<TModel, SelectResult<TQuery, Fields[number]>, TQuery>` | Auto-sets `validate` to `false` unless caller explicitly passes `{ validate }` |
 | `limit(count)` | `count: number` | Non-negative integer (Memory throws `Error('Invalid query limit')` otherwise) |
 | `limitToLast(count)` | `count: number` | Requires at least one `orderBy` |
 | `startAt(...values)` / `startAfter(...values)` | Cursor **values** (not snapshots) | Must match `orderBy` count/order; Memory throws `Error('Too many cursor values')` if exceeded |
@@ -205,15 +288,15 @@ Immutable: every builder returns a new `TypedQuery<M>` with the appended constra
 
 | Terminal | Returns | Default / Behavior | I/O & Cost |
 | --- | --- | --- | --- |
-| `get(options?)` | `Promise<readonly ModelGetData<M>[]>` | Converts & validates (auto-disabled if `select()` was called and `options.validate` is `undefined`) | 1 query RPC |
+| `get(options?)` | `Promise<readonly TResult[]>` | Converts & validates (auto-disabled if `select()` was called and `options.validate` is `undefined`) | 1 query RPC |
 | `getRaw()` | `Promise<readonly Record<string, unknown>[]>` | Runs `pipeline.fromFirestoreRaw(data)`; no `id`, no `readFilters`, no validation | 1 query RPC |
-| `first(options?)` | `Promise<ModelGetData<M> \| undefined>` | Injects `limit(1)` **only** when neither `limit` nor `limitToLast` is already set | 1 query RPC |
-| `aggregate(spec)` | `Promise<AggregateResult<TSpec>>` | Strips `select` constraints before running | 1 aggregation RPC |
+| `first(options?)` | `Promise<TResult \| undefined>` | Injects `limit(1)` **only** when neither `limit` nor `limitToLast` is already set | 1 query RPC |
+| `aggregate<TSpec extends TypedAggregateSpec<TQuery>>(spec)` | `Promise<AggregateResult<TSpec>>` | Strips `select` constraints before running; `sum`/`average` restricted to `NumericFieldPath<TQuery>` | 1 aggregation RPC |
 | `count()` | `Promise<number>` | Returns `0` on empty result set | 1 aggregation RPC |
-| `sum(field)` | `Promise<number>` | Returns `0` on empty result set or no numeric values | 1 aggregation RPC |
-| `average(field)` | `Promise<number \| null>` | Returns `null` on empty result set or no numeric values | 1 aggregation RPC |
-| `paginate(options)` | `Promise<PageResult<ModelGetData<M>>>` | `{ items, nextCursor, hasMore }`; adds `orderBy('__name__', 'asc')` if unordered | 1 query RPC with `limit(pageSize + 1)` |
-| `stream(options?)` | `AsyncGenerator<ModelGetData<M>>` | Iterates `paginate` with default `pageSize = 100` | 1 RPC per page; stops on `break` |
+| `sum(field)` | `Promise<number>` | `field: NumericFieldPath<TQuery>`; returns `0` on empty result set or no numeric values | 1 aggregation RPC |
+| `average(field)` | `Promise<number \| null>` | `field: NumericFieldPath<TQuery>`; returns `null` on empty result set or no numeric values | 1 aggregation RPC |
+| `paginate(options)` | `Promise<PageResult<TResult>>` | `{ items, nextCursor, hasMore }`; adds `orderBy('__name__', 'asc')` if unordered | 1 query RPC with `limit(pageSize + 1)` |
+| `stream(options?)` | `AsyncGenerator<TResult>` | Iterates `paginate` with default `pageSize = 100` | 1 RPC per page; stops on `break` |
 
 #### Parameter constraints & defaults
 
@@ -224,7 +307,7 @@ Immutable: every builder returns a new `TypedQuery<M>` with the appended constra
 | `PaginateOptions` | `validate` | `boolean \| undefined` | `false` with `select()`, else `model.validateOnGet` | Explicit override wins |
 | `StreamOptions` | `pageSize` | `number \| undefined` | `100` | Integer `>= 1` (validated lazily when first page is requested) |
 | `StreamOptions` | `validate` | `boolean \| undefined` | Same as `paginate` | Explicit override wins |
-| `AggregateSpec` | `[key]` | `{ type: 'count' } \| { type: 'sum'; field: string } \| { type: 'average'; field: string }` | required | Result keys match spec keys |
+| `TypedAggregateSpec<T>` | `[key]` | `{ type: 'count' } \| { type: 'sum'; field: NumericFieldPath<T> } \| { type: 'average'; field: NumericFieldPath<T> }` | required | Result keys match spec keys |
 
 #### Throws / Error matrix
 
@@ -253,7 +336,9 @@ Immutable: every builder returns a new `TypedQuery<M>` with the appended constra
 
 Properties: `collectionId` (equals `model.name`), `model`, `adapter`.
 
-Methods: `query()`, `where(field, op, value)`, `orderBy(field, direction?)`, `select(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
+Methods: `query()`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
+
+Uses the same strict field-path typing (`QueryField`, `WhereValue`, `SelectResult`, `TypedAggregateSpec`, `NumericFieldPath`) as `Collection` and `TypedQuery`.
 
 - To reach `limitToLast`, `startAt`, `startAfter`, `endAt`, `endBefore`, `first`, or `getRaw`, call `.query()` first.
 - Single-document and write methods (`doc`, `create`, `getMany`, `bulk*`, `archiveCollection`) are intentionally absent.
@@ -280,7 +365,7 @@ Properties: `id`, `path` (normalized via `joinPath`), `parentId` (`string | unde
 | `getRaw()` | Stored data via `fromFirestoreRaw` or `undefined` | 1 read RPC |
 | `getOrThrow(options?)` | Converted data; throws `DocumentNotFoundError` if missing | 1 read RPC |
 | `exists()` | Returns `snapshot.exists` (`boolean`) | 1 read RPC (full document read billed in Firestore) |
-| `create(data)` | Validates with `set ?? base`, adds timestamps & `parentalId`; fails if document exists | Admin: 1 write · Web: 1 transaction (1 read + 1 write) |
+| `create(data)` | Validates with `create ?? set ?? base`, adds timestamps & `parentalId`; fails if document exists | Admin: 1 write · Web: 1 transaction (1 read + 1 write) |
 | `set(data)` | Overwrites entire document; validates with `set ?? base`; double-strips excluded fields; sets `updatedAt` | 1 write RPC |
 | `set(data, { merge: true })` | Partial merge; **not** schema-validated; strips excluded fields; sets `updatedAt` | 1 write RPC |
 | `set(data, { mergeFields })` | Field-scoped merge; **not** schema-validated; strips excluded fields; sets `updatedAt` | 1 write RPC |
@@ -452,10 +537,10 @@ const pipeline: ConverterPipeline; // default options, no schemas
 | --- | :---: | :---: | :---: | --- |
 | `fromFirestoreRaw` | — | — | — | Returns `data` unchanged |
 | `fromFirestoreGet` | — | — | `get ?? base` (if enabled) | Injects `id` (`injectId !== false`), runs `readFilters` |
-| `toFirestoreCreate` | `id` only | `createdAt`, `updatedAt` | `set ?? base` (if enabled) | Adds `parentalId` if nested & absent |
-| `toFirestoreSet` (`merge: false`) | Before & after validate | `updatedAt` | `set ?? base` (if enabled) | Does **not** add `createdAt` |
-| `toFirestoreSet` (`merge: true`) | Yes | `updatedAt` | — | Skips schema validation |
-| `toFirestoreUpdate` | Yes | `updatedAt` | — | Zero-copy fast path when no nested exclusions |
+| `toFirestoreCreate` | `id` only | `createdAt`, `updatedAt` | `create ?? set ?? base` (if enabled) | Runs `writeFilters` after `id` strip and before validation; adds `parentalId` if nested & absent |
+| `toFirestoreSet` (`merge: false`) | Before & after validate | `updatedAt` | `set ?? base` (if enabled) | Runs `writeFilters` before `stripUpdateFields`; does **not** add `createdAt` |
+| `toFirestoreSet` (`merge: true`) | Yes | `updatedAt` | — | Runs `writeFilters` before `stripUpdateFields`; skips schema validation |
+| `toFirestoreUpdate` | Yes | `updatedAt` | — | Runs `writeFilters` before `stripUpdateFields`; zero-copy fast path when no nested exclusions |
 | `toFirestoreArchive` | `id` only | `archivedAt`, `updatedAt` | — | Preserves remaining fields verbatim |
 | `toFirestoreRestore` | `id`, `archivedAtField` | `updatedAt` | — | Preserves remaining fields (incl. `createdAt`) |
 
@@ -473,7 +558,7 @@ const pipeline: ConverterPipeline; // default options, no schemas
 - **Nested exclusion cleanup:** When dot-path exclusions remove every key inside a nested map, the emptied parent map is dropped so an update does not overwrite the stored map with `{}`. Sentinels and `TimestampLike` objects are treated as atomic leaf values, never traversed as maps.
 - **I/O & cost:** Pure CPU; **0 Firestore RPCs**.
 
-Types: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `ConverterPipelineOptions`. See [Converters](./converters.md).
+Types: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `WriteFilter`, `ConverterPipelineOptions`. See [Converters](./converters.md).
 
 ---
 
@@ -519,19 +604,29 @@ Use these sentinels instead of SDK-specific `FieldValue` objects so model code r
 | --- | --- |
 | `WithFieldValue<T>` | `T` with matching sentinels allowed on `Date`, `TimestampLike`, `number`, arrays, and nested objects |
 | `PartialWithFieldValue<T>` | Deep partial; also allows `deleteField()` |
-| `UpdateData<T>` | `PartialWithFieldValue<T> & Record<string, unknown>` (permits untyped dot-path keys) |
-| `SchemaSet<TBase, TGet, TSet>` | `{ base, get?, set? }` |
+| `DotUpdateData<T>` | `PartialWithFieldValue<T>` plus optional strictly typed nested dot-path keys (`Exclude<FieldPath<T>, keyof T>`) accepting `PartialWithFieldValue<PathValue<T, P>> \| DeleteFieldSentinel` |
+| `UpdateData<T>` | Alias of `DotUpdateData<T>` |
+| `FieldPath<T, D = 5>` | Union of dot-separated field paths for `T` up to depth `D` (treats `Date`, `TimestampLike`, `Uint8Array`, arrays, functions, and sentinels as leaves) |
+| `PathValue<T, P>` | Value type at dot-path `P` in `T`, propagating `undefined` / `null` along optional/nullable ancestors |
+| `NumericFieldPath<T>` | Subset of `FieldPath<T>` whose non-nullish value type is assignable to `number` |
+| `QueryField<T>` | `FieldPath<T> \| '__name__'` |
+| `WhereValue<V, Op>` | Operator-aware `where()` value type (`in`/`not-in` → array, `array-contains` → element, `array-contains-any` → element array) |
+| `SelectResult<T, F>` | Narrowed projection type for selected field paths `F`, preserving `id` when present on `T` |
+| `TypedAggregateFieldSpec<T>` / `TypedAggregateSpec<T>` | Typed `count` / `sum` / `average` aggregate spec restricting numeric aggregations to `NumericFieldPath<T>` |
+| `SchemaSet<TBase, TGet, TSet, TCreate>` | `{ base, get?, set?, create? }` |
 | `InferSchemaInput<S>` / `InferSchemaOutput<S>` | Schema input / output |
 | `InferBaseData<TSchemas>` | `base` output |
 | `InferGetInput<TSchemas>` / `InferGetData<TSchemas>` | `get ?? base` input / output |
 | `InferSetInput<TSchemas>` / `InferSetOutput<TSchemas>` | `set ?? base` input / output |
-| `ModelGetData<M>` | Result of `get()` |
-| `ModelSetInput<M>` / `ModelCreateInput<M>` | Input of `set` / `create` |
-| `ModelUpdateInput<M>` | Input of `update` and merge `set` |
+| `InferCreateInput<TSchemas>` / `InferCreateOutput<TSchemas>` | `create ?? set ?? base` input / output |
+| `ModelGetData<M>` | Result of `get()`; automatically intersects `{ readonly id: string }` when `injectId !== false` and `id` is not already in the schema output |
+| `ModelSetInput<M>` | `WithFieldValue<InferSetInput<M['schemas']>>` |
+| `ModelCreateInput<M>` | `WithFieldValue<InferCreateInput<M['schemas']>>` |
+| `ModelUpdateInput<M>` | Input of `update` and merge `set` (`UpdateData<InferSetInput<M['schemas']>>`) |
 | `ModelArchivedData<M>` | `Omit<InferBaseData<M['schemas']>, 'id'> & { archivedAt?: TimestampLike }` |
 | `ModelSubcollections<M>` | Declared child models |
 
-Other exported types: `AnyModel`, `ModelOptions`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`.
+Other exported types: `AnyModel`, `ModelOptions`, `ModelExtendOptions`, `BoundModel`, `Database`, `DatabaseCollections`, `DatabaseGroups`, `DatabaseArchives`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `CreateSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`, `IsLeafValue<T>`.
 
 ---
 
@@ -632,7 +727,7 @@ Requires peer dependency `zod >= 3.24.0 || >= 4.0.0`.
 | `dateOrTimestampSchema()` | `Date` or `TimestampLike` | `z.union([z.date(), timestampSchema()])` |
 | `fieldValueSchema()` | Any ODM `FieldValueSentinel` | Custom Zod schema using `isFieldValueSentinel` |
 | `withFieldValueSchema(schema)` | `schema` or any ODM sentinel | Widens output type to include sentinels |
-| `createModelSchemas({ base, get?, set? })` | Typed `SchemaSet<TBase, TGet, TSet>` | Omits `get` / `set` keys when `undefined` |
+| `createModelSchemas({ base, get?, set?, create? })` | Typed `SchemaSet<TBase, TGet, TSet, TCreate>` | Omits `get` / `set` / `create` keys when `undefined` |
 
 ```ts
 import { z } from 'zod';

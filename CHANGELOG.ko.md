@@ -8,6 +8,12 @@
 
 ### Added
 
+- `SchemaSet`, `createModelSchemas`, `ConverterPipeline.toFirestoreCreate`에 `schemas.create` 단계(`create ?? set ?? base` 해석 규칙) 및 `Model.isCreate` 타입 가드 추가.
+- `ConverterPipeline` / `defineModel`에 `writeFilters`(`WriteFilter`) 추가: `create`에서는 `id` 제거 후 `validateWrite` 전에, `set` / `update`에서는 보호 필드 제거를 우회하지 못하도록 `stripUpdateFields` 전에 실행.
+- 모델 조합 및 바인딩 헬퍼 추가: `model.withSubcollections(subcollections)`, `model.extend(overrides)`(필터 병합, 기본 `['id', 'createdAt']`를 유지한 중복 제거 필드 목록, 서브컬렉션 병합), `model.bind(adapter, path?)`, `BoundModel`.
+- `createDatabase(adapter, models)` 및 `Database<TModels>`(`adapter`, `models`, `collections`, `groups`, `archives`, `batch()`, `transaction()`) 추가.
+- 엄격한 필드 경로 타입 유틸리티(`FieldPath`, `PathValue`, `NumericFieldPath`, `QueryField`, `WhereValue`, `SelectResult`, `DotUpdateData`, `TypedAggregateFieldSpec`, `TypedAggregateSpec`) 추가 및 `TypedQuery`, `Collection`, `CollectionGroup`, `UpdateData`(`DotUpdateData` 별칭)에 적용.
+- `injectId !== false`이고 스키마 출력에 `id`가 없을 때 `ModelGetData<M>`에 `{ readonly id: string }` 자동 교차 적용.
 - 신뢰할 수 있는 읽기에서 스키마 검증을 건너뛸 수 있는 `ReadOptions`(`{ validate?: boolean }`) 추가: `Document.get`, `Document.getOrThrow`, `Collection.getAll`, `Collection.getMany`, `CollectionGroup.getAll`, `TypedQuery.get`, `TypedQuery.first`, `TypedQuery.paginate`, `TypedQuery.stream`, `TypedTransaction.get`, `ConverterPipeline.fromFirestoreGet`.
 - 어댑터 `getDocuments(paths)` 기반 `Collection.getMany(ids, options?)` 추가 (Admin SDK는 `db.getAll`, Web SDK는 30개 단위 `documentId() in [...]` 청크 쿼리).
 - `TypedQuery`, `Collection`, `CollectionGroup`에 서버 집계 메서드 추가: `aggregate(spec)`, `count()`, `sum(field)`, `average(field)` (`aggregateCollection` / `aggregateCollectionGroup` 기반).

@@ -1,3 +1,5 @@
+import type { DotUpdateData } from './field-paths';
+
 export interface TimestampLike {
   readonly seconds: number;
   readonly nanoseconds: number;
@@ -124,7 +126,7 @@ export type PartialWithFieldValue<T> =
       ? { [K in keyof T]?: PartialWithFieldValue<Required<T>[K]> | DeleteFieldSentinel }
     : T | DeleteFieldSentinel;
 
-export type UpdateData<T extends object> = PartialWithFieldValue<T> & Record<string, unknown>;
+export type UpdateData<T extends object> = DotUpdateData<T>;
 
 export type WhereFilterOp =
   | '<'

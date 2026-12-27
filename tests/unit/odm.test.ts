@@ -132,8 +132,9 @@ describe.each(['Zod v4', 'Valibot'] as const)('ODM lifecycle with %s', vendor =>
       tags: arrayUnion('keep', 'new', 'new'),
       note: deleteField(),
       'profile.visits': increment(1),
+      // lastVisit is outside the user schema to verify runtime pass-through of serverTimestamp() dot-paths.
       'profile.lastVisit': serverTimestamp(),
-    });
+    } as Parameters<typeof doc.update>[0]);
     expect(await doc.getRaw()).toEqual({
       name: 'Grace', score: 14, tags: ['keep', 'old', 'new'],
       profile: { city: 'Seoul', visits: 4, lastVisit: MemoryTimestamp.now() },

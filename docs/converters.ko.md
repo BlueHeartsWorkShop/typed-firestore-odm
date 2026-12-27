@@ -12,7 +12,7 @@
 | --- | --- | --- | --- | --- |
 | `raw` | `fromFirestoreRaw` | — | — | — |
 | `get` | `fromFirestoreGet` | `get ?? base` | 스키마가 제거하는 것 | `id` |
-| `create` | `toFirestoreCreate` | `set ?? base` | `id` | `createdAt`, `updatedAt`, `parentalId` |
+| `create` | `toFirestoreCreate` | `create ?? set ?? base` | `id` | `createdAt`, `updatedAt`, `parentalId` |
 | `set` | `toFirestoreSet` | `set ?? base`(merge 아닐 때만) | 보호 필드 | `updatedAt` |
 | `update` | `toFirestoreUpdate` | 검증 안 함 | 보호 필드 | `updatedAt` |
 | `archive` | `toFirestoreArchive` | 검증 안 함 | `id` | `archivedAt`, `updatedAt` |
@@ -40,13 +40,14 @@
 ### `create`
 
 1. 입력에서 `id`를 제거한다.
-2. `set ?? base`로 검증하고 스키마 출력을 사용한다(transform과 기본값이 적용된다).
-3. `createdAt`과 `updatedAt`에 `serverTimestamp()`를 넣는다. 직접 넘긴 값은 덮어쓴다.
-4. 중첩 문서에는 `parentalId`를 추가한다. 직접 넘겼다면 그 값을 쓴다.
+2. `writeFilters`를 순서대로 실행한다(`id` 제거 후, 검증 전).
+3. `create ?? set ?? base`로 검증하고 스키마 출력을 사용한다(transform과 기본값이 적용된다).
+4. `createdAt`과 `updatedAt`에 `serverTimestamp()`를 넣는다. 직접 넘긴 값은 덮어쓴다.
+5. 중첩 문서에는 필터된 입력과 검증 출력 어느 쪽에도 없을 때 `parentalId`를 추가한다.
 
 ### `set`
 
-merge가 아닌 `set`은 보호 필드를 제거하고, 검증한 뒤, 다시 제거하고, `updatedAt`을 추가한다.
+보호 필드 제거를 우회할 수 없도록 `stripUpdateFields` **전에** `writeFilters`를 순서대로 실행한다. merge가 아닌 `set`은 이후 보호 필드를 제거하고, `set ?? base`로 검증한 뒤, 다시 제거하고, `updatedAt`을 추가한다.
 
 `merge: true`나 `mergeFields`를 쓰면 검증을 생략한다.
 
@@ -59,7 +60,7 @@ merge가 아닌 `set`은 보호 필드를 제거하고, 검증한 뒤, 다시 �
 
 ### `update`
 
-보호 필드를 제거하고 `updatedAt`을 추가한다. **검증하지 않으므로**, 이후 `get()`이 거부할 데이터도 저장할 수 있다.
+보호 필드 제거를 우회할 수 없도록 `stripUpdateFields` **전에** `writeFilters`를 순서대로 실행한 뒤, 보호 필드를 제거하고 `updatedAt`을 추가한다. **검증하지 않으므로**, 이후 `get()`이 거부할 데이터도 저장할 수 있다.
 
 ### `archive`
 
@@ -96,6 +97,39 @@ const Post = defineModel({
   readFilters: [
     (data, { parentId }) => ({ ...data, authorId: parentId }),
     data => ({ ...data, slug: String(data.title).toLowerCase().replaceAll(' ', '-') }),
+  ],
+});
+```
+
+## Write filter
+
+```ts
+type WriteFilter = (data: Record<string, unknown>, context: WriteContext) => Record<string, unknown>;
+
+interface WriteContext {
+  readonly id?: string | undefined;
+  readonly path?: string | undefined;
+  readonly parentId?: string | undefined;
+  readonly mode: Exclude<ConverterMode, 'raw' | 'get'>;
+}
+```
+
+write filter는 `create`, `set`, `update`에서 순서대로 체이닝된다. `archive`와 `restore`에서는 실행되지 않는다.
+
+- `create`: `id` 제거 **후**, `validateWrite`(`schemas.create ?? schemas.set ?? schemas.base`) **전**에 실행된다.
+- `set`(merge 및 비-merge 모두): 필터가 보호 필드를 우회하지 못하도록 `stripUpdateFields` **전**에 실행된다.
+- `update`: 필터가 보호 필드를 우회하지 못하도록 `stripUpdateFields` **전**에 실행된다.
+
+```ts
+const User = defineModel({
+  name: 'users',
+  schemas: { base: userSchema },
+  writeFilters: [
+    (data, { mode }) => ({
+      ...data,
+      ...(typeof data.email === 'string' ? { emailLower: data.email.toLowerCase() } : {}),
+      ...(mode === 'create' ? { schemaVersion: 1 } : {}),
+    }),
   ],
 });
 ```
