@@ -4,7 +4,7 @@
 [![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-[한국어](./README.ko.md) · [API Reference](./docs/api.md) · [Architecture](./docs/architecture.md) · [Converters](./docs/converters.md) · [Adapters](./docs/adapters.md) · [Releasing](./docs/releasing.md)
+[한국어](./README.ko.md) · [API Reference](./docs/api.md) · [Architecture](./docs/architecture.md) · [Queries & Performance](./docs/queries-and-performance.md) · [Transactions & Errors](./docs/transactions-and-errors.md) · [Testing](./docs/testing.md)
 
 Type-safe Firestore models for TypeScript. Data is validated and transformed with [Standard Schema v1](https://standardschema.dev/), and the same model runs on the Firebase Admin SDK, the Web SDK, or an in-memory adapter.
 
@@ -302,14 +302,18 @@ Measured with `pnpm bench` (Vitest v5.1.2, Node.js `v26.15.0`, Apple M6 `arm64`)
 
 ## Documentation
 
-| Topic | English | 한국어 |
-| --- | --- | --- |
-| API Reference | [api.md](./docs/api.md) | [api.ko.md](./docs/api.ko.md) |
-| Architecture | [architecture.md](./docs/architecture.md) | [architecture.ko.md](./docs/architecture.ko.md) |
-| Converters | [converters.md](./docs/converters.md) | [converters.ko.md](./docs/converters.ko.md) |
-| Adapters | [adapters.md](./docs/adapters.md) | [adapters.ko.md](./docs/adapters.ko.md) |
-| Releasing | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
-| Changelog | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
+| Topic | When to read | English | 한국어 |
+| --- | --- | --- | --- |
+| API Reference | Complete API reference, constraints, throws, and FAQ | [api.md](./docs/api.md) | [api.ko.md](./docs/api.ko.md) |
+| Architecture | Layered architecture, entrypoint isolation, and data flow | [architecture.md](./docs/architecture.md) | [architecture.ko.md](./docs/architecture.ko.md) |
+| Converters | 6-mode converter pipeline, field protection, and sentinels | [converters.md](./docs/converters.md) | [converters.ko.md](./docs/converters.ko.md) |
+| Adapters | Admin, Web, Memory, and custom adapter contracts | [adapters.md](./docs/adapters.md) | [adapters.ko.md](./docs/adapters.ko.md) |
+| Schemas & Migrations | Schema design, Zod/Valibot, `Timestamp`/`deleteField`, and zero-downtime migrations | [schemas-and-migrations.md](./docs/schemas-and-migrations.md) | [schemas-and-migrations.ko.md](./docs/schemas-and-migrations.ko.md) |
+| Queries & Performance | Composite indexes, billing/RPC costs, cursor pagination, streaming, and bulk write tuning | [queries-and-performance.md](./docs/queries-and-performance.md) | [queries-and-performance.ko.md](./docs/queries-and-performance.ko.md) |
+| Transactions & Errors | Transactions, atomicity, error catalog, and soft-delete recovery | [transactions-and-errors.md](./docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](./docs/transactions-and-errors.ko.md) |
+| Testing | Memory vs Emulator verification matrix, test isolation, and benchmarking | [testing.md](./docs/testing.md) | [testing.ko.md](./docs/testing.ko.md) |
+| Releasing | Release checklist, verification, and bilingual doc policy | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
+| Changelog | Version history and release notes | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
 
 ## Development and Testing
 

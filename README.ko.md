@@ -4,7 +4,7 @@
 [![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-[English](./README.md) · [API Reference](./docs/api.ko.md) · [Architecture](./docs/architecture.ko.md) · [Converters](./docs/converters.ko.md) · [Adapters](./docs/adapters.ko.md) · [Releasing](./docs/releasing.ko.md)
+[English](./README.md) · [API 레퍼런스](./docs/api.ko.md) · [아키텍처](./docs/architecture.ko.md) · [쿼리와 성능](./docs/queries-and-performance.ko.md) · [트랜잭션과 에러](./docs/transactions-and-errors.ko.md) · [테스트](./docs/testing.ko.md)
 
 TypeScript를 위한 타입 안전 Firestore 모델 라이브러리입니다. [Standard Schema v1](https://standardschema.dev/)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Web SDK, 인메모리 어댑터에서 그대로 사용할 수 있습니다.
 
@@ -302,14 +302,18 @@ for await (const user of users.orderBy('score', 'desc').stream({ pageSize: 100 }
 
 ## 문서
 
-| 주제 | English | 한국어 |
-| --- | --- | --- |
-| API Reference | [api.md](./docs/api.md) | [api.ko.md](./docs/api.ko.md) |
-| Architecture | [architecture.md](./docs/architecture.md) | [architecture.ko.md](./docs/architecture.ko.md) |
-| Converters | [converters.md](./docs/converters.md) | [converters.ko.md](./docs/converters.ko.md) |
-| Adapters | [adapters.md](./docs/adapters.md) | [adapters.ko.md](./docs/adapters.ko.md) |
-| Releasing | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
-| Changelog | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
+| 주제 | 읽는 시점 | English | 한국어 |
+| --- | --- | --- | --- |
+| API Reference | 전체 API 레퍼런스, 제약 조건, 예외, 트러블슈팅 FAQ | [api.md](./docs/api.md) | [api.ko.md](./docs/api.ko.md) |
+| Architecture | 계층 아키텍처, 엔트리포인트 격리, 데이터 흐름 | [architecture.md](./docs/architecture.md) | [architecture.ko.md](./docs/architecture.ko.md) |
+| Converters | 6모드 컨버터 파이프라인, 필드 보호, sentinel | [converters.md](./docs/converters.md) | [converters.ko.md](./docs/converters.ko.md) |
+| Adapters | Admin, Web, Memory, 커스텀 어댑터 계약 | [adapters.md](./docs/adapters.md) | [adapters.ko.md](./docs/adapters.ko.md) |
+| Schemas & Migrations | 스키마 설계, Zod/Valibot, `Timestamp`/`deleteField`, 무중단 마이그레이션 | [schemas-and-migrations.md](./docs/schemas-and-migrations.md) | [schemas-and-migrations.ko.md](./docs/schemas-and-migrations.ko.md) |
+| Queries & Performance | 복합 색인, 과금/RPC 비용, 커서 페이지네이션, 스트리밍, 벌크 쓰기 튜닝 | [queries-and-performance.md](./docs/queries-and-performance.md) | [queries-and-performance.ko.md](./docs/queries-and-performance.ko.md) |
+| Transactions & Errors | 트랜잭션, 원자성, 에러 카탈로그, 소프트 삭제 복구 | [transactions-and-errors.md](./docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](./docs/transactions-and-errors.ko.md) |
+| Testing | Memory vs Emulator 검증 매트릭스, 테스트 격리, 벤치마킹 | [testing.md](./docs/testing.md) | [testing.ko.md](./docs/testing.ko.md) |
+| Releasing | 릴리스 체크리스트, 검증, 이중 언어 문서 정책 | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
+| Changelog | 버전 변경 이력과 릴리스 노트 | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
 
 ## 개발과 테스트
 

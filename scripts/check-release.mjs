@@ -32,7 +32,17 @@ for (const file of ['CHANGELOG.md', 'CHANGELOG.ko.md']) {
 const documents = [
   'README',
   'CHANGELOG',
-  ...['architecture', 'api', 'converters', 'adapters', 'releasing'].map(name => `docs/${name}`),
+  ...[
+    'architecture',
+    'api',
+    'converters',
+    'adapters',
+    'schemas-and-migrations',
+    'queries-and-performance',
+    'transactions-and-errors',
+    'testing',
+    'releasing',
+  ].map(name => `docs/${name}`),
 ];
 for (const document of documents) {
   for (const file of [`${document}.md`, `${document}.ko.md`]) {
