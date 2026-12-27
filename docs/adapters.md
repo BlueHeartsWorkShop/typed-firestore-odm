@@ -11,7 +11,7 @@ For servers, Cloud Functions and scripts. Bypasses Security Rules.
 ```ts
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { createAdminAdapter } from 'typed-firestore-odm/admin';
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 
 initializeApp();
 const adapter = createAdminAdapter(getFirestore());
@@ -24,7 +24,7 @@ For browsers and other client apps. Subject to Security Rules.
 ```ts
 import { initializeApp } from 'firebase/app';
 import { getFirestore } from 'firebase/firestore';
-import { createWebAdapter } from 'typed-firestore-odm/web';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
 
 const app = initializeApp(firebaseConfig);
 const adapter = createWebAdapter(getFirestore(app));
@@ -32,10 +32,10 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ## Memory
 
-For unit tests; no emulator or network. Import it from the `typed-firestore-odm/memory` subpath. The root `typed-firestore-odm` export remains available for compatibility.
+For unit tests; no emulator or network. Import it from the `@blueheartsworkshop/typed-firestore-odm/memory` subpath. The root `typed-firestore-odm` export remains available for compatibility.
 
 ```ts
-import { createMemoryAdapter } from 'typed-firestore-odm/memory';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';
 import { beforeEach, expect, it } from 'vitest';
 import { User } from './models';
 
@@ -141,7 +141,7 @@ Contract checklist:
 A common case is wrapping an existing adapter:
 
 ```ts
-import type { FirestoreAdapter } from 'typed-firestore-odm';
+import type { FirestoreAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 
 export function withWriteLog(inner: FirestoreAdapter): FirestoreAdapter {
   return {

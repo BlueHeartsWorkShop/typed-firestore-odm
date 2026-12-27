@@ -425,7 +425,7 @@ describe('collection and archive references', () => {
   });
 
   it('resolves the public ./memory subpath to the standalone ESM adapter', () => {
-    expect(import.meta.resolve('typed-firestore-odm/memory')).toBe(
+    expect(import.meta.resolve('@blueheartsworkshop/typed-firestore-odm/memory')).toBe(
       new URL('../../dist/adapters/memory.mjs', import.meta.url).href,
     );
   });

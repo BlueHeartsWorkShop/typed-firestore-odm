@@ -53,8 +53,8 @@
 
 ```ts
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createMemoryAdapter } from 'typed-firestore-odm';
-import type { MemoryAdapter } from 'typed-firestore-odm';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+import type { MemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 import { User } from './models';
 
 describe('User service', () => {
@@ -79,7 +79,7 @@ describe('User service', () => {
 
 ```ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createMemoryAdapter } from 'typed-firestore-odm';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 import { Order } from './models';
 
 describe('deterministic timestamps and IDs', () => {
@@ -110,7 +110,7 @@ describe('deterministic timestamps and IDs', () => {
 
 ```ts
 import { expect, it } from 'vitest';
-import { createMemoryAdapter, SchemaValidationError } from 'typed-firestore-odm';
+import { createMemoryAdapter, SchemaValidationError } from '@blueheartsworkshop/typed-firestore-odm';
 import { User } from './models';
 
 it('throws SchemaValidationError with structured issues on corrupt stored data', async () => {
@@ -135,7 +135,7 @@ it('throws SchemaValidationError with structured issues on corrupt stored data',
 ```ts
 import { expect, it } from 'vitest';
 import { z } from 'zod/v4';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const User = defineModel({
   name: 'users',
@@ -178,7 +178,7 @@ it('upgrades legacy v1 documents lazily on read without mutating storage', async
 
 ```ts
 import { expect, it } from 'vitest';
-import { createMemoryAdapter, DocumentNotFoundError, transaction } from 'typed-firestore-odm';
+import { createMemoryAdapter, DocumentNotFoundError, transaction } from '@blueheartsworkshop/typed-firestore-odm';
 import { User } from './models';
 
 it('archives, restores, and purges documents atomically', async () => {

@@ -21,7 +21,7 @@
 - `TypedQuery`, `Collection`, `CollectionGroup`에 필드 프로젝션 `select(...fields)` 추가 (명시하지 않으면 `validate` 기본값 `false`).
 - `TypedQuery`, `Collection`, `CollectionGroup`에 커서 기반 페이지네이션(`paginate`)과 비동기 스트림(`stream`) 추가.
 - `ConverterPipeline` 핫패스와 인메모리 `Collection` I/O를 측정하는 Vitest v5 벤치마크 스위트(`pnpm bench`) 추가.
-- `typed-firestore-odm/memory` 서브패스 export 추가(루트 export는 유지).
+- `@blueheartsworkshop/typed-firestore-odm/memory` 서브패스 export 추가(루트 export는 유지).
 
 ### Security
 
@@ -54,8 +54,8 @@
 - 트랜잭션 기반 보관·복원과 영구 삭제(`purge`)를 지원하는 `ArchiveCollection` 소프트 삭제.
 - `runTypedTransaction`과 `createTypedBatch`.
 - `WithFieldValue` 타입을 지원하는 SDK 독립 필드 값(`serverTimestamp`, `increment`, `arrayUnion`, `arrayRemove`, `deleteField`).
-- 어댑터: Firebase Admin SDK(`typed-firestore-odm/admin`), Firebase Web SDK(`typed-firestore-odm/web`), 인메모리.
-- Zod 헬퍼(`typed-firestore-odm/zod`).
+- 어댑터: Firebase Admin SDK(`@blueheartsworkshop/typed-firestore-odm/admin`), Firebase Web SDK(`@blueheartsworkshop/typed-firestore-odm/web`), 인메모리.
+- Zod 헬퍼(`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
 [Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...HEAD

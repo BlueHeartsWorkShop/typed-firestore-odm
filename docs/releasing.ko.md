@@ -71,6 +71,15 @@ npm pack --dry-run
 
 패키지에는 `dist`, `README.md`, `LICENSE`가 배포된다(`package.json`의 `files` 필드).
 
+## GitHub Actions 릴리스 워크플로우
+
+GitHub Actions 워크플로우 (`/.github/workflows/release.yml`)는 수동으로 실행하는 릴리스 워크플로우입니다. **Actions** 탭에서 `publish` 입력값(기본 `false`)와 함께 워크를 디스패치합니다:
+
+- **`publish = false`** (드라이 런): 빌드 검증, 타입 체크, 빌드 및 모든 테스트를 수행한 뒤 드라이 런 publish을 진행합니다. 태그나 GitHub Release는 생성되지 않습니다.
+- **`publish = true`**: 풀 릴리스. 검증이 성공하면 npm에 프로벤런스와 함께 게시하고, 태그 `v$VERSION`을 생성(이미 존재하면 건너뜀), 그리고 생성된 노트로 GitHub Release를 생성합니다.
+
+워크플로우는 `github.ref == 'refs/heads/main'`을 강제하며, 게시를 위해 `NPM_TOKEN` 시크릿이 필요합니다. `.github/workflows/release.yml` 전체 정의는 해당 파일을 참조하세요.
+
 ## 배포
 
 ```sh

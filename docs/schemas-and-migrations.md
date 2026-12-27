@@ -51,8 +51,8 @@ A single `base` schema rarely matches both reads and writes in Firestore:
 
 ```ts
 import { z } from 'zod';
-import { defineModel } from 'typed-firestore-odm';
-import { createModelSchemas, dateOrTimestampSchema, timestampSchema } from 'typed-firestore-odm/zod';
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { createModelSchemas, dateOrTimestampSchema, timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const userBase = z.object({
   email: z.string().email(),
@@ -98,9 +98,9 @@ export const User = defineModel({
 
 ## 2. Choosing Zod v4 vs Valibot
 
-`typed-firestore-odm` depends only on `@standard-schema/spec`. Zod (`typed-firestore-odm/zod`) is an optional peer dependency (`>=3.24.0 || >=4.0.0`).
+`typed-firestore-odm` depends only on `@standard-schema/spec`. Zod (`@blueheartsworkshop/typed-firestore-odm/zod`) is an optional peer dependency (`>=3.24.0 || >=4.0.0`).
 
-| Criterion | Zod v4 (`typed-firestore-odm/zod`) | Valibot (`valibot` v1+) |
+| Criterion | Zod v4 (`@blueheartsworkshop/typed-firestore-odm/zod`) | Valibot (`valibot` v1+) |
 | --- | --- | --- |
 | Built-in ODM helpers | `timestampSchema()`, `dateOrTimestampSchema()`, `fieldValueSchema()`, `withFieldValueSchema()`, `createModelSchemas()` | Define thin helpers using `v.custom(isTimestampLike)` and `v.union(...)` |
 | Client bundle impact | Larger (method-chaining API retains more schema logic) | Significantly smaller (tree-shakeable functional `v.pipe(...)` API) |
@@ -120,7 +120,7 @@ import {
   isTimestampLike,
   type FieldValueSentinel,
   type TimestampLike,
-} from 'typed-firestore-odm';
+} from '@blueheartsworkshop/typed-firestore-odm';
 
 const timestampSchema = () =>
   v.custom<TimestampLike>(isTimestampLike, 'Expected a Firestore Timestamp');
@@ -159,7 +159,7 @@ export const Order = defineModel({
 ```
 
 > [!TIP]
-> Avoid importing `typed-firestore-odm/zod` in a Valibot-only web bundle. Keep the root import (`typed-firestore-odm`) separate from `./zod` so bundlers never pull Zod into client chunks.
+> Avoid importing `@blueheartsworkshop/typed-firestore-odm/zod` in a Valibot-only web bundle. Keep the root import (`typed-firestore-odm`) separate from `./zod` so bundlers never pull Zod into client chunks.
 
 ---
 
@@ -200,7 +200,7 @@ This contract matches Admin `Timestamp`, Web `Timestamp`, and `MemoryTimestamp` 
 > **Critical test pitfall:** `createMemoryAdapter()` stores a written `Date` as a `Date`, whereas real Firestore SDKs return a `Timestamp`.
 > If your `get` schema uses `timestampSchema()` on a field you wrote as `new Date()`, unit tests on `MemoryAdapter` will **fail validation** unless you either:
 > - write `adapter.nowTimestamp()` (returns `MemoryTimestamp` in tests, SDK `Timestamp` in prod), OR
-> - use `dateOrTimestampSchema()` (from `typed-firestore-odm/zod`), OR
+> - use `dateOrTimestampSchema()` (from `@blueheartsworkshop/typed-firestore-odm/zod`), OR
 > - normalize to `Date` (or `TimestampLike`) inside a `readFilter`.
 
 ### Recommended date rules
@@ -211,7 +211,7 @@ This contract matches Admin `Timestamp`, Web `Timestamp`, and `MemoryTimestamp` 
    - In `get`: prefer `dateOrTimestampSchema()` + convert with a shared helper (`toDate(value)`), or normalize inside a `readFilter` so app code always receives a consistent type:
 
 ```ts
-import { isTimestampLike, type DateLike } from 'typed-firestore-odm';
+import { isTimestampLike, type DateLike } from '@blueheartsworkshop/typed-firestore-odm';
 
 export const toDate = (value: DateLike): Date =>
   isTimestampLike(value) ? value.toDate() : value;
@@ -352,8 +352,8 @@ Never mutate legacy data blindly in place without a version discriminant. Chain 
 
 ```ts
 import { z } from 'zod';
-import { defineModel } from 'typed-firestore-odm';
-import { timestampSchema } from 'typed-firestore-odm/zod';
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 // Current v3 shape:
 // - v1 had: { name: string, active: boolean }
@@ -425,7 +425,7 @@ export const Profile = defineModel({
 Use `stream()` with `{ validate: false }` (or `getRaw()` via pagination) so corrupted documents do not abort the entire migration scan, and write in chunks with `bulkUpdate()` and `deleteField()` to remove deprecated keys.
 
 ```ts
-import { deleteField, type FirestoreAdapter } from 'typed-firestore-odm';
+import { deleteField, type FirestoreAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 import { Profile } from './models';
 
 export async function backfillProfilesToV3(
@@ -560,7 +560,7 @@ Before shipping a new or modified model:
 - [ ] **No structural transforms** on objects/arrays containing `FieldValue` sentinels.
 - [ ] **Plain object output:** Schema root always evaluates to a plain object (never array/primitive/class).
 - [ ] **Synchronous validation:** Schemas contain no `async` refinements (`safeValidateSchema` throws on Promises).
-- [ ] **No Zod leaked to Valibot bundles:** Valibot-only frontends do not import `typed-firestore-odm/zod`.
+- [ ] **No Zod leaked to Valibot bundles:** Valibot-only frontends do not import `@blueheartsworkshop/typed-firestore-odm/zod`.
 - [ ] **Evolution ready:** Documents carry `schemaVersion`, and `readFilters` steps are pure and idempotent.
 - [ ] **Corrupt-doc escape hatch:** Repair/audit scripts use `getRaw()` or `{ validate: false }`.
 

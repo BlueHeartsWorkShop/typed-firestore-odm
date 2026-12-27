@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Really publish to npm (off = dry run)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Read package metadata
+        run: |
+          echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          echo "PKG_NAME=$(node -p "require('./package.json').name")" >> "$GITHUB_ENV"
+
+      - name: Verify
+        run: |
+          pnpm typecheck
+          pnpm build
+          pnpm check:release
+          pnpm test
+          pnpm test:emulator:exec
+
+      - name: Smoke test built entrypoints
+        run: |
+          node --input-type=module -e "await import('./dist/index.mjs'); await import('./dist/adapters/memory.mjs');"
+          node -e "require('./dist/index.cjs')"
+
+      - name: ${{ inputs.publish && 'Publish to npm' || 'Publish to npm (dry run)' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          flags='--access public --no-git-checks'
+          if [[ "$VERSION" == *-* ]]; then
+            flags="$flags --tag next"
+          fi
+
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::NPM_TOKEN secret is not set"
+            exit 1
+          fi
+
+          if [ "$PUBLISH" = "true" ]; then
+            if npm view "${PKG_NAME}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${PKG_NAME}@${VERSION} is already published; skipping."
+            else
+              pnpm publish $flags --provenance
+            fi
+          else
+            pnpm publish $flags --dry-run
+          fi
+
+      - name: Tag and GitHub release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+            echo "Tag v$VERSION already exists; skipping tag creation."
+            exit 0
+          fi
+
+          prerelease=""
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease="--prerelease"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          gh release create "v$VERSION" --title "v$VERSION" --generate-notes $prerelease

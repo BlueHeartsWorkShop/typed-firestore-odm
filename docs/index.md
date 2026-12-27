@@ -52,15 +52,15 @@ features:
 ## Quick Start
 
 ```sh
-pnpm add typed-firestore-odm zod
+pnpm add @blueheartsworkshop/typed-firestore-odm zod
 pnpm add firebase-admin   # server
 pnpm add firebase         # web client
 ```
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel, increment } from 'typed-firestore-odm';
-import { timestampSchema } from 'typed-firestore-odm/zod';
+import { createMemoryAdapter, defineModel, increment } from '@blueheartsworkshop/typed-firestore-odm';
+import { timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const userSchema = z.object({
   name: z.string().trim().min(1),

@@ -61,10 +61,10 @@ The core passes plain data containing ODM sentinels to the adapter. The adapter 
 | Import | Contents | Imports at runtime |
 | --- | --- | --- |
 | `typed-firestore-odm` | Core, types, schema helpers, converters, adapter **types**, memory adapter | No Firebase SDK, no Zod |
-| `typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin/firestore` |
-| `typed-firestore-odm/web` | `createWebAdapter` | `firebase/firestore` |
-| `typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryTimestamp` (also exported from the root) | No Firebase SDK, no Zod |
-| `typed-firestore-odm/zod` | Zod schema helpers | `zod` |
+| `@blueheartsworkshop/typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin/firestore` |
+| `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase/firestore` |
+| `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryTimestamp` (also exported from the root) | No Firebase SDK, no Zod |
+| `@blueheartsworkshop/typed-firestore-odm/zod` | Zod schema helpers | `zod` |
 
 - `firebase-admin`, `firebase` and `zod` are optional peer dependencies. Install only what you import.
 - The root entrypoint does **not** re-export `createAdminAdapter` or `createWebAdapter`. A browser bundle therefore cannot pull in the Admin SDK through the root import.

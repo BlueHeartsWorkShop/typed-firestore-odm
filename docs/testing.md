@@ -53,8 +53,8 @@ Create a fresh adapter per test or clear it in `beforeEach`. `adapter.dump()` re
 
 ```ts
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createMemoryAdapter } from 'typed-firestore-odm';
-import type { MemoryAdapter } from 'typed-firestore-odm';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+import type { MemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 import { User } from './models';
 
 describe('User service', () => {
@@ -79,7 +79,7 @@ describe('User service', () => {
 
 ```ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createMemoryAdapter } from 'typed-firestore-odm';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 import { Order } from './models';
 
 describe('deterministic timestamps and IDs', () => {
@@ -110,7 +110,7 @@ Seed corrupted or legacy documents directly via `adapter.setDocument()` to bypas
 
 ```ts
 import { expect, it } from 'vitest';
-import { createMemoryAdapter, SchemaValidationError } from 'typed-firestore-odm';
+import { createMemoryAdapter, SchemaValidationError } from '@blueheartsworkshop/typed-firestore-odm';
 import { User } from './models';
 
 it('throws SchemaValidationError with structured issues on corrupt stored data', async () => {
@@ -135,7 +135,7 @@ Seed the old schema shape directly through the adapter, verify `get()` returns t
 ```ts
 import { expect, it } from 'vitest';
 import { z } from 'zod/v4';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const User = defineModel({
   name: 'users',
@@ -178,7 +178,7 @@ it('upgrades legacy v1 documents lazily on read without mutating storage', async
 
 ```ts
 import { expect, it } from 'vitest';
-import { createMemoryAdapter, DocumentNotFoundError, transaction } from 'typed-firestore-odm';
+import { createMemoryAdapter, DocumentNotFoundError, transaction } from '@blueheartsworkshop/typed-firestore-odm';
 import { User } from './models';
 
 it('archives, restores, and purges documents atomically', async () => {

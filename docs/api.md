@@ -11,9 +11,9 @@ Related manuals: [Architecture](./architecture.md) · [Converters](./converters.
 - [`typed-firestore-odm`](#typed-firestore-odm)
   - [`defineModel`](#definemodel) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
   - [Transactions and batches](#transactions-and-batches) · [Converter pipeline](#converter-pipeline) · [Standard Schema helpers](#standard-schema-helpers) · [FieldValue sentinels](#fieldvalue-sentinels) · [Type utilities](#type-utilities) · [Path utilities](#path-utilities) · [Memory adapter](#memory-adapter) · [Adapter types](#adapter-types)
-- [`typed-firestore-odm/admin`](#typed-firestore-odmadmin)
-- [`typed-firestore-odm/web`](#typed-firestore-odmweb)
-- [`typed-firestore-odm/zod`](#typed-firestore-odmzod)
+- [`@blueheartsworkshop/typed-firestore-odm/admin`](#typed-firestore-odmadmin)
+- [`@blueheartsworkshop/typed-firestore-odm/web`](#typed-firestore-odmweb)
+- [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod)
 - [Troubleshooting FAQ](#troubleshooting-faq)
 
 Signatures are abbreviated for readability. In them, `M` is a model type and `Data` is `Record<string, unknown>`.
@@ -73,8 +73,8 @@ Pure in-memory construction. **0 Firestore RPCs.**
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
-import { timestampSchema } from 'typed-firestore-odm/zod';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const userFields = z.object({ name: z.string().min(1), age: z.number() });
 
@@ -190,7 +190,7 @@ interface Database<TModels extends Record<string, AnyModel>> {
 Pure in-memory construction. **0 Firestore RPCs.**
 
 ```ts
-import { createDatabase, createMemoryAdapter } from 'typed-firestore-odm';
+import { createDatabase, createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 
 const db = createDatabase(createMemoryAdapter(), { users: User, posts: Post });
 await db.collections.users.create({ name: 'Ada', age: 36 }, 'ada');
@@ -650,7 +650,7 @@ Other exported types: `AnyModel`, `ModelOptions`, `ModelExtendOptions`, `BoundMo
 ### Memory adapter
 
 ```ts
-// import { createMemoryAdapter } from 'typed-firestore-odm/memory';  // or from 'typed-firestore-odm'
+// import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';  // or from '@blueheartsworkshop/typed-firestore-odm'
 function createMemoryAdapter(): MemoryAdapter;
 
 interface MemoryAdapter extends FirestoreAdapter {
@@ -689,11 +689,11 @@ Type-only exports: `FirestoreAdapter` (alias `Adapter`), `AdapterTransaction`, `
 
 ---
 
-## `typed-firestore-odm/admin`
+## `@blueheartsworkshop/typed-firestore-odm/admin`
 
 ```ts
 import { getFirestore } from 'firebase-admin/firestore';
-import { createAdminAdapter } from 'typed-firestore-odm/admin';
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 
 const adapter = createAdminAdapter(getFirestore());
 ```
@@ -704,11 +704,11 @@ const adapter = createAdminAdapter(getFirestore());
 
 ---
 
-## `typed-firestore-odm/web`
+## `@blueheartsworkshop/typed-firestore-odm/web`
 
 ```ts
 import { getFirestore } from 'firebase/firestore';
-import { createWebAdapter } from 'typed-firestore-odm/web';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
 
 const adapter = createWebAdapter(getFirestore(app));
 ```
@@ -722,7 +722,7 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ---
 
-## `typed-firestore-odm/zod`
+## `@blueheartsworkshop/typed-firestore-odm/zod`
 
 Requires peer dependency `zod >= 3.24.0 || >= 4.0.0`.
 
@@ -736,7 +736,7 @@ Requires peer dependency `zod >= 3.24.0 || >= 4.0.0`.
 
 ```ts
 import { z } from 'zod';
-import { createModelSchemas, dateOrTimestampSchema, timestampSchema } from 'typed-firestore-odm/zod';
+import { createModelSchemas, dateOrTimestampSchema, timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const base = z.object({ title: z.string(), publishedAt: dateOrTimestampSchema().optional() });
 

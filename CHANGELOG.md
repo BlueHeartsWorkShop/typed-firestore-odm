@@ -21,7 +21,7 @@ All notable changes to this project are documented in this file. The format is b
 - Field projection with `select(...fields)` on `TypedQuery`, `Collection`, and `CollectionGroup` (defaults `validate` to `false` unless explicitly overridden).
 - Cursor-based pagination (`paginate`) and async iteration (`stream`) on `TypedQuery`, `Collection`, and `CollectionGroup`.
 - Vitest v5 benchmark suite (`pnpm bench`) covering `ConverterPipeline` hot paths and in-memory `Collection` I/O operations.
-- `typed-firestore-odm/memory` subpath export (the root export remains).
+- `@blueheartsworkshop/typed-firestore-odm/memory` subpath export (the root export remains).
 
 ### Security
 
@@ -54,8 +54,8 @@ Initial clean-room release.
 - `ArchiveCollection` soft delete with transactional archive and restore, and permanent `purge`.
 - `runTypedTransaction` and `createTypedBatch`.
 - SDK-independent field values (`serverTimestamp`, `increment`, `arrayUnion`, `arrayRemove`, `deleteField`) with `WithFieldValue` typing.
-- Adapters: Firebase Admin SDK (`typed-firestore-odm/admin`), Firebase Web SDK (`typed-firestore-odm/web`), and in-memory.
-- Zod helpers (`typed-firestore-odm/zod`).
+- Adapters: Firebase Admin SDK (`@blueheartsworkshop/typed-firestore-odm/admin`), Firebase Web SDK (`@blueheartsworkshop/typed-firestore-odm/web`), and in-memory.
+- Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
 [Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...HEAD

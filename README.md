@@ -1,6 +1,6 @@
 # typed-firestore-odm
 
-[![npm version](https://img.shields.io/npm/v/typed-firestore-odm.svg)](https://www.npmjs.com/package/typed-firestore-odm)
+[![npm version](https://img.shields.io/npm/v/@blueheartsworkshop/typed-firestore-odm.svg)](https://www.npmjs.com/package/@blueheartsworkshop/typed-firestore-odm)
 [![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-blue.svg)](https://blueheartsworkshop.github.io/typed-firestore-odm/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6.svg)](https://www.typescriptlang.org/)
@@ -16,10 +16,10 @@ Type-safe Firestore ODM for TypeScript. Validate and transform documents with [S
 | Import | Contents | Needs |
 | --- | --- | --- |
 | `typed-firestore-odm` | Models, collections, documents, queries, transactions, converters, field values, schema utilities, memory adapter | No peer dependency |
-| `typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin` >= 12 |
-| `typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
-| `typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | No peer dependency |
-| `typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
+| `@blueheartsworkshop/typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin` >= 12 |
+| `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
+| `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | No peer dependency |
+| `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
 
 The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, or `zod`. All three are optional peer dependencies, so you install only what you use. The only runtime dependency is `@standard-schema/spec`.
 
@@ -37,7 +37,7 @@ The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, 
 ## Install
 
 ```sh
-pnpm add typed-firestore-odm zod
+pnpm add @blueheartsworkshop/typed-firestore-odm zod
 pnpm add firebase-admin   # server
 pnpm add firebase         # web client
 ```
@@ -48,8 +48,8 @@ Requires Node.js 20 or later. Both ESM and CommonJS builds are shipped.
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel, increment } from 'typed-firestore-odm';
-import { timestampSchema } from 'typed-firestore-odm/zod';
+import { createMemoryAdapter, defineModel, increment } from '@blueheartsworkshop/typed-firestore-odm';
+import { timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const userSchema = z.object({
   name: z.string().trim().min(1),
@@ -87,7 +87,7 @@ Only the adapter changes; models stay the same.
 // Server
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { createAdminAdapter } from 'typed-firestore-odm/admin';
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 
 initializeApp();
 const adapter = createAdminAdapter(getFirestore());
@@ -97,7 +97,7 @@ const adapter = createAdminAdapter(getFirestore());
 // Web client
 import { initializeApp } from 'firebase/app';
 import { getFirestore } from 'firebase/firestore';
-import { createWebAdapter } from 'typed-firestore-odm/web';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
 
 const app = initializeApp({ projectId: 'your-project-id' /* ...your Firebase config */ });
 const adapter = createWebAdapter(getFirestore(app));
@@ -105,7 +105,7 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ```ts
 // Tests and local development
-import { createMemoryAdapter } from 'typed-firestore-odm';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 
 const adapter = createMemoryAdapter();
 ```
@@ -124,7 +124,7 @@ Pass Standard Schema objects directly, with no wrapper or plugin.
 
 ```ts
 import * as v from 'valibot';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const tagSchema = v.object({ label: v.pipe(v.string(), v.trim(), v.nonEmpty()) });
 
@@ -145,7 +145,7 @@ const data = await tag.get(); // { id, label: 'oss' } | undefined
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const postSchema = z.object({ title: z.string(), rank: z.number() });
 
@@ -176,7 +176,7 @@ The collection ID is the child model's `name`. On a real Firestore, filtered or 
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const Note = defineModel({
   name: 'notes',
@@ -211,7 +211,7 @@ import {
   defineModel,
   increment,
   runTypedTransaction,
-} from 'typed-firestore-odm';
+} from '@blueheartsworkshop/typed-firestore-odm';
 
 const Account = defineModel({
   name: 'accounts',
@@ -242,7 +242,7 @@ Every document in a transaction or batch must use the same adapter instance.
 
 ```ts
 import { z } from 'zod';
-import { createDatabase, createMemoryAdapter, defineModel, increment } from 'typed-firestore-odm';
+import { createDatabase, createMemoryAdapter, defineModel, increment } from '@blueheartsworkshop/typed-firestore-odm';
 
 const baseUser = defineModel({
   name: 'users',

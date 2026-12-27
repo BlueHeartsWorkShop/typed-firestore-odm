@@ -51,8 +51,8 @@ Firestore에서 단일 `base` 스키마가 읽기와 쓰기 양쪽에 모두 맞
 
 ```ts
 import { z } from 'zod';
-import { defineModel } from 'typed-firestore-odm';
-import { createModelSchemas, dateOrTimestampSchema, timestampSchema } from 'typed-firestore-odm/zod';
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { createModelSchemas, dateOrTimestampSchema, timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const userBase = z.object({
   email: z.string().email(),
@@ -98,9 +98,9 @@ export const User = defineModel({
 
 ## 2. Zod v4 vs Valibot 선택 기준
 
-`typed-firestore-odm`의 런타임 의존성은 `@standard-schema/spec`뿐이다. Zod(`typed-firestore-odm/zod`)는 선택적 peer dependency(`>=3.24.0 || >=4.0.0`)다.
+`typed-firestore-odm`의 런타임 의존성은 `@standard-schema/spec`뿐이다. Zod(`@blueheartsworkshop/typed-firestore-odm/zod`)는 선택적 peer dependency(`>=3.24.0 || >=4.0.0`)다.
 
-| 기준 | Zod v4 (`typed-firestore-odm/zod`) | Valibot (`valibot` v1+) |
+| 기준 | Zod v4 (`@blueheartsworkshop/typed-firestore-odm/zod`) | Valibot (`valibot` v1+) |
 | --- | --- | --- |
 | 내장 ODM 헬퍼 | `timestampSchema()`, `dateOrTimestampSchema()`, `fieldValueSchema()`, `withFieldValueSchema()`, `createModelSchemas()` | `v.custom(isTimestampLike)`, `v.union(...)`으로 얇은 헬퍼 작성 |
 | 클라이언트 번들 크기 | 상대적으로 큼(메서드 체이닝 API 특성) | 매우 작음(함수형 `v.pipe(...)` 트리 셰이킹 우수) |
@@ -120,7 +120,7 @@ import {
   isTimestampLike,
   type FieldValueSentinel,
   type TimestampLike,
-} from 'typed-firestore-odm';
+} from '@blueheartsworkshop/typed-firestore-odm';
 
 const timestampSchema = () =>
   v.custom<TimestampLike>(isTimestampLike, 'Expected a Firestore Timestamp');
@@ -159,7 +159,7 @@ export const Order = defineModel({
 ```
 
 > [!TIP]
-> Valibot 전용 웹 번들에서는 `typed-firestore-odm/zod`를 import하지 말라. 루트(`typed-firestore-odm`)와 `./zod`를 분리 유지해야 번들러가 클라이언트 청크에 Zod를 끌어오지 않는다.
+> Valibot 전용 웹 번들에서는 `@blueheartsworkshop/typed-firestore-odm/zod`를 import하지 말라. 루트(`typed-firestore-odm`)와 `./zod`를 분리 유지해야 번들러가 클라이언트 청크에 Zod를 끌어오지 않는다.
 
 ---
 
@@ -200,7 +200,7 @@ export type DateLike = Date | TimestampLike;
 > **테스트 시 주의할 함정:** `createMemoryAdapter()`는 `Date`로 쓴 값을 그대로 `Date`로 돌려주지만, 실제 Firestore SDK는 `Timestamp`를 돌려준다.
 > `get` 스키마가 `timestampSchema()`를 요구하는 필드에 `new Date()`를 쓰면 `MemoryAdapter` 단위 테스트가 **검증 실패**한다. 다음 중 하나를 선택한다.
 > - `adapter.nowTimestamp()`로 쓰기(테스트에서는 `MemoryTimestamp`, 프로덕션에서는 SDK `Timestamp` 반환)
-> - `dateOrTimestampSchema()`(`typed-firestore-odm/zod`) 사용
+> - `dateOrTimestampSchema()`(`@blueheartsworkshop/typed-firestore-odm/zod`) 사용
 > - `readFilter`에서 `Date`(또는 `TimestampLike`)로 일괄 정규화
 
 ### 권장 날짜 처리 규칙
@@ -211,7 +211,7 @@ export type DateLike = Date | TimestampLike;
    - `get`: `dateOrTimestampSchema()`를 사용하고 공용 헬퍼로 변환하거나, `readFilter`에서 일관된 타입으로 정규화한다.
 
 ```ts
-import { isTimestampLike, type DateLike } from 'typed-firestore-odm';
+import { isTimestampLike, type DateLike } from '@blueheartsworkshop/typed-firestore-odm';
 
 export const toDate = (value: DateLike): Date =>
   isTimestampLike(value) ? value.toDate() : value;
@@ -352,8 +352,8 @@ Firestore는 스키마리스이므로 배포 중 구버전과 신버전 문서�
 
 ```ts
 import { z } from 'zod';
-import { defineModel } from 'typed-firestore-odm';
-import { timestampSchema } from 'typed-firestore-odm/zod';
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 // 현재 v3 형태:
 // - v1: { name: string, active: boolean }
@@ -425,7 +425,7 @@ export const Profile = defineModel({
 손상 문서 하나가 전체 스캔을 멈추지 않도록 `{ validate: false }`(또는 `getRaw()`)로 순회하고, 폐기된 키는 `bulkUpdate()`와 `deleteField()`로 제거한다.
 
 ```ts
-import { deleteField, type FirestoreAdapter } from 'typed-firestore-odm';
+import { deleteField, type FirestoreAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 import { Profile } from './models';
 
 export async function backfillProfilesToV3(
@@ -559,7 +559,7 @@ if (batch.length > 0) {
 - [ ] **구조적 transform 금지:** `FieldValue` sentinel이 포함될 수 있는 객체·배열의 키 이름/인덱스를 바꾸는 transform을 쓰지 않는다.
 - [ ] **일반 객체 출력:** 스키마 루트 출력은 항상 일반 객체다(배열·원시값·클래스 금지).
 - [ ] **동기 검증 보장:** 스키마에 `async` refinement가 없다(`safeValidateSchema`가 Promise에서 예외를 던짐).
-- [ ] **Valibot 번들 오염 방지:** Valibot 전용 프론트엔드는 `typed-firestore-odm/zod`를 import하지 않는다.
+- [ ] **Valibot 번들 오염 방지:** Valibot 전용 프론트엔드는 `@blueheartsworkshop/typed-firestore-odm/zod`를 import하지 않는다.
 - [ ] **진화 대비:** 문서에 `schemaVersion`이 있으며 모든 `readFilters` 단계가 순수하고 멱등하다.
 - [ ] **손상 문서 복구 경로:** 감사·복구 스크립트는 `getRaw()` 또는 `{ validate: false }`를 사용한다.
 

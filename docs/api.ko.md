@@ -11,9 +11,9 @@ entrypoint별로 정리했다. 각 섹션은 시그니처, 파라미터 제약 �
 - [`typed-firestore-odm`](#typed-firestore-odm)
   - [`defineModel`](#definemodel) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
   - [트랜잭션과 배치](#트랜잭션과-배치) · [컨버터 파이프라인](#컨버터-파이프라인) · [Standard Schema 헬퍼](#standard-schema-헬퍼) · [FieldValue sentinel](#fieldvalue-sentinel) · [타입 유틸리티](#타입-유틸리티) · [경로 유틸리티](#경로-유틸리티) · [Memory adapter](#memory-adapter) · [Adapter 타입](#adapter-타입)
-- [`typed-firestore-odm/admin`](#typed-firestore-odmadmin)
-- [`typed-firestore-odm/web`](#typed-firestore-odmweb)
-- [`typed-firestore-odm/zod`](#typed-firestore-odmzod)
+- [`@blueheartsworkshop/typed-firestore-odm/admin`](#typed-firestore-odmadmin)
+- [`@blueheartsworkshop/typed-firestore-odm/web`](#typed-firestore-odmweb)
+- [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod)
 - [트러블슈팅 FAQ](#트러블슈팅-faq)
 
 읽기 쉽도록 시그니처는 줄여 썼다. 여기서 `M`은 모델 타입, `Data`는 `Record<string, unknown>`이다.
@@ -73,8 +73,8 @@ function defineModel<
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
-import { timestampSchema } from 'typed-firestore-odm/zod';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const userFields = z.object({ name: z.string().min(1), age: z.number() });
 
@@ -190,7 +190,7 @@ interface Database<TModels extends Record<string, AnyModel>> {
 순수 인메모리 구성이며 **Firestore RPC 0회**다.
 
 ```ts
-import { createDatabase, createMemoryAdapter } from 'typed-firestore-odm';
+import { createDatabase, createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 
 const db = createDatabase(createMemoryAdapter(), { users: User, posts: Post });
 await db.collections.users.create({ name: 'Ada', age: 36 }, 'ada');
@@ -650,7 +650,7 @@ const pipeline: ConverterPipeline; // default options, no schemas
 ### Memory adapter
 
 ```ts
-// import { createMemoryAdapter } from 'typed-firestore-odm/memory';  // 또는 'typed-firestore-odm'
+// import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';  // 또는 '@blueheartsworkshop/typed-firestore-odm'
 function createMemoryAdapter(): MemoryAdapter;
 
 interface MemoryAdapter extends FirestoreAdapter {
@@ -689,11 +689,11 @@ class MemoryTimestamp implements TimestampLike {
 
 ---
 
-## `typed-firestore-odm/admin`
+## `@blueheartsworkshop/typed-firestore-odm/admin`
 
 ```ts
 import { getFirestore } from 'firebase-admin/firestore';
-import { createAdminAdapter } from 'typed-firestore-odm/admin';
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 
 const adapter = createAdminAdapter(getFirestore());
 ```
@@ -704,11 +704,11 @@ const adapter = createAdminAdapter(getFirestore());
 
 ---
 
-## `typed-firestore-odm/web`
+## `@blueheartsworkshop/typed-firestore-odm/web`
 
 ```ts
 import { getFirestore } from 'firebase/firestore';
-import { createWebAdapter } from 'typed-firestore-odm/web';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
 
 const adapter = createWebAdapter(getFirestore(app));
 ```
@@ -722,7 +722,7 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ---
 
-## `typed-firestore-odm/zod`
+## `@blueheartsworkshop/typed-firestore-odm/zod`
 
 peer dependency `zod >= 3.24.0 || >= 4.0.0` 필요.
 
@@ -736,7 +736,7 @@ peer dependency `zod >= 3.24.0 || >= 4.0.0` 필요.
 
 ```ts
 import { z } from 'zod';
-import { createModelSchemas, dateOrTimestampSchema, timestampSchema } from 'typed-firestore-odm/zod';
+import { createModelSchemas, dateOrTimestampSchema, timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const base = z.object({ title: z.string(), publishedAt: dateOrTimestampSchema().optional() });
 

@@ -86,7 +86,7 @@ filter는 체이닝된다. 각 filter는 이전 filter의 결과를 받는다. �
 
 ```ts
 import { z } from 'zod';
-import { defineModel } from 'typed-firestore-odm';
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const Post = defineModel({
   name: 'posts',
@@ -211,7 +211,7 @@ sentinel 팩터리는 반환 객체를 동결하고 `Symbol.for("typed-firestore
 
 ```ts
 import { z } from 'zod';
-import { withFieldValueSchema } from 'typed-firestore-odm/zod';
+import { withFieldValueSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const schema = z.object({
   name: z.string().trim(),

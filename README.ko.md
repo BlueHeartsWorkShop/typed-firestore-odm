@@ -1,6 +1,6 @@
 # typed-firestore-odm
 
-[![npm version](https://img.shields.io/npm/v/typed-firestore-odm.svg)](https://www.npmjs.com/package/typed-firestore-odm)
+[![npm version](https://img.shields.io/npm/v/@blueheartsworkshop/typed-firestore-odm.svg)](https://www.npmjs.com/package/@blueheartsworkshop/typed-firestore-odm)
 [![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-blue.svg)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6.svg)](https://www.typescriptlang.org/)
@@ -16,10 +16,10 @@ TypeScript를 위한 타입 안전 Firestore ODM 라이브러리입니다. [Stan
 | Import | 내용 | 필요한 패키지 |
 | --- | --- | --- |
 | `typed-firestore-odm` | 모델, 컬렉션, 문서, 쿼리, 트랜잭션, 컨버터, 필드 값, 스키마 유틸리티, 메모리 어댑터 | peer dependency 없음 |
-| `typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin` >= 12 |
-| `typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
-| `typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | peer dependency 없음 |
-| `typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
+| `@blueheartsworkshop/typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin` >= 12 |
+| `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
+| `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | peer dependency 없음 |
+| `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
 
 코어 엔트리포인트는 격리되어 있어 `firebase-admin`, `firebase`, `zod`를 절대 import하지 않습니다. 셋 모두 선택적 peer dependency이므로 사용하는 것만 설치하면 됩니다. 런타임 의존성은 `@standard-schema/spec` 하나뿐입니다.
 
@@ -37,7 +37,7 @@ TypeScript를 위한 타입 안전 Firestore ODM 라이브러리입니다. [Stan
 ## 설치
 
 ```sh
-pnpm add typed-firestore-odm zod
+pnpm add @blueheartsworkshop/typed-firestore-odm zod
 pnpm add firebase-admin   # 서버
 pnpm add firebase         # 웹 클라이언트
 ```
@@ -48,8 +48,8 @@ Node.js 20 이상이 필요합니다. ESM과 CommonJS 빌드를 모두 제공합
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel, increment } from 'typed-firestore-odm';
-import { timestampSchema } from 'typed-firestore-odm/zod';
+import { createMemoryAdapter, defineModel, increment } from '@blueheartsworkshop/typed-firestore-odm';
+import { timestampSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const userSchema = z.object({
   name: z.string().trim().min(1),
@@ -87,7 +87,7 @@ const top = await users.where('score', '>=', 1).orderBy('score', 'desc').limit(1
 // 서버
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { createAdminAdapter } from 'typed-firestore-odm/admin';
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 
 initializeApp();
 const adapter = createAdminAdapter(getFirestore());
@@ -97,7 +97,7 @@ const adapter = createAdminAdapter(getFirestore());
 // 웹 클라이언트
 import { initializeApp } from 'firebase/app';
 import { getFirestore } from 'firebase/firestore';
-import { createWebAdapter } from 'typed-firestore-odm/web';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
 
 const app = initializeApp({ projectId: 'your-project-id' /* ...Firebase 설정 */ });
 const adapter = createWebAdapter(getFirestore(app));
@@ -105,7 +105,7 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ```ts
 // 테스트와 로컬 개발
-import { createMemoryAdapter } from 'typed-firestore-odm';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 
 const adapter = createMemoryAdapter();
 ```
@@ -124,7 +124,7 @@ Web SDK에는 네이티브 `create`가 없으므로, 웹 어댑터는 `create()`
 
 ```ts
 import * as v from 'valibot';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const tagSchema = v.object({ label: v.pipe(v.string(), v.trim(), v.nonEmpty()) });
 
@@ -145,7 +145,7 @@ const data = await tag.get(); // { id, label: 'oss' } | undefined
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const postSchema = z.object({ title: z.string(), rank: z.number() });
 
@@ -176,7 +176,7 @@ const ranked = await Post.collectionGroup(adapter).orderBy('rank', 'desc').limit
 
 ```ts
 import { z } from 'zod';
-import { createMemoryAdapter, defineModel } from 'typed-firestore-odm';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const Note = defineModel({
   name: 'notes',
@@ -211,7 +211,7 @@ import {
   defineModel,
   increment,
   runTypedTransaction,
-} from 'typed-firestore-odm';
+} from '@blueheartsworkshop/typed-firestore-odm';
 
 const Account = defineModel({
   name: 'accounts',
@@ -242,7 +242,7 @@ await batch.commit();
 
 ```ts
 import { z } from 'zod';
-import { createDatabase, createMemoryAdapter, defineModel, increment } from 'typed-firestore-odm';
+import { createDatabase, createMemoryAdapter, defineModel, increment } from '@blueheartsworkshop/typed-firestore-odm';
 
 const baseUser = defineModel({
   name: 'users',

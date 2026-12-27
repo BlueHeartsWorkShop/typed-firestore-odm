@@ -11,7 +11,7 @@ adapter는 모델을 Firestore 구현체에 연결한다. 관련 문서: [아키
 ```ts
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { createAdminAdapter } from 'typed-firestore-odm/admin';
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 
 initializeApp();
 const adapter = createAdminAdapter(getFirestore());
@@ -24,7 +24,7 @@ const adapter = createAdminAdapter(getFirestore());
 ```ts
 import { initializeApp } from 'firebase/app';
 import { getFirestore } from 'firebase/firestore';
-import { createWebAdapter } from 'typed-firestore-odm/web';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
 
 const app = initializeApp(firebaseConfig);
 const adapter = createWebAdapter(getFirestore(app));
@@ -32,10 +32,10 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ## Memory
 
-단위 테스트용이다. emulator와 네트워크가 필요 없다. `typed-firestore-odm/memory` 서브패스에서 import한다. 호환성을 위해 루트 `typed-firestore-odm` export도 계속 제공한다.
+단위 테스트용이다. emulator와 네트워크가 필요 없다. `@blueheartsworkshop/typed-firestore-odm/memory` 서브패스에서 import한다. 호환성을 위해 루트 `typed-firestore-odm` export도 계속 제공한다.
 
 ```ts
-import { createMemoryAdapter } from 'typed-firestore-odm/memory';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';
 import { beforeEach, expect, it } from 'vitest';
 import { User } from './models';
 
@@ -141,7 +141,7 @@ interface FirestoreAdapter {
 흔한 사례는 기존 adapter를 감싸는 것이다.
 
 ```ts
-import type { FirestoreAdapter } from 'typed-firestore-odm';
+import type { FirestoreAdapter } from '@blueheartsworkshop/typed-firestore-odm';
 
 export function withWriteLog(inner: FirestoreAdapter): FirestoreAdapter {
   return {

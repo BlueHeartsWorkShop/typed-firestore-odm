@@ -71,6 +71,15 @@ npm pack --dry-run
 
 The package publishes `dist`, `README.md` and `LICENSE` (the `files` field in `package.json`).
 
+## GitHub Actions Release Workflow
+
+A reusable GitHub Actions workflow (`/.github/workflows/release.yml`) orchestrates the release process. It is triggered manually from the **Actions** tab with an optional `publish` input (default `false`):
+
+- **`publish = false`** (dry run): validates the build, runs typecheck, build, and all tests, then performs a dry-run publish. No tag or GitHub Release is created.
+- **`publish = true`**: full release. After successful verification, the workflow publishes to npm with provenance, creates a Git tag `v$VERSION` (skipping if already exists), and creates a GitHub Release with generated notes.
+
+The workflow enforces `if: github.ref == 'refs/heads/main'` and requires `NPM_TOKEN` secret for publishing. See `.github/workflows/release.yml` for the full definition.
+
 ## Publish
 
 ```sh

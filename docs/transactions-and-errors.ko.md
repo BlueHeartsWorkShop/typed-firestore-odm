@@ -35,7 +35,7 @@ Firestore는 트랜잭션 내에서 **첫 쓰기 전에 모든 읽기가 끝나�
 - **Memory 어댑터:** 동일한 가드를 적용하며, 시도 시작 시점 스냅샷과 모든 읽기 경로가 일치하는지 확인한 뒤 최대 **5회** 재시도한다. 끝까지 충돌하면 `Error('Transaction conflicted with concurrent writes')`를 던진다.
 
 ```ts
-import { runTypedTransaction, DocumentNotFoundError, increment } from 'typed-firestore-odm';
+import { runTypedTransaction, DocumentNotFoundError, increment } from '@blueheartsworkshop/typed-firestore-odm';
 
 // 올바른 예: 모든 읽기를 끝낸 뒤 쓰기를 큐잉한다.
 await runTypedTransaction(adapter, async tx => {
@@ -165,7 +165,7 @@ flowchart LR
 #### `SchemaValidationError` 상세 확인 및 손상 레거시 문서 복구
 
 ```ts
-import { Document, DocumentNotFoundError, SchemaValidationError } from 'typed-firestore-odm';
+import { Document, DocumentNotFoundError, SchemaValidationError } from '@blueheartsworkshop/typed-firestore-odm';
 import type { User } from './models';
 
 function formatIssues(error: SchemaValidationError): string[] {

@@ -86,7 +86,7 @@ Filters are chained: each one receives the previous one's result. They run **bef
 
 ```ts
 import { z } from 'zod';
-import { defineModel } from 'typed-firestore-odm';
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
 
 const Post = defineModel({
   name: 'posts',
@@ -211,7 +211,7 @@ For strict checks such as `z.instanceof(Timestamp)` or array and numeric `.min()
 
 ```ts
 import { z } from 'zod';
-import { withFieldValueSchema } from 'typed-firestore-odm/zod';
+import { withFieldValueSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
 
 const schema = z.object({
   name: z.string().trim(),

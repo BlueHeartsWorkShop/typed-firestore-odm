@@ -35,7 +35,7 @@ Firestore mandates that **all reads in a transaction execute before the first wr
 - **Memory adapter:** Enforces the same guard (`if (writes.length > 0) throw new Error('Transaction reads must precede writes')`), checks that every read path is unchanged against the snapshot taken at attempt start, and retries up to **5 attempts** before throwing `Error('Transaction conflicted with concurrent writes')`.
 
 ```ts
-import { runTypedTransaction, DocumentNotFoundError, increment } from 'typed-firestore-odm';
+import { runTypedTransaction, DocumentNotFoundError, increment } from '@blueheartsworkshop/typed-firestore-odm';
 
 // CORRECT: all reads finish before any writes are queued.
 await runTypedTransaction(adapter, async tx => {
@@ -165,7 +165,7 @@ flowchart LR
 #### Inspecting `SchemaValidationError` & repairing corrupt legacy docs
 
 ```ts
-import { Document, DocumentNotFoundError, SchemaValidationError } from 'typed-firestore-odm';
+import { Document, DocumentNotFoundError, SchemaValidationError } from '@blueheartsworkshop/typed-firestore-odm';
 import type { User } from './models';
 
 function formatIssues(error: SchemaValidationError): string[] {
