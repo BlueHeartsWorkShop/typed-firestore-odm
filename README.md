@@ -3,11 +3,13 @@
 [![npm version](https://img.shields.io/npm/v/typed-firestore-odm.svg)](https://www.npmjs.com/package/typed-firestore-odm)
 [![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-blue.svg)](https://blueheartsworkshop.github.io/typed-firestore-odm/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6.svg)](https://www.typescriptlang.org/)
+[![Node.js >= 20](https://img.shields.io/badge/Node.js-%3E%3D20-339933.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 [Docs (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/) · [문서 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/) · [한국어](./README.ko.md) · [API Reference](./docs/api.md) · [Architecture](./docs/architecture.md) · [Queries & Performance](./docs/queries-and-performance.md) · [Transactions & Errors](./docs/transactions-and-errors.md) · [Testing](./docs/testing.md)
 
-Type-safe Firestore models for TypeScript. Data is validated and transformed with [Standard Schema v1](https://standardschema.dev/), and the same model runs on the Firebase Admin SDK, the Web SDK, or an in-memory adapter.
+Type-safe Firestore ODM for TypeScript. Validate and transform documents with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more), and run the same model on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
 ## Entrypoints
 
@@ -16,6 +18,7 @@ Type-safe Firestore models for TypeScript. Data is validated and transformed wit
 | `typed-firestore-odm` | Models, collections, documents, queries, transactions, converters, field values, schema utilities, memory adapter | No peer dependency |
 | `typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin` >= 12 |
 | `typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
+| `typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | No peer dependency |
 | `typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
 
 The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, or `zod`. All three are optional peer dependencies, so you install only what you use. The only runtime dependency is `@standard-schema/spec`.

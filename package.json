@@ -1,20 +1,35 @@
 {
   "name": "typed-firestore-odm",
   "version": "0.1.0",
-  "description": "Type-safe Firestore ODM with Standard Schema v1, converter pipelines, and Admin/Web SDK adapters.",
+  "description": "Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.",
   "type": "module",
   "license": "MIT",
   "keywords": [
     "firestore",
     "firebase",
+    "firebase-firestore",
+    "google-cloud-firestore",
+    "firestore-odm",
     "odm",
+    "orm",
     "typescript",
+    "type-safe",
     "standard-schema",
     "zod",
+    "zod-v4",
     "valibot",
-    "firebase-admin"
+    "arktype",
+    "firebase-admin",
+    "firebase-web",
+    "schema-validation",
+    "converter",
+    "pagination",
+    "nosql",
+    "database",
+    "esm",
+    "cjs"
   ],
-  "homepage": "https://github.com/BlueHeartsWorkShop/typed-firestore-odm#readme",
+  "homepage": "https://blueheartsworkshop.github.io/typed-firestore-odm/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/BlueHeartsWorkShop/typed-firestore-odm.git"

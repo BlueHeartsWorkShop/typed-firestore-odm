@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://blueheartsworkshop.github.io/typed-firestore-odm/sitemap.xml

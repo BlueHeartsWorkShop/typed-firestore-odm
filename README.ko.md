@@ -3,11 +3,13 @@
 [![npm version](https://img.shields.io/npm/v/typed-firestore-odm.svg)](https://www.npmjs.com/package/typed-firestore-odm)
 [![CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-blue.svg)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6.svg)](https://www.typescriptlang.org/)
+[![Node.js >= 20](https://img.shields.io/badge/Node.js-%3E%3D20-339933.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 [문서 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/) · [Docs (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/) · [English](./README.md) · [API 레퍼런스](./docs/api.ko.md) · [아키텍처](./docs/architecture.ko.md) · [쿼리와 성능](./docs/queries-and-performance.ko.md) · [트랜잭션과 에러](./docs/transactions-and-errors.ko.md) · [테스트](./docs/testing.ko.md)
 
-TypeScript를 위한 타입 안전 Firestore 모델 라이브러리입니다. [Standard Schema v1](https://standardschema.dev/)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Web SDK, 인메모리 어댑터에서 그대로 사용할 수 있습니다.
+TypeScript를 위한 타입 안전 Firestore ODM 라이브러리입니다. [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
 ## 엔트리포인트
 
@@ -16,6 +18,7 @@ TypeScript를 위한 타입 안전 Firestore 모델 라이브러리입니다. [S
 | `typed-firestore-odm` | 모델, 컬렉션, 문서, 쿼리, 트랜잭션, 컨버터, 필드 값, 스키마 유틸리티, 메모리 어댑터 | peer dependency 없음 |
 | `typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin` >= 12 |
 | `typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
+| `typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | peer dependency 없음 |
 | `typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
 
 코어 엔트리포인트는 격리되어 있어 `firebase-admin`, `firebase`, `zod`를 절대 import하지 않습니다. 셋 모두 선택적 peer dependency이므로 사용하는 것만 설치하면 됩니다. 런타임 의존성은 `@standard-schema/spec` 하나뿐입니다.

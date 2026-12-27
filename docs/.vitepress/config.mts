@@ -2,6 +2,39 @@ import { defineConfig } from 'vitepress';
 import { withMermaid } from 'vitepress-plugin-mermaid';
 
 const repoUrl = 'https://github.com/BlueHeartsWorkShop/typed-firestore-odm';
+const siteUrl = 'https://blueheartsworkshop.github.io/typed-firestore-odm';
+const ogImageUrl = `${siteUrl}/og-image.png`;
+const seoKeywords =
+  'typed-firestore-odm, firestore, firebase, firestore odm, typescript, standard schema, zod, valibot, arktype, firebase admin, firebase web sdk, cursor pagination, schema validation, nosql, orm';
+
+const jsonLd = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareSourceCode',
+  name: 'typed-firestore-odm',
+  description:
+    'Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.',
+  url: `${siteUrl}/`,
+  codeRepository: repoUrl,
+  programmingLanguage: 'TypeScript',
+  runtimePlatform: 'Node.js >= 20, Browser',
+  license: 'https://opensource.org/licenses/MIT',
+  author: {
+    '@type': 'Organization',
+    name: 'BlueHeartsWorkShop',
+    url: 'https://github.com/BlueHeartsWorkShop',
+  },
+  keywords: [
+    'firestore',
+    'firebase',
+    'odm',
+    'typescript',
+    'standard-schema',
+    'zod',
+    'valibot',
+    'arktype',
+    'firebase-admin',
+  ],
+});
 
 export default withMermaid(
   defineConfig({
@@ -9,13 +42,57 @@ export default withMermaid(
     cleanUrls: true,
     lastUpdated: true,
 
+    sitemap: {
+      hostname: `${siteUrl}/`,
+    },
+
     rewrites: {
       ':page.ko.md': 'ko/:page.md',
     },
 
     head: [
+      ['link', { rel: 'icon', type: 'image/svg+xml', href: '/typed-firestore-odm/favicon.svg' }],
       ['meta', { name: 'theme-color', content: '#f59e0b' }],
+      ['meta', { name: 'keywords', content: seoKeywords }],
+      ['meta', { name: 'author', content: 'BlueHeartsWorkShop' }],
+      ['meta', { property: 'og:site_name', content: 'typed-firestore-odm' }],
+      ['meta', { property: 'og:image', content: ogImageUrl }],
+      ['meta', { property: 'og:image:width', content: '1200' }],
+      ['meta', { property: 'og:image:height', content: '630' }],
+      ['meta', { property: 'og:image:alt', content: 'typed-firestore-odm — Type-safe Firestore ODM for TypeScript' }],
+      ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+      ['meta', { name: 'twitter:image', content: ogImageUrl }],
+      ['script', { type: 'application/ld+json' }, jsonLd],
     ],
+
+    transformHead({ pageData, title, description }) {
+      const relativePath = pageData.relativePath
+        .replace(/(?:^|\/)index\.md$/, '')
+        .replace(/\.md$/, '');
+      const cleanPath = relativePath ? `/${relativePath}` : '/';
+      const isKo = cleanPath === '/ko' || cleanPath.startsWith('/ko/');
+      const enPath = isKo ? (cleanPath.replace(/^\/ko/, '') || '/') : cleanPath;
+      const koPath = enPath === '/' ? '/ko/' : `/ko${enPath}`;
+      const canonicalPath = isKo ? koPath : enPath;
+      const canonicalUrl = `${siteUrl}${canonicalPath}`;
+      const enUrl = `${siteUrl}${enPath}`;
+      const koUrl = `${siteUrl}${koPath}`;
+
+      return [
+        ['link', { rel: 'canonical', href: canonicalUrl }],
+        ['link', { rel: 'alternate', hreflang: 'en', href: enUrl }],
+        ['link', { rel: 'alternate', hreflang: 'ko', href: koUrl }],
+        ['link', { rel: 'alternate', hreflang: 'x-default', href: enUrl }],
+        ['meta', { property: 'og:type', content: enPath === '/' ? 'website' : 'article' }],
+        ['meta', { property: 'og:url', content: canonicalUrl }],
+        ['meta', { property: 'og:title', content: title }],
+        ['meta', { property: 'og:description', content: description }],
+        ['meta', { property: 'og:locale', content: isKo ? 'ko_KR' : 'en_US' }],
+        ['meta', { property: 'og:locale:alternate', content: isKo ? 'en_US' : 'ko_KR' }],
+        ['meta', { name: 'twitter:title', content: title }],
+        ['meta', { name: 'twitter:description', content: description }],
+      ];
+    },
 
     locales: {
       root: {

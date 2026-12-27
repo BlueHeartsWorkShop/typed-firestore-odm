@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0f172a"/>
+  <path d="M18 44L25 18L34 31L41 22L46 44L32 51L18 44Z" fill="#f59e0b"/>
+  <path d="M32 51L46 44L41 22L32 34V51Z" fill="#d97706"/>
+  <text x="32" y="20" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#fef3c7">TS</text>
+</svg>
