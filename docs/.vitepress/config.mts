@@ -5,12 +5,13 @@ const repoUrl = 'https://github.com/BlueHeartsWorkShop/typed-firestore-odm';
 const siteUrl = 'https://blueheartsworkshop.github.io/typed-firestore-odm';
 const ogImageUrl = `${siteUrl}/og-image.png`;
 const seoKeywords =
-  'typed-firestore-odm, firestore, firebase, firestore odm, typescript, standard schema, zod, valibot, arktype, firebase admin, firebase web sdk, cursor pagination, schema validation, nosql, orm';
+  '@blueheartsworkshop/typed-firestore-odm, typed-firestore-odm, firestore, firebase, firestore odm, typescript, standard schema, zod, valibot, arktype, firebase admin, firebase web sdk, cursor pagination, schema validation, nosql, orm';
 
 const jsonLd = JSON.stringify({
   '@context': 'https://schema.org',
   '@type': 'SoftwareSourceCode',
-  name: 'typed-firestore-odm',
+  name: '@blueheartsworkshop/typed-firestore-odm',
+  alternateName: 'typed-firestore-odm',
   description:
     'Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.',
   url: `${siteUrl}/`,

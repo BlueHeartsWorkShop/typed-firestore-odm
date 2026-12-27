@@ -1,0 +1,30 @@
+# @blueheartsworkshop/typed-firestore-odm
+
+> Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
+
+- Package: `@blueheartsworkshop/typed-firestore-odm` (ESM & CJS, Node.js >= 20, Browser)
+- Repository: https://github.com/BlueHeartsWorkShop/typed-firestore-odm
+- Documentation: https://blueheartsworkshop.github.io/typed-firestore-odm/
+- Korean Documentation: https://blueheartsworkshop.github.io/typed-firestore-odm/ko/
+- Sitemap: https://blueheartsworkshop.github.io/typed-firestore-odm/sitemap.xml
+
+## Entrypoints
+
+- `@blueheartsworkshop/typed-firestore-odm` — Core ODM, `defineModel`, `createDatabase`, `ConverterPipeline`, `FieldValue` sentinels, `createMemoryAdapter`, TypeScript field-path utilities
+- `@blueheartsworkshop/typed-firestore-odm/admin` — `createAdminAdapter` for `firebase-admin/firestore`
+- `@blueheartsworkshop/typed-firestore-odm/web` — `createWebAdapter` for `firebase/firestore`
+- `@blueheartsworkshop/typed-firestore-odm/memory` — Standalone in-memory adapter for tests without Firebase SDK
+- `@blueheartsworkshop/typed-firestore-odm/zod` — Optional Zod v3/v4 helpers (`timestampSchema`, `dateOrTimestampSchema`, `createModelSchemas`)
+
+## Documentation Pages
+
+- [Overview](https://blueheartsworkshop.github.io/typed-firestore-odm/)
+- [Architecture](https://blueheartsworkshop.github.io/typed-firestore-odm/architecture)
+- [Converters](https://blueheartsworkshop.github.io/typed-firestore-odm/converters)
+- [Adapters](https://blueheartsworkshop.github.io/typed-firestore-odm/adapters)
+- [Schemas & Migrations](https://blueheartsworkshop.github.io/typed-firestore-odm/schemas-and-migrations)
+- [Queries & Performance](https://blueheartsworkshop.github.io/typed-firestore-odm/queries-and-performance)
+- [Transactions & Errors](https://blueheartsworkshop.github.io/typed-firestore-odm/transactions-and-errors)
+- [Testing & Benchmarks](https://blueheartsworkshop.github.io/typed-firestore-odm/testing)
+- [API Reference](https://blueheartsworkshop.github.io/typed-firestore-odm/api)
+- [Releasing](https://blueheartsworkshop.github.io/typed-firestore-odm/releasing)
