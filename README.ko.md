@@ -490,6 +490,13 @@ pnpm test:emulator:exec   # Firestore Emulator 통합 테스트 (Java 25 필요)
 pnpm check:release        # 버전, 변경 이력, 이중 언어 문서, exports 점검
 ```
 
+
+## 엔지니어링 노트
+
+설계 배경과 핵심 아키텍처 트레이드오프는 기술 블로그에서 자세히 다룹니다:
+
+- [Firestore 꺼낼 때마다 타입 캐스팅하다 지쳐서 만든 ODM](https://blueheartsworkshop.github.io/notes/typed-firestore-odm.html)
+
 ## 라이선스
 
 [MIT](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/LICENSE)

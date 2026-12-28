@@ -489,6 +489,13 @@ pnpm test:emulator:exec   # Firestore Emulator integration tests (requires Java 
 pnpm check:release        # version, changelog, bilingual docs, and exports checks
 ```
 
+
+## Engineering Note
+
+Read the full architecture deep dive and design trade-offs on the engineering blog:
+
+- [Building a Type-Safe Firestore ODM with Standard Schema v1 & Converter Pipelines](https://blueheartsworkshop.github.io/notes/typed-firestore-odm.html)
+
 ## License
 
 [MIT](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/LICENSE)
