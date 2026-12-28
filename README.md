@@ -11,6 +11,17 @@
 
 Type-safe Firestore ODM for TypeScript. Validate and transform documents with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more), and run the same model on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
+## v0.4.0 Release Highlights (2026-12-28)
+
+- Set `unknownUpdatePath` independently to pass through, strip, or reject unmatched partial-update paths.
+- Define reusable static YAML `scopes` backed by `QuerySpec`.
+- Generate separate `get`, `create`, and `set` schemas with `readOnly`, `writeOnly`, and `createOnly`.
+- Generate single-field index exemptions and TTL policies with `index: false` and `ttl: true`.
+- Generate Firestore Security Rules with `--rules` or `generateFirestoreRules`.
+- Generate typed test fixture factories with `--fixtures` or `generateFixtures`.
+- Apply declarative `schemaVersion`, `versionField`, and `migrations` on converted reads using `rename`, `copy`, `default`, `coerce`, or `drop`.
+- Enable in-place `softDelete` with `doc.softDelete()`, `doc.restore()`, and the `active()` and `trashed()` scopes.
+
 ![Architecture overview](https://raw.githubusercontent.com/BlueHeartsWorkShop/typed-firestore-odm/main/docs/images/architecture-overview-en.svg)
 
 ## Entrypoints
@@ -119,7 +130,7 @@ The Web SDK has no native `create`, so the web adapter runs `create()` (and batc
 
 ### Write semantics
 
-- `create()` and `set()` validate with the `set` schema (falling back to `base`). `update()` and `set(data, { merge: true })` write partial data and are **not** schema-validated by default. Opt in to touched-path validation with `fieldSchemas` (plus `unknownUpdatePath`), or with YAML `validateOnUpdate` in codegen; see [Schemas & Migrations](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/schemas-and-migrations.md).
+- `create()` validates with `create ?? set ?? base`. Full `set()` validates with `set ?? base`. `update()` and `set(data, { merge: true })` write partial data and are **not** schema-validated by default. Opt in to touched-path validation with `fieldSchemas` (plus `unknownUpdatePath`), or with YAML `validateOnUpdate` in codegen; see [Schemas & Migrations](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/schemas-and-migrations.md).
 - `createdAt` / `updatedAt` are added automatically; disable with `timestamps: false`.
 - A `set()` without merge replaces the document and does not keep `createdAt`. Use `update()` or merge to preserve it.
 
@@ -246,7 +257,7 @@ const ranked = await Post.collectionGroup(adapter).orderBy('rank', 'desc').limit
 
 The collection ID is the child model's `name`. On a real Firestore, filtered or ordered collection group queries may require an index.
 
-## Soft Delete (`ArchiveCollection`) and Restore
+## Archive and Restore (`ArchiveCollection`)
 
 ```ts
 import { z } from 'zod';

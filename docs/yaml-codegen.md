@@ -39,8 +39,9 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --wat
 # CI: exit 1 if the output is missing or out of date (writes nothing)
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
 
-# Also write Firestore indexes
-pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json
+# Also generate indexes, rules, and test fixtures
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json \
+  --rules firestore.rules --fixtures src/db/models.fixtures.ts
 ```
 
 | Command / option | Meaning |
@@ -49,7 +50,9 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 | `generate <input>` | Generate TypeScript from a YAML file. |
 | `-o, --out <file>` | Output file. Default: the input path with `.yaml`/`.yml` replaced by `.gen.ts`. |
 | `--schema <library>` | `zod` (default) or `valibot`. Overrides a `schema:` key in the YAML file. |
-| `--indexes <file>` | Also write Firestore indexes from the models' [`indexes`](#indexes). The **whole file is replaced**. Works with `--watch` and `--check`; must differ from the input and the TypeScript output. |
+| `--indexes <file>` | Also write Firestore indexes from the models' [`indexes`](#indexes). The **whole file is replaced**. Works with `--watch` and `--check`; All input and output paths must be distinct. |
+| `--rules <path>` | Also write Firestore Security Rules from the models' [`rules`](#rules). The **whole file is replaced**. Works with `--watch` and `--check`; All input and output paths must be distinct. |
+| `--fixtures <path>` | Also write TypeScript test fixture factories from the models. Works with `--watch` and `--check`; All input and output paths must be distinct. |
 | `--watch` | Regenerate when the input changes. Keeps running; a YAML error is printed and the watcher continues. |
 | `--check` | Exit 1 if the output is missing or differs from what would be generated. Cannot be combined with `--watch`. |
 | `-h, --help`, `-v, --version` | Help and version. |
@@ -109,7 +112,7 @@ models:
 ```
 
 - Use a type name like any built-in one in the shorthand: `Address?`, `Address[]`, `Address | null`, `record(Address)`, `Email = "a@example.com"` (the default must match the type).
-- In the expanded form, `type: <Name>` accepts only `optional`, `nullable`, `default`, `immutable`, and `ignoreOnUpdate`; type-specific keys such as `max` belong in the definition.
+- In the expanded form, `type: <Name>` accepts only `optional`, `nullable`, `default`, `immutable`, `ignoreOnUpdate`, `validateOnUpdate`, `readOnly`, `writeOnly`, `createOnly`, `index`, and `ttl`; type-specific keys such as `max` belong in the definition.
 - Types may reference each other in any order. A cycle is an error that shows the chain, for example `types.A: circular type reference: A -> B -> A`.
 - A name must be an identifier and cannot be a built-in type name or `null`. Unused types are validated too.
 - Generated code inlines each type; no separate TypeScript type is exported for it.
@@ -122,7 +125,7 @@ The map key is the model name. It becomes the Firestore collection ID unless `na
 | --- | --- | --- |
 | `name` | string | Firestore collection ID. Defaults to the map key. Must be non-empty and must not contain `/`. |
 | `fields` | map | Field definitions. Optional (a model with no fields is allowed). |
-| `archive` / `archiveCollectionName` | string | Collection name for soft-deleted documents. Either key works; `archiveCollectionName` takes precedence if both are set. |
+| `archive` / `archiveCollectionName` | string | Collection name for archived documents. Either key works; `archiveCollectionName` takes precedence if both are set. |
 | `injectId` | boolean | Inject the document ID as `id` on read. Default: enabled. See [The `id` field](#the-id-field). |
 | `immutableFields` | string[] | Field paths that cannot change after creation. |
 | `ignoreAttributesAtUpdate` | string[] | Field paths silently dropped from update payloads. |
@@ -130,6 +133,14 @@ The map key is the model name. It becomes the Firestore collection ID unless `na
 | `validateOnGet` | boolean | Validate documents when read. |
 | `validateOnWrite` | boolean | Validate documents when written. |
 | `timestamps` | boolean or map | Timestamp handling. `true`/`false` enable or disable it; the map form sets `enabled`, `createdAtField`, `updatedAtField`, and `archivedAtField`. |
+| `validateOnUpdate` | boolean / strict | Touched-path schema generation. |
+| `unknownUpdatePath` | allow / strip / error | Policy for unmatched touched paths. |
+| `scopes` | map | Named static query constraints. |
+| `schemaVersion` | integer | Current version to stamp on full writes and converted reads. |
+| `versionField` | string | Version field name. Defaults to `schemaVersion`. |
+| `migrations` | list | Ordered migration steps. |
+| `softDelete` | boolean / map | In-place soft deletion with a configurable marker field. |
+| `rules` | map | Authorization expressions used by `--rules`. |
 | `subcollections` | map of models | Nested models. See [Subcollections](#subcollections). |
 | `indexes` | list | Composite index definitions. See [Indexes](#indexes). |
 
@@ -251,7 +262,7 @@ Keys allowed per type:
 | `object` | `fields` (required) |
 | `union` | `discriminator`, `variants` (both required) |
 
-Every expanded field also accepts `optional`, `nullable`, `default`, `immutable`, and `ignoreOnUpdate`. `min` must not be greater than `max`.
+Common expanded-field options are `optional`, `nullable`, `default`, `immutable`, `ignoreOnUpdate`, `validateOnUpdate`, `readOnly`, `writeOnly`, `createOnly`, `index`, and `ttl`. `min` must not be greater than `max`.
 
 ### String constraints
 
@@ -265,7 +276,7 @@ fields:
     pattern: '^[a-z0-9_]+$'   # no slashes or flags
 ```
 
-`trim` and `lowercase` / `uppercase` run first, so `format`, `min`, `max`, and `pattern` check the normalized value. An invalid `pattern` fails generation. Normalization happens only where the schema is validated (`create`, non-merge `set`, and reads); `update` and merge `set` store the input as is.
+`trim` and `lowercase` / `uppercase` run first, so `format`, `min`, `max`, and `pattern` check the normalized value. An invalid `pattern` fails generation. Normalization runs during schema validation, including partial writes with matching `fieldSchemas` entries.
 
 ### `immutable` and `ignoreOnUpdate`
 
@@ -347,22 +358,22 @@ fields:
 
 ### `validateOnUpdate`
 
-Opt in to touched-path validation for `update()` and merge `set()`. The generator emits `fieldSchemas` (Zod or Valibot, matching `--lib`) for the model.
+Opt in to touched-path validation for `update()` and merge `set()`. The generator emits `fieldSchemas` (Zod or Valibot, matching `--schema`) for the model.
 
 ```yaml
 users:
   validateOnUpdate: strict      # true | 'strict'
   fields:
-    email: string.email
+    email: string(email)
     profile:
       visits: { type: int, min: 0 }
       draft: { type: string, validateOnUpdate: false }   # opt out
-    scores: record<number>
+    scores: record(number)
 ```
 
 | Level | Value | Effect |
 | --- | --- | --- |
-| Model | `true` | Emits `fieldSchemas` for every validated field path. |
+| Model | `true` | Emits `fieldSchemas` for eligible field paths when there are any. |
 | Model | `'strict'` | Same, plus `unknownUpdatePath: 'error'`: updates touching a path with no entry throw `SchemaValidationError`. |
 | Field | `false` | Excludes that field and its subtree from `fieldSchemas` (like `immutable` / `ignoreOnUpdate` fields, which are excluded automatically). Under `'strict'`, that path is then rejected as unknown, so also opt it out of updates in your code. |
 | Field | `true` | Re-includes a field under a model that does not set `validateOnUpdate`. |
@@ -371,11 +382,41 @@ Notes:
 
 - Nested objects emit dot paths (`profile.visits`); record fields emit wildcard paths (`scores.*`); discriminated unions are kept whole.
 - Subcollections are separate models: each subcollection's own `validateOnUpdate` is emitted for its generated model.
-- The generated model gets `unknownUpdatePath: 'error'` only for `'strict'`; with `true` the default (`'allow'`) applies.
+- Without an explicit policy, `strict` emits `unknownUpdatePath: 'error'` and `true` uses the default `'allow'`.
+
+### Standalone `unknownUpdatePath`
+
+Set `allow` (default), `strip`, or `error` independently of `validateOnUpdate`. They pass through, remove, or reject unmatched touched paths with `SchemaValidationError`, respectively. With `mergeFields`, `strip` preserves explicitly masked paths. `validateOnWrite: false` bypasses touched-path validation.
+
+```yaml
+users:
+  unknownUpdatePath: error
+  fields:
+    email: { type: string, format: email, validateOnUpdate: true }
+```
+
+Here, `email` is validated and other touched paths are rejected. With no field validators, `strip` and `error` still generate `fieldSchemas: {}` to activate the policy. `validateOnUpdate: strict` implies `error` and rejects a conflicting policy.
+
+### Field access modifiers
+
+| Expanded field option | `get` | `create` | `set` |
+| --- | --- | --- | --- |
+| `readOnly: true` | ✓ | | |
+| `writeOnly: true` | | ✓ | ✓ |
+| `createOnly: true` | ✓ | ✓ | |
+
+```yaml
+users:
+  fields:
+    displayName: string
+    score: { type: int, optional: true, readOnly: true }
+    secret: { type: string, writeOnly: true }
+    signupSource: { type: string, createOnly: true }
+```
+
+The modifiers are mutually exclusive and generate separate stage schemas alongside the full `base` schema. The generator collects statically addressable `createOnly` paths into `immutableFields`, so partial writes strip those paths. For equivalent protection on a `readOnly` field, declare `immutable: true` as well. Read projection happens during schema validation, so raw reads and reads with validation disabled can expose `writeOnly` fields. Use Firestore Security Rules and document boundaries for access control.
 
 ### Subcollections
-
-`subcollections` declares models stored under each parent document. Each subcollection accepts the full model syntax:
 
 ```yaml
 models:
@@ -419,11 +460,86 @@ A field is `"<fieldPath> [asc|desc|array]"` (default `asc`; `array` means array-
 pnpm exec typed-firestore-odm generate models.yaml --indexes firestore.indexes.json
 ```
 
-The output is `{ "indexes": [...] }` only. It **overwrites** the target file, so `fieldOverrides` or hand-written indexes in an existing `firestore.indexes.json` are lost.
+The CLI rewrites the target file with the generated composite indexes and any field overrides. Keep every managed entry in YAML.
+
+### Single-field index overrides and TTL
+
+```yaml
+sessions:
+  fields:
+    payload: { type: string, index: false }
+    expiresAt: { type: timestamp, ttl: true, index: false }
+```
+
+`index: false` emits `indexes: []` for that field in `fieldOverrides`. `ttl: true` emits a TTL policy for a `date` or `timestamp` field. TTL alone emits the default collection-scope ascending, descending, and array indexes. Combine the flags to enable TTL and exempt the field from single-field indexing. Overrides use the collection ID and a static dotted field path. Array items and record values cannot define these overrides.
+
+### Static scopes
+
+```yaml
+users:
+  fields:
+    role: string
+    age: int
+  scopes:
+    adultMembers:
+      where: { role: member, age: { gte: 18 } }
+      orderBy: [{ field: age, direction: asc }]
+      limit: 20
+```
+
+`where` accepts equality values or operator maps using `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `notIn`, `arrayContains`, and `arrayContainsAny`. `orderBy` also accepts a field-to-direction map, such as `{ age: asc }`. Other keys are `select` (a non-empty list of paths), `limit`, and `limitToLast` (positive integers).
+
+Each scope name is kept as written. Codegen emits a callback that applies the static `QuerySpec` to a fresh query. Call it on a collection or collection group and chain ordinary query builders.
+
+```ts
+import { usersModel } from './models.gen';
+
+const users = usersModel.collection(adapter);
+await users.scopes.adultMembers().get();
+```
+
+### Declarative migrations and soft delete
+
+```yaml
+users:
+  schemaVersion: 2
+  versionField: schemaVersion
+  migrations:
+    - toVersion: 2
+      ops:
+        - { op: rename, from: name, to: displayName }
+        - { op: default, field: role, value: member }
+  softDelete: { field: deletedAt }
+  fields:
+    displayName: string
+    role: string
+    schemaVersion: { type: int, readOnly: true }
+    deletedAt: { type: timestamp, nullable: true, optional: true, readOnly: true }
+```
+
+Migration targets must be positive, strictly ascending, and at most `schemaVersion` when it is set. The supported ops are `rename`, `copy`, `default`, `coerce`, and `drop`. Converted reads apply pending steps in memory. Creates and full sets stamp the configured version.
+
+`softDelete: true` uses `deletedAt`; the map form accepts `field` and `enabled`. Call `doc.softDelete()` or `doc.restore()` and query with `scopes.active()` or `scopes.trashed()`. Declare metadata in the read schema if it should appear on validated reads. See [Schemas & Migrations](./schemas-and-migrations.md).
+
+### Rules
+
+```yaml
+users:
+  fields:
+    displayName: string
+  rules:
+    read: 'request.auth != null && request.auth.uid == docId'
+    write: 'request.auth != null && request.auth.uid == docId'
+    delete: 'false'
+```
+
+Use Firestore Rules expressions. Missing `read` defaults to `false`. Each of `create`, `update`, and `delete` falls back to `write`, then to `false`. Models without `rules` generate deny-all matches. Create and update expressions are combined with generated stored-data validators; updates also protect immutable and `createOnly` paths. Validators account for auto-managed metadata, and check lists and records as containers. Firestore evaluates patterns using RE2.
+
+### Generated fixtures
+
+The `--fixtures` option emits `createUsersFixture(overrides?)` and `createUsersCreateInputFixture(overrides?)` for a model keyed `users`. The factories use the respective get and create stages and accept shallow overrides. CLI generation derives the fixture's type import from the TypeScript output path. See [Testing](./testing.md) for examples.
 
 ### The `id` field
-
-`id` is reserved. When `injectId` is not `false`, the document ID is injected into reads as `id` and stripped before validation on writes. The parser therefore rejects a declared `id` field:
 
 ```yaml
 models:
@@ -533,8 +649,14 @@ try {
 | `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | Validates and normalizes the file. Throws `YamlModelError`. |
 | `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | Generates source from a parsed config. |
 | `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | `parseModelsYaml` followed by `generateTypeScript`. |
-| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | Builds `{ indexes }` from a parsed config. |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | Builds `{ indexes, fieldOverrides? }` from a parsed config. |
 | `generateIndexesFromYaml` | `(yamlText: string) => string` | The same as formatted JSON text. |
+| `generateFirestoreRules` | `(config: ModelsConfig, options?: GenerateRulesOptions) => string` | Firestore Rules source. |
+| `generateRulesFromYaml` | `(yamlText: string, options?: GenerateRulesOptions) => string` | Parse YAML and generate rules. |
+| `generateFixtures` | `(config: ModelsConfig, options?: GenerateFixturesOptions) => string` | TypeScript fixture factories. |
+| `generateFixturesFromYaml` | `(yamlText: string, options?: GenerateFixturesOptions) => string` | Parse YAML and generate fixtures. |
 | `YamlModelError` | `class extends Error` | Has an optional `path` (for example `models.users.fields.age`). The message is prefixed with the path. |
 
 `GenerateOptions` fields: `schema` (`'zod' | 'valibot'`), `packageName` (import source; default `@blueheartsworkshop/typed-firestore-odm`), and `sourceFile` (recorded in the header comment). Explicit options override the values in the YAML file. Types `ModelsConfig`, `ModelSpec`, `FieldSpec`, `TimestampsSpec`, `SchemaLibrary`, `StringFormat`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, and `FirestoreIndexesConfig` are also exported.
+
+Both rules and fixture generation options accept `sourceFile`. `GenerateFixturesOptions.modelsImportPath` overrides the fixture type import (default `./models`).

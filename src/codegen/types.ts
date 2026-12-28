@@ -1,3 +1,7 @@
+import type { QuerySpec } from '../core/query';
+import type { MigrationStep } from '../converters/migrations';
+import type { SoftDeleteConfig } from '../converters/soft-delete';
+
 export type SchemaLibrary = 'zod' | 'valibot';
 
 export type StringFormat = 'email' | 'url' | 'uuid';
@@ -12,6 +16,16 @@ interface FieldModifiers {
   readonly ignoreOnUpdate?: boolean;
   /** Opts this field (and its subtree) in or out of partial-update validation via `fieldSchemas`. */
   readonly validateOnUpdate?: boolean;
+  /** Present in `get` only; excluded from `create`/`set` and partial-update validation. */
+  readonly readOnly?: boolean;
+  /** Accepted by `create`/`set`; omitted from `get`. */
+  readonly writeOnly?: boolean;
+  /** Present in `get`/`create`; omitted from `set`. Collected into `immutableFields`. */
+  readonly createOnly?: boolean;
+  /** `false` emits a `firestore.indexes.json` field override that disables single-field indexes. */
+  readonly index?: boolean;
+  /** Emits a TTL field override (`timestamp`/`date` fields only). */
+  readonly ttl?: boolean;
 }
 
 interface Bounds {
@@ -65,9 +79,23 @@ export interface FirestoreIndex {
   readonly fields: readonly FirestoreIndexField[];
 }
 
+export interface FirestoreFieldOverrideIndex {
+  readonly order?: 'ASCENDING' | 'DESCENDING';
+  readonly arrayConfig?: 'CONTAINS';
+  readonly queryScope: IndexQueryScope;
+}
+
+export interface FirestoreFieldOverride {
+  readonly collectionGroup: string;
+  readonly fieldPath: string;
+  readonly ttl?: boolean;
+  readonly indexes: readonly FirestoreFieldOverrideIndex[];
+}
+
 /** Shape of `firestore.indexes.json`. */
 export interface FirestoreIndexesConfig {
   readonly indexes: readonly FirestoreIndex[];
+  readonly fieldOverrides?: readonly FirestoreFieldOverride[];
 }
 
 export type TimestampsSpec =
@@ -82,6 +110,20 @@ export type TimestampsSpec =
 /** `true` validates touched paths on update; `'strict'` also rejects unknown update paths. */
 export type ValidateOnUpdateSpec = boolean | 'strict';
 
+/** Static `QuerySpec` subset usable from YAML. */
+export type YamlScopeSpec = Pick<
+  QuerySpec<Record<string, unknown>, readonly string[]>,
+  'where' | 'orderBy' | 'select' | 'limit' | 'limitToLast'
+>;
+
+export interface ModelRulesSpec {
+  readonly read?: string;
+  readonly write?: string;
+  readonly create?: string;
+  readonly update?: string;
+  readonly delete?: string;
+}
+
 export interface ModelSpec {
   /** Firestore collection ID. Defaults to the model's key in YAML. */
   readonly name: string;
@@ -94,9 +136,16 @@ export interface ModelSpec {
   readonly validateOnGet?: boolean;
   readonly validateOnWrite?: boolean;
   readonly validateOnUpdate?: ValidateOnUpdateSpec;
+  readonly unknownUpdatePath?: 'allow' | 'strip' | 'error';
+  readonly scopes?: Readonly<Record<string, YamlScopeSpec>>;
   readonly timestamps?: TimestampsSpec;
+  readonly schemaVersion?: number;
+  readonly versionField?: string;
+  readonly migrations?: readonly MigrationStep[];
+  readonly softDelete?: SoftDeleteConfig;
   readonly subcollections?: Readonly<Record<string, ModelSpec>>;
   readonly indexes?: readonly IndexSpec[];
+  readonly rules?: ModelRulesSpec;
 }
 
 export interface ModelsConfig {

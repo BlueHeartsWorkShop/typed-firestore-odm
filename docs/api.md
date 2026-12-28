@@ -27,12 +27,12 @@ Signatures are abbreviated for readability. In them, `M` is a model type and `Da
 
 ```ts
 // Shorthand: `schema: X` means `schemas: { base: X }`
-function defineModel(options: ModelShorthandOptions<TName, TBase, TSubcollections, TInjectId, TScopes>):
-  Model<TName, { readonly base: TBase }, TSubcollections, TInjectId, TScopes>;
+function defineModel(options: ModelShorthandOptions<TName, TBase, TSubcollections, TInjectId, TScopes> & { readonly softDelete?: TSoftDelete | undefined }):
+  Model<TName, { readonly base: TBase }, TSubcollections, TInjectId, TScopes, TSoftDelete>;
 
 // Full form
-function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes>):
-  Model<TName, TSchemas, TSubcollections, TInjectId, TScopes>;
+function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes> & { readonly softDelete?: TSoftDelete | undefined }):
+  Model<TName, TSchemas, TSubcollections, TInjectId, TScopes, TSoftDelete>;
 ```
 
 #### Parameter constraints & defaults
@@ -57,6 +57,12 @@ function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TIn
 | `transforms` | `{ [field]?: { read?, write? } }` | `undefined` | Per-field conversion of **top-level** fields. See [Transforms and hooks](#transforms-and-hooks) |
 | `hooks` | `{ beforeCreate?, beforeSet?, beforeUpdate?, afterRead? }` | `undefined` | Lifecycle hooks. See [Transforms and hooks](#transforms-and-hooks) |
 | `scopes` | `Record<string, (query, ...args) => TypedQuery>` | `{}` | Named query fragments exposed as `collection.scopes` / `group.scopes`. See [Scopes](#scopes) |
+| `unknownUpdatePath` | `'allow' \| 'strip' \| 'error'` | `'allow'` | Handling of touched paths without a matching `fieldSchemas` entry. Only active with `fieldSchemas`. Defaults to `'allow'`. See [Partial update validation options](#partial-update-validation-options) |
+| `fieldSchemas` | `Readonly<Record<string, AnyStandardSchema>>` | `undefined` | Validators for touched paths on partial writes |
+| `schemaVersion` | `number` | `undefined` | Current version stamped on creates, full sets, and migrated reads |
+| `versionField` | `string` | `'schemaVersion'` | Top-level version field |
+| `migrations` | `readonly MigrationStep[]` | `undefined` | Read-time steps with `toVersion` and `ops` |
+| `softDelete` | `SoftDeleteConfig` | `undefined` | Boolean or `{ enabled?, field? }`; `true` uses `deletedAt` |
 
 > **Note:** While `injectId !== false`, `'id'` is excluded from `set` / `update` even if you override `immutableFields` to `[]`.
 
@@ -133,12 +139,15 @@ interface LifecycleHooks {
 
 Each scope receives a fresh query as its first argument and returns a query. Extra arguments are exposed to the caller.
 
+YAML codegen turns each static `QuerySpec` into a scope callback using `query.apply(spec)`. Enable `softDelete` for zero-argument `active()` and `trashed()` scopes on collections and collection groups. They filter the configured marker using `== null` and `!= null`, respectively. An explicit scope of the same name takes precedence.
+
 ```ts
 const Member = defineModel({
   name: 'members',
   schema: z.object({ email: z.string(), age: z.number(), createdAt: timestampSchema().optional() }),
   timestamps: true,
   archive: 'members_trash',
+  softDelete: true,
   transforms: { email: { write: email => email.trim().toLowerCase() } },
   hooks: { beforeCreate: data => ({ ...data, age: data.age ?? 0 }) },
   scopes: {
@@ -150,9 +159,17 @@ const Member = defineModel({
 const members = Member.collection(createMemoryAdapter());
 await members.scopes.adults().orderBy('age').get();
 await members.scopes.olderThan(30).count();
+await members.scopes.active().get();
+await members.scopes.trashed().get();
 ```
 
 A scope returns an ordinary `TypedQuery`, so you can keep chaining builders and terminals. Scopes cannot be chained onto one another, and `ArchiveCollection` has no `scopes`.
+
+---
+
+### Declarative migrations
+
+`applyMigrations(data: Readonly<Record<string, unknown>>, options: MigrationOptions): Record<string, unknown>` applies pending steps to a copy. `MigrationOptions` contains optional `schemaVersion`, `versionField`, and `migrations`. A `MigrationStep` contains `toVersion` and `ops: readonly MigrationOp[]`. `MigrationOp` supports `rename`, `copy`, `default`, `coerce`, and `drop`. `CoerceTarget` is `'number' | 'int' | 'string' | 'boolean' | 'date'`. The pipeline calls the helper on converted reads when a version or migration steps are configured. See [Schemas & Migrations](./schemas-and-migrations.md#declarative-migrations).
 
 ---
 
@@ -203,13 +220,13 @@ const open = await db.groups.tasks.find({ where: { done: false } });
 | `archiveCollectionName` | `string` | Read-only archive collection ID |
 | `subcollections` | `TSubcollections` | Read-only child model map |
 | `injectId` | `TInjectId` | Read-only flag controlling `id` injection (default `true`) |
-| `scopes` | `TScopes` | Read-only named scope definitions (default `{}`) |
+| `scopes` | `ModelScopeSet<TSchemas, TInjectId, TScopes, TSoftDelete>` | Read-only named scope definitions (default `{}`) |
 | `isBase(value)` | `value is InferSchemaInput<TSchemas['base']>` | Synchronous type guard for `base` schema input |
 | `isGet(value)` | `value is InferGetInput<TSchemas>` | Synchronous type guard for `get ?? base` schema input |
 | `isSet(value)` | `value is InferSetInput<TSchemas>` | Synchronous type guard for `set ?? base` schema input |
 | `isCreate(value)` | `value is InferCreateInput<TSchemas>` | Synchronous type guard for `create ?? set ?? base` schema input |
-| `withSubcollections(subcollections)` | `Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId>` | Returns a new `Model` with additional/overridden subcollections |
-| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<…>, TNextInjectId, MergeScopes<…>>` | Returns a new `Model` merging `readFilters`/`writeFilters` (appended), `immutableFields` (deduplicated; preserves the `['createdAt']` default when the base omits it), `ignoreAttributesAtUpdate` (deduplicated), `subcollections`, `transforms` (per field), `hooks` (per hook), and `scopes` (per name). Takes `schemas`, not the `schema` shorthand |
+| `withSubcollections(subcollections)` | `Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId, TScopes, TSoftDelete>` | Returns a new `Model` with additional/overridden subcollections |
+| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<…>, TNextInjectId, MergeScopes<…>, TNextSoftDelete>` | Returns a new `Model` merging `readFilters`/`writeFilters` (appended), `immutableFields` (deduplicated; preserves the `['createdAt']` default when the base omits it), `ignoreAttributesAtUpdate` (deduplicated), `subcollections`, `transforms` (per field), `hooks` (per hook), `scopes` (per name), and `migrations` (appended, with unique target versions). Takes `schemas`, not the `schema` shorthand |
 | `collection(adapter, path = name)` | `Collection<this>` | Normalizes `path` with `joinPath` |
 | `collectionGroup(adapter)` | `CollectionGroup<this>` | Scoped to `collectionId = name` |
 | `archiveCollection(adapter, path = archiveCollectionName)` | `ArchiveCollection<this>` | Points at the **top-level** archive by default |
@@ -513,10 +530,11 @@ Properties: `id`, `path` (normalized via `joinPath`), `parentId` (`string | unde
 | `exists()` | Returns `snapshot.exists` (`boolean`) | 1 read RPC (full document read billed in Firestore) |
 | `create(data)` | Validates with `create ?? set ?? base`, adds timestamps & `parentalId`; fails if document exists | Admin: 1 write · Web: 1 transaction (1 read + 1 write) |
 | `set(data)` | Overwrites entire document; validates with `set ?? base`; double-strips excluded fields; sets `updatedAt` | 1 write RPC |
-| `set(data, { merge: true })` | Partial merge; **not** schema-validated; strips excluded fields; sets `updatedAt` | 1 write RPC |
-| `set(data, { mergeFields })` | Field-scoped merge; **not** schema-validated; strips excluded fields; sets `updatedAt` | 1 write RPC |
+| `set(data, { merge: true })` | Partial merge; validated when `fieldSchemas` is configured; strips excluded fields; sets `updatedAt` | 1 write RPC |
+| `set(data, { mergeFields })` | Field-scoped merge; validated when `fieldSchemas` is configured; strips excluded fields; sets `updatedAt` | 1 write RPC |
 | `merge(data)` | Shorthand for `set(data, { merge: true })` | 1 write RPC |
-| `update(data)` | Partial update; **not** schema-validated; strips excluded fields; sets `updatedAt`; fails if missing | 1 write RPC |
+| `update(data)` | Partial update; validated when `fieldSchemas` is configured; strips excluded fields; sets `updatedAt`; fails if missing | 1 write RPC |
+| `softDelete()` / `restore()` | Update the configured soft-delete field to a server timestamp or `null`, respectively. Rejects when soft deletion is disabled | 1 write RPC |
 | `delete()` | Removes document (idempotent if missing) | 1 write RPC |
 | `archive(archiveCollection?)` | Delegates to `archiveCollection.archiveDocument(this)` | 1 transaction (1 read + 1 create + 1 delete) |
 | `subcollection(key)` | Child `Collection<ModelSubcollections<M>[K]>` | **0 RPCs** |
@@ -624,6 +642,7 @@ const transaction: { run: typeof runTypedTransaction; batch: typeof createTypedB
 | `create(doc, data)` | ✓ | ✓ | Sync (queued) |
 | `set(doc, data, options?)` | ✓ | ✓ | Sync (queued) |
 | `update(doc, data)` | ✓ | ✓ | Sync (queued) |
+| `softDelete(doc)` / `restore(doc)` | ✓ | ✓ | Sync (queued) |
 | `delete(doc)` | ✓ | ✓ | Sync (queued) |
 | `get(doc, options?)` / `getRaw(doc)` | ✓ | | Async (Promise) |
 | `getOrThrow(doc, options?)` | ✓ | | Async (Promise; rejects with `DocumentNotFoundError`) |
@@ -726,7 +745,7 @@ type UnknownUpdatePathMode = 'allow' | 'strip' | 'error';
 
 interface ConverterPipelineOptions {
   // ...existing options
-  fieldSchemas?: Readonly<Record<string, StandardSchema>>; // dot paths; `*` matches any record key
+  fieldSchemas?: Readonly<Record<string, AnyStandardSchema>>; // dot paths; `*` matches any record key
   unknownUpdatePath?: UnknownUpdatePathMode;               // default 'allow'; needs fieldSchemas
 }
 ```
@@ -871,7 +890,7 @@ interface NonNumericIncrementInfo {
 | `select()` | Client-side `projectFields` | Admin: server-side · Web: client-side `projectFields` |
 | `create` / `bulkCreate` | Atomic Map check | Admin: native `create` · Web: wrapped in `runTransaction` |
 | Transaction retry limit | 5 attempts, then throws `Error` | SDK-managed backoff & retries |
-| `!=` / `not-in` with `null` | Excludes `null` target / value array containing `null` | Matches Firestore semantics |
+| Null-sensitive query predicates | `!= null` matches present, non-null fields. A `not-in` operand containing `null` matches nothing | Evaluated by the Firestore backend |
 | Missing `orderBy` field | Excludes document | Excludes document |
 | Non-finite numbers in `sum` / `average` | Ignored | Server aggregation rules |
 
@@ -880,11 +899,11 @@ interface NonNumericIncrementInfo {
 ### Codegen types
 
 ```ts
-// YAML `validateOnUpdate` (model level: true | 'strict'; field level: boolean)
+// ModelSpec.validateOnUpdate in YAML. Field-level values are boolean.
 type ValidateOnUpdateSpec = boolean | 'strict';
 ```
 
-`true` emits `fieldSchemas`; `'strict'` also emits `unknownUpdatePath: 'error'`. A field-level `false` opts that field out. See [YAML Codegen](./yaml-codegen.md).
+`true` emits validators for eligible paths. `'strict'` also emits `unknownUpdatePath: 'error'`. A field-level `false` opts that field out. See [YAML Codegen](./yaml-codegen.md).
 
 ### Adapter types
 
@@ -962,11 +981,15 @@ Build-time YAML → TypeScript generation. See [YAML Codegen](./yaml-codegen.md)
 | `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | Validates and normalizes. Throws `YamlModelError` |
 | `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | TypeScript source |
 | `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | Parse, then generate |
-| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | `{ indexes }` from every model's `indexes`, including subcollections; identical entries are deduplicated |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | `{ indexes, fieldOverrides? }` from every model's `indexes`, including subcollections; identical entries are deduplicated |
 | `generateIndexesFromYaml` | `(yamlText: string) => string` | The same as formatted `firestore.indexes.json` text |
+| `generateFirestoreRules` | `(config: ModelsConfig, options?: GenerateRulesOptions) => string` | Firestore Rules source. |
+| `generateRulesFromYaml` | `(yamlText: string, options?: GenerateRulesOptions) => string` | Parse YAML and generate rules. |
+| `generateFixtures` | `(config: ModelsConfig, options?: GenerateFixturesOptions) => string` | TypeScript fixture factories. |
+| `generateFixturesFromYaml` | `(yamlText: string, options?: GenerateFixturesOptions) => string` | Parse YAML and generate fixtures. |
 | `YamlModelError` | `class extends Error` | Optional `path`; the message is prefixed with it |
 
-Types: `SchemaLibrary`, `StringFormat`, `FieldSpec`, `TimestampsSpec`, `ModelSpec`, `ModelsConfig`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreIndexesConfig`.
+Types: `SchemaLibrary`, `StringFormat`, `FieldSpec`, `TimestampsSpec`, `ModelSpec`, `ModelsConfig`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreFieldOverride`, `FirestoreFieldOverrideIndex`, `FirestoreIndexesConfig`, `ModelRulesSpec`, `YamlScopeSpec`, `GenerateRulesOptions`, `GenerateFixturesOptions`.
 
 ---
 

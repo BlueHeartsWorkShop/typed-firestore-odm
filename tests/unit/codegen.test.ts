@@ -899,3 +899,386 @@ describe('YAML validateOnUpdate fieldSchemas pruning', () => {
     expect(source).not.toMatch(/\r(?!\n)/);
   });
 });
+
+describe('YAML unknownUpdatePath', () => {
+  it.each(['allow', 'strip', 'error'] as const)('emits standalone %s', mode => {
+    const yaml = `m: { unknownUpdatePath: ${mode}, fields: { name: string } }`;
+    expect(parsedModel(yaml).unknownUpdatePath).toBe(mode);
+    const code = generateFromYaml(yaml);
+    expect(code).toContain(`unknownUpdatePath: '${mode}'`);
+    expect(code.includes('fieldSchemas: {}')).toBe(mode !== 'allow');
+  });
+
+  it.each(['allow', 'strip', 'discard', 'false'])('rejects an invalid strict combination with %s', mode => {
+    expect(errorPath(`m: { validateOnUpdate: strict, unknownUpdatePath: ${mode} }`)).toBe('m.unknownUpdatePath');
+  });
+
+  it('accepts error with strict validation and rejects unknown modes without strict validation', () => {
+    expect(parsedModel('m: { validateOnUpdate: strict, unknownUpdatePath: error }').unknownUpdatePath).toBe('error');
+    expect(errorPath('m: { unknownUpdatePath: discard }')).toBe('m.unknownUpdatePath');
+  });
+});
+
+describe('YAML static scopes', () => {
+  it('parses operators and both QuerySpec orderBy forms', () => {
+    expect(parsedModel(`
+m:
+  scopes:
+    advanced:
+      where:
+        a: { eq: { a: 1 }, ne: null }
+        b: { lt: 9, lte: 8, gt: 0, gte: 1 }
+        c: { in: [1, 2], notIn: [3] }
+        d: { arrayContains: 1, arrayContainsAny: [2, 3] }
+        e: true
+      orderBy: [{ field: a }, { field: b, direction: desc }]
+      select: [a, b]
+      limit: 2
+    mapping:
+      orderBy: { a: desc, b: asc }
+      limitToLast: 1
+`).scopes).toEqual({
+      advanced: {
+        where: {
+          a: { eq: { a: 1 }, ne: null }, b: { lt: 9, lte: 8, gt: 0, gte: 1 },
+          c: { in: [1, 2], notIn: [3] }, d: { arrayContains: 1, arrayContainsAny: [2, 3] }, e: true,
+        },
+        orderBy: [{ field: 'a' }, { field: 'b', direction: 'desc' }],
+        select: ['a', 'b'],
+        limit: 2,
+      },
+      mapping: { orderBy: { a: 'desc', b: 'asc' }, limitToLast: 1 },
+    });
+  });
+
+  it.each([
+    ['{ startAt: [1] }', 'startAt'],
+    ['{ where: [1] }', 'where'],
+    ['{ where: { score: { between: [1, 2] } } }', 'where.score.between'],
+    ['{ where: { score: { in: 1 } } }', 'where.score.in'],
+    ['{ where: { score: { arrayContainsAny: [] } } }', 'where.score.arrayContainsAny'],
+    ['{ where: { score: &loop [*loop] } }', 'where.score.0'],
+    ['{ orderBy: score }', 'orderBy'],
+    ['{ orderBy: { score: descending } }', 'orderBy.score'],
+    ['{ orderBy: [{ field: score, direction: up }] }', 'orderBy.0.direction'],
+    ['{ orderBy: [{ direction: asc }] }', 'orderBy.0.field'],
+    ['{ orderBy: [{ field: score, extra: true }] }', 'orderBy.0.extra'],
+    ['{ select: [] }', 'select'],
+    ['{ select: [1] }', 'select'],
+    ['{ select: [""] }', 'select.0'],
+    ['{ limit: 0 }', 'limit'],
+    ['{ limitToLast: 1.5 }', 'limitToLast'],
+    ['{ limit: "1" }', 'limit'],
+  ])('rejects invalid scope %s', (scope, path) => {
+    expect(errorPath(`m: { scopes: { invalid: ${scope} } }`)).toBe(`m.scopes.invalid.${path}`);
+  });
+});
+
+describe('YAML stage modifiers', () => {
+  it.each(['readOnly, writeOnly', 'readOnly, createOnly', 'writeOnly, createOnly'])('rejects %s', flags => {
+    const modifiers = flags.split(', ').map(flag => `${flag}: true`).join(', ');
+    expect(errorPath(`m: { fields: { f: { type: string, ${modifiers} } } }`)).toBe('m.fields.f');
+  });
+
+  it('checks inherited stage modifiers and validates boolean values', () => {
+    expect(errorPath(`
+types: { Secret: { type: string, writeOnly: true } }
+models: { m: { fields: { f: { type: Secret, readOnly: true } } } }
+`)).toBe('models.m.fields.f');
+    expect(errorPath('m: { fields: { f: { type: string, readOnly: yes } } }')).toBe('m.fields.f.readOnly');
+  });
+
+  it('collects createOnly paths alongside declared and flagged immutable fields', () => {
+    const fields = '{ serial: { type: string, immutable: true }, data: { issued: { type: string, createOnly: true } } }';
+    expect(parsedModel(`m: { fields: ${fields} }`).immutableFields).toEqual(['createdAt', 'serial', 'data.issued']);
+    expect(parsedModel(`m: { timestamps: false, fields: ${fields} }`).immutableFields).toEqual(['serial', 'data.issued']);
+    expect(parsedModel(`m: { immutableFields: [data.issued], fields: ${fields} }`).immutableFields)
+      .toEqual(['data.issued', 'serial']);
+  });
+
+  it.each(['zod', 'valibot'] as const)('keeps legacy output when stage flags are false with %s', schema => {
+    const legacy = generateFromYaml('m: { fields: { f: { type: string } } }', { schema });
+    expect(generateFromYaml(
+      'm: { fields: { f: { type: string, readOnly: false, writeOnly: false, createOnly: false } } }',
+      { schema },
+    )).toBe(legacy);
+    expect(legacy).not.toContain('create:');
+    expect(legacy).not.toContain('set:');
+  });
+});
+
+describe('generated YAML Group 1 code', () => {
+  const YAML = `
+models:
+  accounts:
+    validateOnUpdate: true
+    unknownUpdatePath: strip
+    fields:
+      rank: int
+      issued: { type: string, createOnly: true }
+      secret: { type: string, writeOnly: true }
+      status: { type: string, readOnly: true, default: ready }
+      settings:
+        type: object
+        fields:
+          label: string
+          memo: { type: string, optional: true, writeOnly: true }
+          proof: { type: string, optional: true, createOnly: true }
+          internal: { type: string, optional: true, readOnly: true }
+        default: { label: default, memo: hidden, proof: issued, internal: admin }
+      entries:
+        type: array
+        item: { type: object, fields: { value: string, token: { type: string, writeOnly: true } } }
+        default: [{ value: public, token: hidden }]
+    scopes:
+      top-ranked:
+        where: { rank: { gte: 1 } }
+        orderBy: { rank: desc }
+        select: [rank]
+        limit: 1
+    subcollections:
+      events:
+        injectId: false
+        timestamps: false
+        fields:
+          seq: int
+          key: { type: string, writeOnly: true }
+        scopes:
+          latest:
+            orderBy: [{ field: seq, direction: asc }]
+            limitToLast: 1
+  guarded: { unknownUpdatePath: error, timestamps: false, fields: { name: string } }
+  stripped: { unknownUpdatePath: strip, timestamps: false, fields: { name: string } }
+  permissive: { unknownUpdatePath: allow, timestamps: false, fields: { name: string } }
+`;
+
+  it.each(['zod', 'valibot'] as const)('type-checks and executes with %s', async schema => {
+    const dir = mkdtempSync(join(root, 'tests/.codegen-'));
+    try {
+      const source = join(root, 'src');
+      const file = join(dir, 'models.gen.ts');
+      const code = generateFromYaml(YAML, { schema, packageName: source }).replaceAll(`'${source}'`, `'${source}/index'`);
+      writeFileSync(file, code);
+      const assertions = join(dir, 'assertions.ts');
+      writeFileSync(assertions, `
+import type { Accounts, AccountsCreateInput, AccountsEvents, AccountsUpdateInput } from './models.gen';
+import { createTypedDatabase } from './models.gen';
+import type { FirestoreAdapter } from '${source}/index';
+
+declare const adapter: FirestoreAdapter;
+declare const account: Accounts;
+declare const event: AccountsEvents;
+const accounts = createTypedDatabase(adapter).collections.accounts;
+const id: string = account.id;
+const issued: string = account.issued;
+const status: string = account.status;
+// @ts-expect-error writeOnly is absent from reads
+account.secret;
+// @ts-expect-error nested writeOnly is absent from reads
+account.entries[0]?.token;
+// @ts-expect-error injectId is false
+event.id;
+const input: AccountsCreateInput = { rank: 1, issued: 'once', secret: 'key' };
+// @ts-expect-error readOnly is absent from create input
+input.status;
+const patch: AccountsUpdateInput = { secret: 'key' };
+// @ts-expect-error createOnly is absent from update input
+patch.issued;
+accounts.doc().set({ rank: 2, secret: 'key' });
+// @ts-expect-error createOnly is absent from set input
+accounts.doc().set({ rank: 2, secret: 'key', issued: 'twice' });
+async function checkScope() {
+  const [row] = await accounts.scopes['top-ranked']().get();
+  if (row) {
+    const rank: number = row.rank;
+    // @ts-expect-error projection only selects rank
+    row.status;
+  }
+  // @ts-expect-error static scopes take no arguments
+  accounts.scopes['top-ranked'](1);
+}
+`);
+      const tsconfig = join(dir, 'tsconfig.json');
+      writeFileSync(tsconfig, JSON.stringify({
+        extends: join(root, 'tsconfig.json'), compilerOptions: { noEmit: true }, include: [], files: [file, assertions],
+      }));
+      try {
+        execFileSync(join(root, 'node_modules/.bin/tsc'), ['-p', tsconfig], { encoding: 'utf8' });
+      } catch (error) {
+        throw new Error((error as { stdout: string }).stdout);
+      }
+
+      const generated = await import(/* @vite-ignore */ file);
+      const { collections } = generated.createTypedDatabase(createMemoryAdapter());
+      const first = collections.accounts.doc('first');
+      const second = collections.accounts.doc('second');
+      await first.create({ rank: 1, issued: 'once', secret: 'key', status: 'spoofed' });
+      await second.create({ rank: 2, issued: 'also once', secret: 'other' });
+      const created = await first.getRaw();
+      expect(created).toMatchObject({
+        issued: 'once', secret: 'key', settings: { label: 'default', memo: 'hidden', proof: 'issued' },
+      });
+      expect(created).not.toHaveProperty('status');
+      expect(created.settings).not.toHaveProperty('internal');
+      expect(await first.get()).toEqual({
+        id: 'first', rank: 1, issued: 'once', status: 'ready',
+        settings: { label: 'default', proof: 'issued' }, entries: [{ value: 'public' }],
+      });
+
+      const fieldSchemas = generated.accountsModel.options.fieldSchemas;
+      expect(Object.keys(fieldSchemas)).toEqual(['rank', 'secret', 'settings', 'settings.label', 'settings.memo', 'entries']);
+      await first.update({ issued: 'twice', 'settings.proof': 'changed', status: 'spoofed', secret: 'new' });
+      const updated = await first.getRaw();
+      expect(updated).toMatchObject({ issued: 'once', secret: 'new', settings: { proof: 'issued' } });
+      expect(updated).not.toHaveProperty('status');
+      expect(updated.createdAt).toEqual(created.createdAt);
+      expect(await collections.accounts.scopes['top-ranked']().get()).toEqual([{ rank: 2, id: 'second' }]);
+
+      await first.set({ rank: 3, issued: 'twice', secret: 'new', status: 'spoofed' });
+      const replaced = await first.getRaw();
+      expect(replaced.settings).toEqual({ label: 'default', memo: 'hidden' });
+      expect(replaced).not.toHaveProperty('issued');
+      expect(replaced).not.toHaveProperty('status');
+
+      const events = first.subcollection('events');
+      await events.doc('e1').create({ seq: 1, key: 'one' });
+      await events.doc('e2').create({ seq: 2, key: 'two' });
+      expect(await events.scopes.latest().get()).toEqual([{ seq: 2 }]);
+
+      for (const name of ['guarded', 'stripped', 'permissive']) {
+        await collections[name].doc('one').create({ name: 'before' });
+      }
+      await expect(collections.guarded.doc('one').update({ name: 'after' })).rejects.toThrow('Unknown update path');
+      await collections.stripped.doc('one').update({ name: 'after' });
+      await collections.permissive.doc('one').update({ name: 'after' });
+      expect(await collections.stripped.doc('one').getRaw()).toEqual({ name: 'before' });
+      expect(await collections.permissive.doc('one').getRaw()).toEqual({ name: 'after' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+describe('YAML single-field index overrides', () => {
+  it('merges overrides across union variants and accepts static fields named item and value', () => {
+    const yaml = `
+m:
+  fields:
+    item: { type: string, index: false }
+    value: { type: date, index: false }
+    choice:
+      type: union
+      discriminator: kind
+      variants:
+        first:
+          meta: { expiresAt: { type: date, ttl: true } }
+        second:
+          meta: { expiresAt: { type: date, index: false } }
+`;
+    expect(generateFirestoreIndexes(parseModelsYaml(yaml)).fieldOverrides).toEqual([
+      { collectionGroup: 'm', fieldPath: 'item', indexes: [] },
+      { collectionGroup: 'm', fieldPath: 'value', indexes: [] },
+      { collectionGroup: 'm', fieldPath: 'choice.meta.expiresAt', ttl: true, indexes: [] },
+    ]);
+  });
+
+  it.each([
+    ['array', 'item', 'index', 'false'],
+    ['array', 'item', 'ttl', 'true'],
+    ['record', 'value', 'index', 'false'],
+    ['record', 'value', 'ttl', 'true'],
+  ])('rejects %s %s with %s: %s', (type, child, option, value) => {
+    const inline = `m: { fields: { f: { type: ${type}, ${child}: { type: date, ${option}: ${value} } } } }`;
+    expect(errorPath(inline)).toBe(`m.fields.f.${child}.${option}`);
+    const shorthand = type === 'array' ? 'Timed[]' : 'record(Timed)';
+    const named = `types: { Timed: { type: date, ${option}: ${value} } }\nmodels: { m: { fields: { f: '${shorthand}' } } }`;
+    expect(errorPath(named)).toBe(`models.m.fields.f.${child}.${option}`);
+  });
+  it('combines TTL and index exemptions across nested fields and shared collection groups', () => {
+    const yaml = `
+types: { Expiry: date }
+models:
+  users:
+    name: people
+    indexes: [[name, rank desc]]
+    fields:
+      name: { type: string, index: false }
+      metadata:
+        expiry: { type: Expiry, ttl: true }
+      disabled: { type: date, ttl: true, index: false }
+      untouched: { type: int, ttl: false, index: true }
+    subcollections:
+      posts:
+        fields:
+          expiry: { type: timestamp, ttl: true }
+          title: { type: string, index: false }
+  teams:
+    subcollections:
+      posts:
+        fields:
+          expiry: { type: timestamp, index: false }
+          title: { type: string, index: false }
+`;
+    const expected = {
+      indexes: [{ collectionGroup: 'people', queryScope: 'COLLECTION', fields: [asc('name'), desc('rank')] }],
+      fieldOverrides: [
+        { collectionGroup: 'people', fieldPath: 'name', indexes: [] },
+        { collectionGroup: 'people', fieldPath: 'metadata.expiry', ttl: true, indexes: [
+          { order: 'ASCENDING', queryScope: 'COLLECTION' },
+          { order: 'DESCENDING', queryScope: 'COLLECTION' },
+          { arrayConfig: 'CONTAINS', queryScope: 'COLLECTION' },
+        ] },
+        { collectionGroup: 'people', fieldPath: 'disabled', ttl: true, indexes: [] },
+        { collectionGroup: 'posts', fieldPath: 'expiry', ttl: true, indexes: [] },
+        { collectionGroup: 'posts', fieldPath: 'title', indexes: [] },
+      ],
+    };
+    expect(generateFirestoreIndexes(parseModelsYaml(yaml))).toEqual(expected);
+    expect(JSON.parse(generateIndexesFromYaml(yaml))).toEqual(expected);
+  });
+
+  it.each([
+    ['type: string, ttl: true', 'ttl'],
+    ['type: timestamp, ttl: yes', 'ttl'],
+    ['type: string, index: off', 'index'],
+  ])('rejects invalid field options %s', (options, key) => {
+    expect(errorPath(`m: { fields: { f: { ${options} } } }`)).toBe(`m.fields.f.${key}`);
+  });
+
+  it('omits fieldOverrides without TTL or index exemptions', () => {
+    expect(generateIndexesFromYaml('m: { fields: { f: { type: string, index: true, ttl: false } } }'))
+      .toBe('{\n  "indexes": []\n}\n');
+  });
+});
+
+describe('YAML metadata fields and literals', () => {
+  it.each(['', ' ', '__proto__', 'constructor', 'prototype'])('rejects reserved or empty metadata field %j', value => {
+    const field = JSON.stringify(value);
+    for (const [option, path] of [
+      [`versionField: ${field}`, 'versionField'],
+      [`softDelete: { enabled: false, field: ${field} }`, 'softDelete.field'],
+      [`timestamps: { createdAtField: ${field} }`, 'timestamps.createdAtField'],
+      [`timestamps: { updatedAtField: ${field} }`, 'timestamps.updatedAtField'],
+      [`parentalIdField: ${field}`, 'parentalIdField'],
+    ]) {
+      expect(errorPath(`m: { ${option} }`)).toBe(`m.${path}`);
+    }
+  });
+
+  it.each(['"."', '"nested.field"', 'null', '12'])('rejects non-field version and soft-delete names %s', value => {
+    expect(errorPath(`m: { versionField: ${value} }`)).toBe('m.versionField');
+    expect(errorPath(`m: { softDelete: { field: ${value} } }`)).toBe('m.softDelete.field');
+  });
+
+  it.each(['.nan', '.inf', '-.inf'])('rejects non-finite numbers in nested literals (%s)', value => {
+    const migration = `m: { migrations: [{ toVersion: 2, ops: [{ op: default, field: a, value: { x: [${value}] } }] }] }`;
+    const scope = `m: { scopes: { sample: { where: { a: { eq: [${value}] } } } } }`;
+    expect(errorOf(migration)).toMatchObject({ path: 'm.migrations.0.ops.0.value.x.0', message: /finite number/ });
+    expect(errorOf(scope)).toMatchObject({ path: 'm.scopes.sample.where.a.eq.0', message: /finite number/ });
+  });
+
+  it('accepts finite numeric migration defaults', () => {
+    const model = parsedModel('m: { migrations: [{ toVersion: 2, ops: [{ op: default, field: a, value: { x: [-1.5, 0, 2] } }] }] }');
+    expect(model.migrations?.[0]?.ops[0]).toEqual({ op: 'default', field: 'a', value: { x: [-1.5, 0, 2] } });
+  });
+});

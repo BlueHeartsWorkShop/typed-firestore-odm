@@ -6,6 +6,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Added
+
+- Set `unknownUpdatePath` independently to pass through, strip, or reject unmatched partial-update paths.
+- Define reusable static YAML `scopes` backed by `QuerySpec`.
+- Generate separate `get`, `create`, and `set` schemas with `readOnly`, `writeOnly`, and `createOnly`.
+- Generate single-field index exemptions and TTL policies with `index: false` and `ttl: true`.
+- Generate Firestore Security Rules with `--rules` or `generateFirestoreRules`.
+- Generate typed test fixture factories with `--fixtures` or `generateFixtures`.
+- Apply declarative `schemaVersion`, `versionField`, and `migrations` on converted reads using `rename`, `copy`, `default`, `coerce`, or `drop`.
+- Enable in-place `softDelete` with `doc.softDelete()`, `doc.restore()`, and the `active()` and `trashed()` scopes.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
@@ -80,7 +93,8 @@ Initial clean-room release.
 - Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases/tag/v0.1.0

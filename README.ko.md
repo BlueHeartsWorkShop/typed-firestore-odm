@@ -11,6 +11,17 @@
 
 TypeScript를 위한 타입 안전 Firestore ODM 라이브러리입니다. [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
+## v0.4.0 릴리즈 하이라이트 (2026-12-28)
+
+- `unknownUpdatePath`를 독립 설정해 검증기와 일치하지 않는 부분 업데이트 경로를 통과시키거나 제거하거나 거부합니다.
+- `QuerySpec`으로 재사용 가능한 정적 YAML `scopes`를 선언합니다.
+- `readOnly`, `writeOnly`, `createOnly`로 `get`, `create`, `set` 스키마를 분리해 생성합니다.
+- `index: false`와 `ttl: true`로 단일 필드 색인 제외와 TTL 정책을 생성합니다.
+- `--rules` 또는 `generateFirestoreRules`로 Firestore Security Rules를 생성합니다.
+- `--fixtures` 또는 `generateFixtures`로 타입 지정 테스트 픽스처 팩토리를 생성합니다.
+- 변환 읽기에 `schemaVersion`, `versionField`, `migrations`를 적용합니다. 지원 연산은 `rename`, `copy`, `default`, `coerce`, `drop`입니다.
+- `softDelete`를 켜면 `doc.softDelete()`, `doc.restore()`, `active()`, `trashed()`로 원본 문서의 삭제 상태를 관리할 수 있습니다.
+
 ![아키텍처 개요](https://raw.githubusercontent.com/BlueHeartsWorkShop/typed-firestore-odm/main/docs/images/architecture-overview-ko.svg)
 
 ## 엔트리포인트
@@ -119,7 +130,7 @@ Web SDK에는 네이티브 `create`가 없으므로, 웹 어댑터는 `create()`
 
 ### 쓰기 동작
 
-- `create()`와 `set()`은 `set` 스키마(없으면 `base`)로 검증합니다. `update()`와 `set(data, { merge: true })`는 부분 데이터를 쓰며 기본적으로 스키마 검증을 **하지 않습니다**. `fieldSchemas`(및 `unknownUpdatePath`) 또는 코드젠의 YAML `validateOnUpdate`로 변경 경로 검증을 옵트인할 수 있습니다. 자세한 내용은 [스키마 및 마이그레이션](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/schemas-and-migrations.ko.md)을 참고하세요.
+- `create()`는 `create ?? set ?? base`, 전체 `set()`은 `set ?? base` 스키마로 검증합니다. `update()`와 `set(data, { merge: true })`는 부분 데이터를 쓰며 기본적으로 스키마 검증을 **하지 않습니다**. `fieldSchemas`(및 `unknownUpdatePath`) 또는 코드젠의 YAML `validateOnUpdate`로 변경 경로 검증을 옵트인할 수 있습니다. 자세한 내용은 [스키마 및 마이그레이션](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/schemas-and-migrations.ko.md)을 참고하세요.
 - `createdAt` / `updatedAt`은 자동으로 추가됩니다. `timestamps: false`로 끌 수 있습니다.
 - merge 없는 `set()`은 문서를 덮어쓰며 `createdAt`을 유지하지 않습니다. 유지하려면 `update()`나 merge를 사용하세요.
 
@@ -246,7 +257,7 @@ const ranked = await Post.collectionGroup(adapter).orderBy('rank', 'desc').limit
 
 컬렉션 ID는 자식 모델의 `name`입니다. 실제 Firestore에서는 필터·정렬이 있는 컬렉션 그룹 쿼리에 색인이 필요할 수 있습니다.
 
-## 소프트 삭제(`ArchiveCollection`)와 복원
+## 보관과 복원 (`ArchiveCollection`)
 
 ```ts
 import { z } from 'zod';

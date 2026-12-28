@@ -36,7 +36,7 @@ export interface SchemaSet<
 | `set(data)` (merge 아님) | `schemas.set ?? schemas.base` | `validateOnWrite !== false` | `SchemaValidationError` 발생 |
 | `set(data, { merge: true })` / `set(data, { mergeFields })` | `fieldSchemas`(변경 경로만) | `fieldSchemas`가 없으면 생략(`validateOnWrite !== false`일 때 동작) | `writeFilters` 실행, 보호 필드 제거 후 `updatedAt` 추가 |
 | `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | `fieldSchemas`(변경 경로만) | `fieldSchemas`가 없으면 생략(`validateOnWrite !== false`일 때 동작) | `writeFilters` 실행, 보호 필드 제거 후 `updatedAt` 추가 |
-| `archive()`, `restore()` | 없음 | 생략 | `id`(restore 시 `archivedAt` 포함) 제거 후 타임스탬프 갱신 |
+| `doc.archive()`, `archiveCollection.restore(id, targetCollection)` | 없음 | 생략 | `id`(restore 시 `archivedAt` 포함) 제거 후 타임스탬프 갱신 |
 
 ### 왜 분리해야 하는가
 
@@ -93,6 +93,20 @@ export const User = defineModel({
 > `Model`은 각 단계의 동기 타입 가드 `User.isBase(value)`, `User.isGet(value)`, `User.isSet(value)`, `User.isCreate(value)`도 제공한다. `safeValidateSchema`는 동기 전용이므로 `~standard.validate()`가 Promise/thenable을 반환하는 비동기 스키마를 넘기면 `Error: Schema validation is asynchronous. Use safeValidateSchemaAsync`가 발생한다.
 >
 > 쓰기 시 정규화, 파생 필드(예: `emailLower`), `schemaVersion` 기록이 필요하면 `readFilters`와 함께 `writeFilters`를 사용한다. `create`에서는 `id` 제거 후 `create ?? set ?? base` 검증 전에 실행되고, `set`과 `update`에서는 보호 필드 제거를 우회하지 못하도록 `stripUpdateFields` 전에 실행된다.
+
+---
+
+### 읽기·생성·전체 쓰기 스키마 생성
+
+YAML에서 `readOnly`는 `get`에만, `writeOnly`는 `create`와 `set`에, `createOnly`는 `get`과 `create`에 필드를 포함합니다. 정적 `createOnly` 경로는 `immutableFields`에 추가됩니다. 부분 쓰기에서도 `readOnly` 필드를 보호하려면 `immutable: true`를 추가하세요. 원시 읽기나 검증을 끈 읽기에서는 `writeOnly` 필드가 노출될 수 있습니다. [YAML 코드 생성](./yaml-codegen.ko.md) 참고.
+
+### 원본 문서의 소프트 삭제
+
+`softDelete: true`는 `deletedAt`을 사용합니다. 사용자 지정 최상위 필드를 쓰려면 `softDelete: { field: 'removedAt' }`으로 설정합니다. 생성과 전체 `set`은 마커의 기본값으로 `null`을 기록하고, 명시한 `null` 이외의 값은 유지합니다. `doc.softDelete()`는 `serverTimestamp()`를, `doc.restore()`는 `null`을 기록합니다. 두 메서드는 `Promise<void>`를 반환하며, 트랜잭션과 타입 지정 배치는 동기 메서드 `softDelete(doc)`, `restore(doc)`로 쓰기를 대기열에 추가합니다.
+
+두 메서드는 쓰기 hook과 타임스탬프 처리를 포함한 업데이트 파이프라인을 사용합니다. 변경 경로 검증에서 마커에 쓰는 `null`과 서버 타임스탬프 센티널은 `unknownUpdatePath: 'error'`에서도 허용됩니다. 마커는 업데이트 제외 목록에 넣지 마세요. 검증된 읽기에서 마커를 반환하려면 `null`과 타임스탬프를 허용하는 필드를 get 스키마에 선언하세요. 마커가 없는 기존 문서를 지원하려면 선택 필드로 선언합니다.
+
+일반 읽기와 쿼리는 두 상태를 모두 포함합니다. 상태별 조회에는 `collection.scopes.active()`(마커가 `null`)와 `collection.scopes.trashed()`(마커가 `null`과 다름)를 사용하세요. 기존 문서를 활성 쿼리에 포함하려면 누락된 마커를 `null`로 백필하세요. [정적 스코프](./yaml-codegen.ko.md) 참고.
 
 ---
 
@@ -362,7 +376,7 @@ await users.doc('ada').update({ 'profile.visits': 'x' });           // SchemaVal
 | 옵션 | 값 | 동작 |
 | --- | --- | --- |
 | `fieldSchemas` | `Record<string, StandardSchema>` | 옵트인. 키는 점 경로이며 `*`는 레코드의 임의 키 하나와 일치합니다. 부모 항목(`profile`)은 쓰기가 값 전체를 교체할 때 전체를 검증하고, 자식 항목(`profile.city`)은 쓰기가 병합될 때 개별 키를 검증·변환합니다. |
-| `unknownUpdatePath` | `'allow'`(기본) \| `'strip'` \| `'error'` | 어느 항목과도 일치하지 않는 경로 처리: 그대로 통과, 조용히 제거, `SchemaValidationError`(`Unknown update path: ...`) 발생. `fieldSchemas`가 있을 때만 동작합니다(명시적 빈 `{}`도 활성화). `mergeFields`로 명시한 알 수 없는 경로는 `'strip'`에서도 제거되지 않고 보고됩니다. |
+| `unknownUpdatePath` | `'allow'`(기본값) \| `'strip'` \| `'error'` | 검증기와 일치하지 않는 변경 경로를 통과시키거나 제거하거나 거부합니다. `fieldSchemas: {}`만 지정해도 정책이 활성화됩니다. `mergeFields`를 쓰면 `'strip'`이 마스크에 지정된 경로를 유지합니다. |
 
 세부 규칙:
 
@@ -376,12 +390,60 @@ await users.doc('ada').update({ 'profile.visits': 'x' });           // SchemaVal
 > [!WARNING]
 > **검증 없는 `update()`와 읽기 측 `{ validate: false }`를 함께 쓰면 손상이 숨겨질 수 있습니다.** `fieldSchemas`가 없으면 `update({ 'profile.visits': increment(1) })`는 검증되지 않으며, Firestore는 기존 값이 숫자가 아니면(레거시 `'42'`) 오류 없이 피연산자 `1`로 덮어씁니다. 이후 `get({ validate: false })`(또는 기본적으로 검증하지 않는 `select()`)로 읽으면 손상된 문서가 아무 오류 없이 통과합니다. `fieldSchemas`(또는 YAML `validateOnUpdate`)를 설정해 잘못된 쓰기를 경계에서 거부하세요. 초기화를 감지하는 회귀 테스트는 [테스트](./testing.md)를 참고하세요.
 
+### 색인·규칙·픽스처 출력
+
+스키마 필드에서 배포용 설정과 테스트 데이터도 생성할 수 있습니다. 단일 필드 색인을 제외하려면 `index: false`, `date` 또는 `timestamp` 필드에 TTL을 적용하려면 `ttl: true`를 설정합니다. CLI의 `--indexes`는 이 설정을 `fieldOverrides`에 기록합니다. `--rules`의 `generateFirestoreRules`는 저장 형태 검증과 모델의 접근 조건을 결합합니다. `--fixtures`의 `generateFixtures`는 get과 create 단계의 팩토리를 각각 생성합니다. [YAML 코드 생성](./yaml-codegen.ko.md)과 [테스팅](./testing.ko.md) 참고.
+
+---
+
 ## 7. 무중단 스키마 진화 및 마이그레이션
 
 Firestore는 스키마리스이므로 배포 중 구버전과 신버전 문서가 공존한다. 다음 두 전략을 조합한다.
 
 1. **읽기 시 지연 마이그레이션(Lazy migration)**: `schemaVersion` + `readFilters`로 배포 즉시 무중단 호환성 확보.
 2. **배치 백필 마이그레이션(Batch backfill)**: `stream()` + `bulkUpdate()`로 저장 데이터를 일괄 갱신해 신규 필드 쿼리·인덱스 활성화.
+
+### 선언형 마이그레이션
+
+`schemaVersion`에 양의 정수를 설정하면 생성과 전체 `set`에 기록합니다. `versionField`는 저장할 필드 이름이며 기본값은 `schemaVersion`입니다. 변환 읽기는 `validate: false`일 때도 읽기 필터, transform, hook, 검증보다 먼저 대기 중인 `migrations`를 적용합니다. 원시 읽기는 저장된 버전과 필드를 반환합니다. 쿼리에서 새 필드를 사용하려면 백필로 변경 사항을 저장하세요.
+
+```ts
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { z } from 'zod';
+
+const profileSchema = z.object({
+  displayName: z.string(),
+  visits: z.number().int(),
+});
+
+const Profile = defineModel({
+  name: 'profiles',
+  schemas: {
+    base: profileSchema,
+    get: profileSchema.extend({ schemaVersion: z.number().int() }),
+  },
+  schemaVersion: 2,
+  migrations: [{
+    toVersion: 2,
+    ops: [
+      { op: 'rename', from: 'name', to: 'displayName' },
+      { op: 'coerce', field: 'visits', to: 'int' },
+      { op: 'default', field: 'visits', value: 0 },
+      { op: 'drop', field: 'legacyFlag' },
+    ],
+  }],
+});
+```
+
+| 연산 | 속성 | 동작 |
+| --- | --- | --- |
+| `rename` | `from`, `to` | 원본이 존재하고 대상이 없거나 `undefined`이면 값을 이동합니다. |
+| `copy` | `from`, `to` | 같은 조건에서 값을 복사합니다. |
+| `default` | `field`, `value` | 없거나 `undefined`인 값을 채웁니다. |
+| `coerce` | `field`, `to` | 가능하면 `number`, `int`, `string`, `boolean`, `date`로 변환합니다. 변환에 실패하면 기존 값을 유지합니다. |
+| `drop` | `field` | 존재하는 필드를 제거합니다. |
+
+`field`, `from`, `to`는 중첩 맵의 점 경로를 지원합니다. 각 단계에는 `toVersion`과 순서대로 적용할 `ops` 목록이 필요합니다. 코어의 `applyMigrations(data, options)`는 복사본에 대상 버전 오름차순으로 단계를 적용합니다. 버전이 없거나 `null`이면 1부터 시작하며, 유효하지 않은 다른 값은 `RangeError`를 발생시킵니다. `schemaVersion`을 지정하면 해당 버전까지 적용하고 결과에 버전을 기록합니다. 이미 더 높은 버전의 문서는 기존 버전과 필드를 유지합니다. 대상 버전을 생략하면 대기 중인 단계를 모두 적용하고 버전 필드는 그대로 둡니다. `Model.extend()`는 마이그레이션 목록을 병합하고 중복 대상 버전을 거부합니다.
 
 ### 패턴 A: 지연 마이그레이션 (v1 → v2 → v3)
 

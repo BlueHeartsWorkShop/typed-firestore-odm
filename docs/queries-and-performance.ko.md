@@ -81,9 +81,21 @@ const stats = await orders
 3. **페이지네이션과 함께 쓸 때 `orderBy` 필드를 `select()`에서 빼지 말 것:** `paginate()`는 `lastSnapshot.data()`에서 커서 값을 읽는다. `.orderBy('price', 'desc').select('name').paginate({ pageSize: 20 })`처럼 정렬 필드를 누락하면 `getFieldByPath(data, 'price')`가 `undefined`를 반환해 다음 페이지 커서가 깨진다.
 4. **경로 충돌 처리:** `projectFields()`는 `undefined` 값을 건너뛰고 빈 경로 세그먼트를 무시하며, 앞서 선택된 경로가 이미 원시값으로 채워진 키 아래에 중첩 경로를 프로젝션하려 하면(예: `'meta'`가 원시값인데 `'meta.tag'`도 선택) 충돌 경로를 조용히 건너뛴다.
 
+### 정적 스코프와 소프트 삭제 쿼리
+
+YAML의 `scopes`는 정적 `QuerySpec` 제약을 재사용합니다. 코드젠은 `q.apply(spec)`을 호출하는 콜백을 생성합니다. 컬렉션이나 컬렉션 그룹에서 이름으로 스코프를 호출하고 반환된 쿼리에 빌더를 이어서 사용하세요. [YAML 코드 생성](./yaml-codegen.ko.md)에서 예제를 확인할 수 있습니다.
+
+소프트 삭제를 켜면 `active()`는 `where(marker, '==', null)`을, `trashed()`는 `where(marker, '!=', null)`을 적용합니다. 기본 마커는 `deletedAt`입니다. 두 내장 스코프는 인자를 받지 않습니다.
+
+```ts
+await users.scopes.active().get();
+await users.scopes.trashed().limit(20).get();
+```
+
+
 ---
 
-## 2. Firestore 복합 인덱스 및 `CollectionGroup` 인덱스 규칙
+## 2. Firestore 복합 인덱스와 `CollectionGroup` 인덱스 규칙
 
 `typed-firestore-odm`은 Firestore 서버 측 인덱스 요구 사항을 우회하지 않으며, **`createMemoryAdapter()`는 인덱스를 검증하지 않는다.** 단위 테스트를 모두 통과한 쿼리라도 인덱스가 배포되지 않았으면 프로덕션이나 Emulator에서 `FAILED_PRECONDITION`(Admin `code: 9` / Web `'failed-precondition'`)으로 실패한다.
 
@@ -167,6 +179,31 @@ Firestore의 자동 단일 필드 인덱스는 `COLLECTION` 범위에만 적용�
 
 > [!TIP]
 > **쿼리하지 않는 대용량 필드는 인덱싱 비활성화(`"indexes": []`):** 웹훅 원본 페이로드나 긴 본문처럼 검색하지 않는 고변동 필드를 제외하면 쓰기 지연, 저장 비용, 문서당 인덱스 엔트리 한도(최대 40,000개)를 줄일 수 있다.
+
+### `firestore.indexes.json`의 `fieldOverrides`
+
+`index: false`는 단일 필드 색인에서 제외하고, `ttl: true`는 `date` 또는 `timestamp` 필드의 Firestore TTL 정책을 생성합니다. TTL만 설정하면 기본 컬렉션 범위의 오름차순, 내림차순, 배열 색인이 생성됩니다. 두 옵션을 함께 지정하면 `ttl: true`와 `indexes: []`가 출력됩니다. 복합 색인은 별도로 선언합니다.
+
+```json
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "comments",
+      "fieldPath": "largeRawPayload",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "sessions",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    }
+  ]
+}
+```
+
+CLI는 `--indexes firestore.indexes.json`으로 이 설정을 기록합니다. 필드 문법은 [YAML 코드 생성](./yaml-codegen.ko.md)을 참고하세요.
 
 ---
 
@@ -392,7 +429,7 @@ const shouldValidate = options?.validate ?? (this.options.validateOnGet !== fals
 > **핫 모델 최적화 팁:**
 > - 중첩 제거가 실제로 필요한 경우가 아니면 `immutableFields`를 평면 키(예: `['id', 'createdAt']`)로 유지한다.
 > - `FieldValue` 센티널은 서버 원자성이 필요한 카운터·업데이트에만 사용한다. 일반 쓰기는 자동으로 무복사 검증 경로를 탄다.
-> - 스키마나 파이프라인 옵션을 바꾼 뒤에는 `pnpm bench`로 회귀 여부를 확인한다([테스팅](./testing.ko.md#4-벤치마킹-및-회귀-추적)).
+> - 스키마나 파이프라인 옵션을 바꾼 뒤에는 `pnpm bench`로 회귀 여부를 확인한다([테스팅](./testing.ko.md)).
 
 ---
 

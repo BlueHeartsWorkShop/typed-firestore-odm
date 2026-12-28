@@ -1,7 +1,11 @@
 import { safeValidateSchema, SchemaValidationError, validateSchema } from '../schema/standard-schema';
 import { isFieldValueSentinel, isTimestampLike, serverTimestamp } from '../types/firestore';
 import type { FieldValueSentinel } from '../types/firestore';
-import { isPlainObject } from '../types/plain-object';
+import { isPlainObject, setOwnProperty } from '../types/plain-object';
+import { applyMigrations, assertMigrations, assertSchemaVersion } from './migrations';
+import type { MigrationOptions } from './migrations';
+import { softDeleteField } from './soft-delete';
+import type { SoftDeleteConfig } from './soft-delete';
 import type { AnyStandardSchema, SchemaSet, StandardSchemaV1 } from '../types/schema';
 
 type DocumentData = Record<string, unknown>;
@@ -50,7 +54,8 @@ export interface TimestampOptions {
 /** How `update()` and merge `set()` treat touched paths that no `fieldSchemas` entry matches. */
 export type UnknownUpdatePathMode = 'allow' | 'strip' | 'error';
 
-export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet> {
+export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet> extends MigrationOptions {
+  readonly softDelete?: SoftDeleteConfig | undefined;
   readonly schemas?: TSchemas | undefined;
   readonly readFilters?: readonly ReadFilter[] | undefined;
   readonly writeFilters?: readonly WriteFilter[] | undefined;
@@ -80,14 +85,6 @@ type Sentinel = { readonly path: SentinelPath; readonly value: WriteTransform };
 
 const OMIT = /* @__PURE__ */ Symbol('omit');
 
-/** Assigns an own property, keeping `__proto__` a plain key instead of invoking the prototype setter. */
-function setOwnProperty(target: DocumentData, key: string, value: unknown): void {
-  if (key === '__proto__') {
-    Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
-  } else {
-    target[key] = value;
-  }
-}
 // Keyed by JSON.stringify(path). OMIT removes the entry from its parent map.
 type Replacements = ReadonlyMap<string, unknown>;
 
@@ -402,6 +399,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   private readonly nestedPrefixes: ReadonlySet<string>;
   private readonly createdAtField: string;
   readonly updatedAtField: string;
+  readonly deletedAtField: string | undefined;
   private readonly archivedAtField: string;
   private readonly timestampsEnabled: boolean;
   private readonly fieldSchemaEntries: readonly (readonly [string, readonly string[], StandardSchemaV1])[];
@@ -412,6 +410,9 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   }
 
   constructor(private readonly options: ConverterPipelineOptions<TSchemas> = {}) {
+    assertSchemaVersion(options.schemaVersion, options.versionField);
+    assertMigrations(options.migrations);
+    this.deletedAtField = softDeleteField(options.softDelete);
     const { immutableFields = ['createdAt'], ignoreAttributesAtUpdate = [] } = options;
     const timestamps: TimestampOptions | undefined =
       typeof options.timestamps === 'boolean' ? { enabled: options.timestamps } : options.timestamps;
@@ -449,7 +450,11 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     context: ReadContext,
     options?: { readonly validate?: boolean | undefined },
   ): DocumentData {
-    const initial = this.options.injectId === false ? { ...data } : { ...data, id: context.id };
+    const { schemaVersion, migrations } = this.options;
+    const source = schemaVersion !== undefined || migrations?.length
+      ? applyMigrations(data, this.options)
+      : data;
+    const initial = this.options.injectId === false ? { ...source } : { ...source, id: context.id };
     const readFiltered = this.options.readFilters?.reduce((value, filter) => filter(value, context), initial) ?? initial;
     const transformed = this.applyReadTransforms(readFiltered, context);
     const afterRead = this.options.hooks?.afterRead;
@@ -472,6 +477,8 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
       ...output,
       ...(this.autoTimestamps ? { [this.createdAtField]: serverTimestamp() } : {}),
       ...this.updatedAt(),
+      ...this.deletionStamp(output, filtered),
+      ...this.versionStamp(),
       ...(parentalIdField !== false && context.parentId !== undefined &&
         !Object.hasOwn(filtered, parentalIdField) && !Object.hasOwn(output, parentalIdField)
         ? { [parentalIdField]: context.parentId }
@@ -489,7 +496,8 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     if (options?.merge === true || options?.mergeFields !== undefined) {
       return { ...this.validateTouched(input, 'merge', options.mergeFields), ...this.updatedAt() };
     }
-    return { ...this.stripUpdateFields(this.validateWrite(input)), ...this.updatedAt() };
+    const output = this.stripUpdateFields(this.validateWrite(input));
+    return { ...output, ...this.updatedAt(), ...this.deletionStamp(output, filtered), ...this.versionStamp() };
   }
 
   toFirestoreUpdate(data: DocumentData, context: WriteContext): DocumentData {
@@ -602,6 +610,10 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     const unknown: string[] = [];
 
     const visit = (value: unknown, path: readonly string[], unknownOverride?: 'allow'): unknown => {
+      if (this.deletedAtField !== undefined && path.join('.') === this.deletedAtField &&
+          (value === null || (isFieldValueSentinel(value) && value.__odmFieldValue === 'serverTimestamp'))) {
+        return value;
+      }
       const mode_ = unknownOverride ?? unknownMode;
       const schema = this.findFieldSchema(path);
       if (isFieldValueSentinel(value)) {
@@ -738,6 +750,19 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
       setOwnProperty(result, key, nested);
     }
     return result;
+  }
+
+  private deletionStamp(output: DocumentData, filtered: DocumentData): DocumentData {
+    const field = this.deletedAtField;
+    if (field === undefined) return {};
+    const value = Object.hasOwn(output, field) ? output[field]
+      : Object.hasOwn(filtered, field) ? filtered[field] : undefined;
+    return { [field]: value ?? null };
+  }
+
+  private versionStamp(): DocumentData {
+    const { schemaVersion, versionField = 'schemaVersion' } = this.options;
+    return schemaVersion === undefined ? {} : { [versionField]: schemaVersion };
   }
 
   private updatedAt(): DocumentData {

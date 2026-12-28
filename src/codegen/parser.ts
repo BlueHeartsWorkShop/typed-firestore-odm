@@ -1,13 +1,17 @@
 import { parse } from 'yaml';
+import type { CoerceTarget, MigrationOp, MigrationStep } from '../converters/migrations';
+import { isSafeFieldName, isSafeTopLevelFieldName } from '../types/plain-object';
 import { YamlModelError } from './types';
 import type {
   FieldSpec,
   FirestoreIndexField,
   IndexSpec,
+  ModelRulesSpec,
   ModelSpec,
   ModelsConfig,
   TimestampsSpec,
   ValidateOnUpdateSpec,
+  YamlScopeSpec,
 } from './types';
 
 type YamlMap = Record<string, unknown>;
@@ -20,9 +24,11 @@ const FORMATS = ['email', 'url', 'uuid'] as const;
 const MODEL_KEYS = [
   'name', 'fields', 'archive', 'archiveCollectionName', 'injectId', 'immutableFields',
   'ignoreAttributesAtUpdate', 'parentalIdField', 'validateOnGet', 'validateOnWrite',
-  'validateOnUpdate', 'timestamps', 'subcollections', 'indexes',
+  'validateOnUpdate', 'unknownUpdatePath', 'scopes', 'timestamps', 'subcollections', 'indexes', 'rules',
+  'schemaVersion', 'versionField', 'migrations', 'softDelete',
 ];
-const FIELD_KEYS = ['type', 'optional', 'nullable', 'default', 'immutable', 'ignoreOnUpdate', 'validateOnUpdate'];
+const FIELD_KEYS = ['type', 'optional', 'nullable', 'default', 'immutable', 'ignoreOnUpdate', 'validateOnUpdate',
+  'readOnly', 'writeOnly', 'createOnly', 'index', 'ttl'];
 const TYPE_KEYS: Record<string, readonly string[]> = {
   string: ['format', 'min', 'max', 'trim', 'lowercase', 'uppercase', 'pattern'],
   number: ['min', 'max'], int: ['min', 'max'],
@@ -33,6 +39,11 @@ const TYPE_KEYS: Record<string, readonly string[]> = {
 const RESERVED_TYPE_NAMES = [...Object.keys(TYPE_KEYS), 'null'];
 const QUERY_SCOPES = ['COLLECTION', 'COLLECTION_GROUP'] as const;
 const INDEX_MODES = ['asc', 'desc', 'array'] as const;
+const RULE_OPERATIONS = ['read', 'write', 'create', 'update', 'delete'] as const;
+const SCOPE_KEYS = ['where', 'orderBy', 'select', 'limit', 'limitToLast'];
+const WHERE_OPERATORS = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'in', 'notIn', 'arrayContains', 'arrayContainsAny'];
+const UNKNOWN_UPDATE_PATHS = ['allow', 'strip', 'error'] as const;
+const COERCE_TARGETS = ['number', 'int', 'string', 'boolean', 'date'] as const satisfies readonly CoerceTarget[];
 
 function fail(message: string, path: string): never {
   throw new YamlModelError(message, path);
@@ -162,7 +173,8 @@ function parseType(text: string, path: string, resolve: Resolve): FieldSpec {
     } else break;
   }
   if (type.endsWith('[]')) {
-    return { kind: 'array', item: parseType(type.slice(0, -2), path, resolve), ...modifiers };
+    const itemPath = `${path}.item`;
+    return { kind: 'array', item: dynamicField(parseType(type.slice(0, -2), itemPath, resolve), itemPath), ...modifiers };
   }
   if (isOneOf(PRIMITIVES, type)) return { kind: type, ...modifiers };
 
@@ -176,7 +188,10 @@ function parseType(text: string, path: string, resolve: Resolve): FieldSpec {
     const values = split(argument, ',').map(value => unquote(value) ?? value);
     return { kind: 'enum', values: enumValues(values, path), ...modifiers };
   }
-  if (call === 'record') return { kind: 'record', value: parseType(argument, path, resolve), ...modifiers };
+  if (call === 'record') {
+    const valuePath = `${path}.value`;
+    return { kind: 'record', value: dynamicField(parseType(argument, valuePath, resolve), valuePath), ...modifiers };
+  }
   const named = resolve(type);
   if (named) return { ...named, ...modifiers };
   return fail(`unknown type "${text}"`, path);
@@ -222,6 +237,22 @@ function parseUnion(
   return { discriminator, variants };
 }
 
+function checkStages(
+  modifiers: Pick<FieldSpec, 'readOnly' | 'writeOnly' | 'createOnly'>,
+  path: string,
+): void {
+  const { readOnly, writeOnly, createOnly } = modifiers;
+  if (readOnly === true && writeOnly === true) fail('readOnly and writeOnly cannot be combined', path);
+  if (readOnly === true && createOnly === true) fail('readOnly and createOnly cannot be combined', path);
+  if (writeOnly === true && createOnly === true) fail('writeOnly and createOnly cannot be combined', path);
+}
+
+function dynamicField(spec: FieldSpec, path: string): FieldSpec {
+  if (spec.index === false) fail('index exemptions require a static field path', `${path}.index`);
+  if (spec.ttl === true) fail('TTL requires a static field path', `${path}.ttl`);
+  return spec;
+}
+
 function parseField(value: unknown, path: string, resolve: Resolve): FieldSpec {
   if (typeof value === 'string') return parseShorthand(value, path, resolve);
   const map = asMap(value, path);
@@ -240,13 +271,27 @@ function parseField(value: unknown, path: string, resolve: Resolve): FieldSpec {
     immutable?: boolean;
     ignoreOnUpdate?: boolean;
     validateOnUpdate?: boolean;
+    readOnly?: boolean;
+    writeOnly?: boolean;
+    createOnly?: boolean;
+    index?: boolean;
+    ttl?: boolean;
   }>({
     optional: optional(map, 'optional', 'boolean', path),
     nullable: optional(map, 'nullable', 'boolean', path),
     immutable: optional(map, 'immutable', 'boolean', path),
     ignoreOnUpdate: optional(map, 'ignoreOnUpdate', 'boolean', path),
     validateOnUpdate: optional(map, 'validateOnUpdate', 'boolean', path),
+    readOnly: optional(map, 'readOnly', 'boolean', path),
+    writeOnly: optional(map, 'writeOnly', 'boolean', path),
+    createOnly: optional(map, 'createOnly', 'boolean', path),
+    index: optional(map, 'index', 'boolean', path),
+    ttl: optional(map, 'ttl', 'boolean', path),
   });
+  checkStages({ ...named, ...modifiers }, path);
+  if (modifiers.ttl === true && !['timestamp', 'date'].includes(named?.kind ?? kind)) {
+    fail('ttl is only allowed on timestamp or date fields', `${path}.ttl`);
+  }
   if (named) return withDefault({ ...named, ...modifiers }, map.default, `${path}.default`);
 
   const min = optional<number>(map, 'min', 'number', path);
@@ -266,8 +311,8 @@ function parseField(value: unknown, path: string, resolve: Resolve): FieldSpec {
     uppercase: optional(map, 'uppercase', 'boolean', path),
     pattern: checkPattern(optional<string>(map, 'pattern', 'string', path), `${path}.pattern`),
     values: kind === 'enum' ? enumValues(map.values, `${path}.values`) : undefined,
-    item: kind === 'array' ? parseField(map.item, `${path}.item`, resolve) : undefined,
-    value: kind === 'record' ? parseField(map.value, `${path}.value`, resolve) : undefined,
+    item: kind === 'array' ? dynamicField(parseField(map.item, `${path}.item`, resolve), `${path}.item`) : undefined,
+    value: kind === 'record' ? dynamicField(parseField(map.value, `${path}.value`, resolve), `${path}.value`) : undefined,
     fields: kind === 'object' ? parseFields(map.fields, `${path}.fields`, resolve) : undefined,
     ...(kind === 'union' ? parseUnion(map, path, resolve) : {}),
     ...modifiers,
@@ -312,7 +357,7 @@ function parseTypes(value: unknown): Resolve {
 }
 
 /** Dot-paths of fields carrying `flag`. Array items and record values have no static path. */
-function flaggedPaths(fields: Fields, flag: 'immutable' | 'ignoreOnUpdate', prefix = ''): string[] {
+export function flaggedPaths(fields: Fields, flag: 'immutable' | 'ignoreOnUpdate' | 'createOnly', prefix = ''): string[] {
   return Object.entries(fields).flatMap(([key, spec]) => {
     const path = `${prefix}${key}`;
     const nested = spec.kind === 'object' ? [spec.fields] : spec.kind === 'union' ? Object.values(spec.variants) : [];
@@ -377,7 +422,9 @@ function parseTimestamps(value: unknown, path: string): TimestampsSpec | undefin
   const fields = ['createdAtField', 'updatedAtField', 'archivedAtField'];
   assertKeys(map, ['enabled', ...fields], path);
   optional(map, 'enabled', 'boolean', path);
-  for (const field of fields) optional(map, field, 'string', path);
+  metadataField(map.createdAtField, `${path}.createdAtField`);
+  metadataField(map.updatedAtField, `${path}.updatedAtField`);
+  optional(map, 'archivedAtField', 'string', path);
   return map as TimestampsSpec;
 }
 
@@ -386,13 +433,192 @@ function parseValidateOnUpdate(value: unknown, path: string): ValidateOnUpdateSp
   return fail("expected a boolean or 'strict'", path);
 }
 
+function nonEmptyField(value: unknown, path: string): string {
+  if (typeof value !== 'string' || value.trim() === '') fail('expected a non-empty field path', path);
+  return value;
+}
+
+function checkLiteralValue(value: unknown, path: string, name: string, ancestors = new Set<object>()): void {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) fail('expected a finite number', path);
+    return;
+  }
+  if (typeof value !== 'object') fail('expected a YAML literal', path);
+  if (ancestors.has(value)) fail(`circular ${name} value`, path);
+  ancestors.add(value);
+  const entries = Object.entries(Array.isArray(value) ? value : asMap(value, path));
+  for (const [key, child] of entries) checkLiteralValue(child, `${path}.${key}`, name, ancestors);
+  ancestors.delete(value);
+}
+
+function parseScopeWhere(value: unknown, path: string): NonNullable<YamlScopeSpec['where']> {
+  const where = asMap(value, path);
+  for (const [field, condition] of Object.entries(where)) {
+    const at = `${path}.${field}`;
+    nonEmptyField(field, at);
+    if (!isMap(condition)) {
+      checkLiteralValue(condition, at, 'scope');
+      continue;
+    }
+    const operators = Object.entries(asMap(condition, at));
+    if (operators.length === 0) fail('expected at least one operator', at);
+    for (const [op, operand] of operators) {
+      const operandPath = `${at}.${op}`;
+      if (!WHERE_OPERATORS.includes(op)) fail(`unknown operator "${op}"; expected one of ${WHERE_OPERATORS.join(', ')}`, operandPath);
+      if (['in', 'notIn', 'arrayContainsAny'].includes(op) && (!Array.isArray(operand) || operand.length === 0)) {
+        fail('expected a non-empty list of values', operandPath);
+      }
+      checkLiteralValue(operand, operandPath, 'scope');
+    }
+  }
+  return where;
+}
+
+function orderDirection(value: unknown, path: string): 'asc' | 'desc' {
+  if (value === 'asc' || value === 'desc') return value;
+  return fail('expected "asc" or "desc"', path);
+}
+
+function parseScopeOrderBy(value: unknown, path: string): NonNullable<YamlScopeSpec['orderBy']> {
+  if (!Array.isArray(value)) {
+    return Object.fromEntries(Object.entries(asMap(value, path)).map(([field, direction]) => {
+      const at = `${path}.${field}`;
+      return [nonEmptyField(field, at), orderDirection(direction, at)];
+    }));
+  }
+  return value.map((entry, i) => {
+    const at = `${path}.${i}`;
+    const map = asMap(entry, at);
+    assertKeys(map, ['field', 'direction'], at);
+    const field = nonEmptyField(map.field, `${at}.field`);
+    return map.direction === undefined ? { field } : { field, direction: orderDirection(map.direction, `${at}.direction`) };
+  });
+}
+
+function positiveInt(value: unknown, path: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) fail('expected a positive integer', path);
+  return value;
+}
+
+function migrationPath(value: unknown, path: string): string {
+  const field = nonEmptyField(value, path);
+  if (field.split('.').some(segment => segment.trim() === '')) fail('field path contains an empty segment', path);
+  return field;
+}
+
+function parseMigrationOp(value: unknown, path: string): MigrationOp {
+  const map = asMap(value, path);
+  switch (map.op) {
+    case 'rename':
+    case 'copy':
+      assertKeys(map, ['op', 'from', 'to'], path);
+      return {
+        op: map.op,
+        from: migrationPath(map.from, `${path}.from`),
+        to: migrationPath(map.to, `${path}.to`),
+      };
+    case 'default':
+      assertKeys(map, ['op', 'field', 'value'], path);
+      checkLiteralValue(map.value, `${path}.value`, 'migration default');
+      return { op: map.op, field: migrationPath(map.field, `${path}.field`), value: map.value };
+    case 'coerce':
+      assertKeys(map, ['op', 'field', 'to'], path);
+      if (!isOneOf(COERCE_TARGETS, map.to)) fail('expected a number, int, string, boolean or date target', `${path}.to`);
+      return { op: map.op, field: migrationPath(map.field, `${path}.field`), to: map.to };
+    case 'drop':
+      assertKeys(map, ['op', 'field'], path);
+      return { op: map.op, field: migrationPath(map.field, `${path}.field`) };
+    default: return fail('expected a rename, copy, default, coerce or drop operation', `${path}.op`);
+  }
+}
+
+function parseMigrations(value: unknown, path: string, schemaVersion: number | undefined): MigrationStep[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) fail('expected a list of migration steps', path);
+  let previousVersion = 0;
+  return value.map((entry, index) => {
+    const at = `${path}.${index}`;
+    const map = asMap(entry, at);
+    assertKeys(map, ['toVersion', 'ops'], at);
+    const toVersion = positiveInt(map.toVersion, `${at}.toVersion`);
+    if (toVersion <= previousVersion) fail('migration versions must be strictly ascending', `${at}.toVersion`);
+    if (schemaVersion !== undefined && toVersion > schemaVersion) {
+      fail('migration version must not exceed schemaVersion', `${at}.toVersion`);
+    }
+    previousVersion = toVersion;
+    if (!Array.isArray(map.ops)) fail('expected a list of migration operations', `${at}.ops`);
+    return { toVersion, ops: map.ops.map((op, i) => parseMigrationOp(op, `${at}.ops.${i}`)) };
+  });
+}
+
+function metadataField(value: unknown, path: string, topLevel = false): string | undefined {
+  if (value === undefined) return undefined;
+  if (topLevel) {
+    if (!isSafeTopLevelFieldName(value)) fail('expected a non-empty field name without dots or reserved names', path);
+  } else if (!isSafeFieldName(value)) {
+    fail('expected a non-empty field name without reserved names', path);
+  }
+  return value;
+}
+
+function parseSoftDelete(value: unknown, path: string): ModelSpec['softDelete'] {
+  if (value === undefined || typeof value === 'boolean') return value;
+  const map = asMap(value, path);
+  assertKeys(map, ['enabled', 'field'], path);
+  return compact({
+    enabled: optional<boolean>(map, 'enabled', 'boolean', path),
+    field: metadataField(map.field, `${path}.field`, true),
+  });
+}
+
+function parseScopes(value: unknown, path: string): Record<string, YamlScopeSpec> | undefined {
+  if (value === undefined) return undefined;
+  return Object.fromEntries(Object.entries(asMap(value, path)).map(([name, scope]) => {
+    const at = `${path}.${name}`;
+    const map = asMap(scope, at);
+    assertKeys(map, SCOPE_KEYS, at);
+    const select = stringList(map.select, `${at}.select`);
+    if (select?.length === 0) fail('expected a non-empty list of fields', `${at}.select`);
+    select?.forEach((field, i) => nonEmptyField(field, `${at}.select.${i}`));
+    return [name, compact<YamlScopeSpec>({
+      where: map.where === undefined ? undefined : parseScopeWhere(map.where, `${at}.where`),
+      orderBy: map.orderBy === undefined ? undefined : parseScopeOrderBy(map.orderBy, `${at}.orderBy`),
+      select,
+      limit: map.limit === undefined ? undefined : positiveInt(map.limit, `${at}.limit`),
+      limitToLast: map.limitToLast === undefined ? undefined : positiveInt(map.limitToLast, `${at}.limitToLast`),
+    })];
+  }));
+}
+
+function parseUnknownUpdatePath(value: unknown, validateOnUpdate: unknown, path: string): ModelSpec['unknownUpdatePath'] {
+  if (value === undefined) return undefined;
+  if (!isOneOf(UNKNOWN_UPDATE_PATHS, value)) return fail('expected "allow", "strip" or "error"', path);
+  if (validateOnUpdate === 'strict' && value !== 'error') {
+    fail(`conflicts with validateOnUpdate: strict, which implies "error"; remove it or use "error"`, path);
+  }
+  return value;
+}
+
+function parseRules(value: unknown, path: string): ModelRulesSpec | undefined {
+  if (value === undefined) return undefined;
+  const map = asMap(value, path);
+  assertKeys(map, RULE_OPERATIONS, path);
+  return Object.fromEntries(Object.entries(map).map(([operation, expression]) => {
+    if (typeof expression !== 'string' || expression.trim() === '') {
+      fail('expected a non-empty Rules expression string', `${path}.${operation}`);
+    }
+    return [operation, expression.trim()];
+  }));
+}
+
 function parseModel(key: string, value: unknown, path: string, resolve: Resolve): ModelSpec {
   const map = asMap(value, path);
   assertKeys(map, MODEL_KEYS, path);
   const archive = map.archiveCollectionName ?? map.archive;
   const parentalIdField = map.parentalIdField === false
     ? false
-    : optional<string>(map, 'parentalIdField', 'string', path);
+    : metadataField(map.parentalIdField, `${path}.parentalIdField`);
 
   const fields = map.fields === undefined ? {} : parseFields(map.fields, `${path}.fields`, resolve);
   // The pipeline strips `id` before validating writes, so a declared one would break `create`.
@@ -401,6 +627,7 @@ function parseModel(key: string, value: unknown, path: string, resolve: Resolve)
   }
 
   const timestamps = parseTimestamps(map.timestamps, `${path}.timestamps`);
+  const schemaVersion = map.schemaVersion === undefined ? undefined : positiveInt(map.schemaVersion, `${path}.schemaVersion`);
   const declaredImmutable = stringList(map.immutableFields, `${path}.immutableFields`);
   const flaggedImmutable = flaggedPaths(fields, 'immutable');
   const timestampsEnabled = timestamps === undefined
@@ -409,7 +636,8 @@ function parseModel(key: string, value: unknown, path: string, resolve: Resolve)
       ? timestamps
       : timestamps.enabled !== false;
   const createdAtField = typeof timestamps === 'object' ? (timestamps.createdAtField ?? 'createdAt') : 'createdAt';
-  const immutableBase = declaredImmutable === undefined && flaggedImmutable.length > 0 && timestampsEnabled
+  const flaggedCreateOnly = flaggedPaths(fields, 'createOnly');
+  const immutableBase = declaredImmutable === undefined && (flaggedImmutable.length > 0 || flaggedCreateOnly.length > 0) && timestampsEnabled
     ? [createdAtField]
     : declaredImmutable;
 
@@ -418,7 +646,7 @@ function parseModel(key: string, value: unknown, path: string, resolve: Resolve)
     fields,
     archiveCollectionName: archive === undefined ? undefined : collectionId(archive, `${path}.archive`),
     injectId: optional(map, 'injectId', 'boolean', path),
-    immutableFields: mergePaths(immutableBase, flaggedImmutable),
+    immutableFields: mergePaths(immutableBase, [...flaggedImmutable, ...flaggedCreateOnly]),
     ignoreAttributesAtUpdate: mergePaths(
       stringList(map.ignoreAttributesAtUpdate, `${path}.ignoreAttributesAtUpdate`),
       flaggedPaths(fields, 'ignoreOnUpdate'),
@@ -427,11 +655,18 @@ function parseModel(key: string, value: unknown, path: string, resolve: Resolve)
     validateOnGet: optional(map, 'validateOnGet', 'boolean', path),
     validateOnWrite: optional(map, 'validateOnWrite', 'boolean', path),
     validateOnUpdate: parseValidateOnUpdate(map.validateOnUpdate, `${path}.validateOnUpdate`),
+    unknownUpdatePath: parseUnknownUpdatePath(map.unknownUpdatePath, map.validateOnUpdate, `${path}.unknownUpdatePath`),
+    scopes: parseScopes(map.scopes, `${path}.scopes`),
     timestamps,
+    schemaVersion,
+    versionField: metadataField(map.versionField, `${path}.versionField`, true),
+    migrations: parseMigrations(map.migrations, `${path}.migrations`, schemaVersion),
+    softDelete: parseSoftDelete(map.softDelete, `${path}.softDelete`),
     subcollections: map.subcollections === undefined
       ? undefined
       : parseModels(map.subcollections, `${path}.subcollections`, resolve),
     indexes: parseIndexes(map.indexes, `${path}.indexes`),
+    rules: parseRules(map.rules, `${path}.rules`),
   });
 }
 

@@ -2,6 +2,7 @@ import { parseIndexField, parseModelsYaml } from './parser';
 import { YamlModelError } from './types';
 import type {
   FieldSpec,
+  FirestoreFieldOverride,
   FirestoreIndex,
   FirestoreIndexesConfig,
   GenerateOptions,
@@ -19,12 +20,13 @@ const IMPORTED_TYPES = ['FirestoreAdapter', 'TimestampLike', 'ModelGetData', 'Mo
 const MODEL_OPTIONS = [
   'archiveCollectionName', 'injectId', 'immutableFields', 'ignoreAttributesAtUpdate',
   'parentalIdField', 'validateOnGet', 'validateOnWrite',
+  'schemaVersion', 'versionField', 'migrations', 'softDelete',
 ] as const;
 
-const quote = (text: string): string =>
+export const quote = (text: string): string =>
   `'${JSON.stringify(text).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`;
 
-const propertyKey = (key: string): string =>
+export const propertyKey = (key: string): string =>
   /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(key) ? key : quote(key);
 
 function block(entries: readonly string[], indent: string): string {
@@ -32,7 +34,7 @@ function block(entries: readonly string[], indent: string): string {
   return `{\n${entries.map(entry => `${indent}  ${entry},\n`).join('')}${indent}}`;
 }
 
-function literal(value: unknown): string {
+export function literal(value: unknown): string {
   if (typeof value === 'string') return quote(value);
   if (Array.isArray(value)) return `[${value.map(literal).join(', ')}]`;
   if (typeof value !== 'object' || value === null) return String(value);
@@ -142,7 +144,7 @@ function variants(
 }
 
 /** `['users', 'user-posts']` → `UsersUserPosts` */
-function pascalName(path: readonly string[]): string {
+export function pascalName(path: readonly string[]): string {
   const name = path
     .flatMap(segment => segment.split(/[^\p{ID_Continue}$]+/u))
     .map(word => word.charAt(0).toUpperCase() + word.slice(1))
@@ -159,7 +161,7 @@ function collectFieldSchemas(model: ModelSpec, excluded: ReadonlySet<string>): A
   const walk = (fields: Fields, prefix: string, active: boolean): void => {
     for (const [key, spec] of Object.entries(fields)) {
       const path = prefix === '' ? key : `${prefix}.${key}`;
-      if (spec.validateOnUpdate === false || excluded.has(path)) continue;
+      if (spec.validateOnUpdate === false || omittedAt(spec, 'set') || excluded.has(path)) continue;
       const on = active || spec.validateOnUpdate === true;
       if (on) out.push([path, spec]);
       if (spec.kind === 'object') walk(spec.fields, path, on);
@@ -170,8 +172,74 @@ function collectFieldSchemas(model: ModelSpec, excluded: ReadonlySet<string>): A
   return out;
 }
 
+type Stage = 'get' | 'create' | 'set';
+
+const omittedAt = (spec: FieldSpec, stage: Stage): boolean =>
+  stage === 'get' ? spec.writeOnly === true
+    : spec.readOnly === true || (stage === 'set' && spec.createOnly === true);
+
 const excludedFromUpdate = (spec: FieldSpec): boolean =>
-  spec.immutable === true || spec.ignoreOnUpdate === true || spec.validateOnUpdate === false;
+  spec.immutable === true || spec.ignoreOnUpdate === true || spec.validateOnUpdate === false || omittedAt(spec, 'set');
+
+const hasStageFields = (fields: Fields): boolean => Object.values(fields).some(spec =>
+  spec.readOnly === true || spec.writeOnly === true || spec.createOnly === true || hasNestedStageFields(spec));
+
+function hasNestedStageFields(spec: FieldSpec): boolean {
+  switch (spec.kind) {
+    case 'object': return hasStageFields(spec.fields);
+    case 'array': return hasNestedStageFields(spec.item);
+    case 'record': return hasNestedStageFields(spec.value);
+    case 'union': return Object.values(spec.variants).some(hasStageFields);
+    default: return false;
+  }
+}
+
+/** Project container defaults too, since a schema can return a default without parsing it. */
+function stageDefault(spec: FieldSpec, value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return spec.kind === 'array' ? value.map(item => stageDefault(spec.item, item)) : value;
+  if (spec.kind === 'record') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, stageDefault(spec.value, item)]));
+  }
+  const project = (fields: Fields) => Object.fromEntries(
+    Object.entries(value).flatMap(([key, item]) => {
+      const child = Object.hasOwn(fields, key) ? fields[key] : undefined;
+      return child === undefined ? [] : [[key, stageDefault(child, item)]];
+    }),
+  );
+  if (spec.kind === 'object') return project(spec.fields);
+  if (spec.kind === 'union') {
+    const tag = (value as Record<string, unknown>)[spec.discriminator];
+    if (typeof tag === 'string' && Object.hasOwn(spec.variants, tag)) {
+      return { [spec.discriminator]: tag, ...project(spec.variants[tag]!) };
+    }
+  }
+  return value;
+}
+
+function stageField(spec: FieldSpec, stage: Stage): FieldSpec {
+  let staged: FieldSpec;
+  switch (spec.kind) {
+    case 'object': staged = { ...spec, fields: stageFields(spec.fields, stage) }; break;
+    case 'array': staged = { ...spec, item: stageField(spec.item, stage) }; break;
+    case 'record': staged = { ...spec, value: stageField(spec.value, stage) }; break;
+    case 'union': {
+      const variants = Object.fromEntries(
+        Object.entries(spec.variants).map(([tag, fields]) => [tag, stageFields(fields, stage)]),
+      );
+      staged = { ...spec, variants };
+      break;
+    }
+    default: return spec;
+  }
+  return spec.default === undefined ? staged : { ...staged, default: stageDefault(staged, spec.default) };
+}
+
+export function stageFields(fields: Fields, stage: Stage): Fields {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, spec]) => !omittedAt(spec, stage)).map(([key, spec]) => [key, stageField(spec, stage)]),
+  );
+}
 
 /**
  * Spec for a `fieldSchemas` entry: children that `update()` never validates (immutable, ignored or opted out)
@@ -209,15 +277,29 @@ function emitModel(model: ModelSpec, path: readonly string[], library: SchemaLib
   const getSchema = library === 'zod'
     ? `z.object({ id: z.string(), ...${id}Schema.shape })`
     : `v.object({ id: v.string(), ...${id}Schema.entries })`;
-  const schemas = model.injectId === false ? '' : `, get: ${getSchema}`;
-  const options = [`name: ${quote(model.name)}`, `schemas: { base: ${id}Schema${schemas} }`];
+  const emit = library === 'zod' ? zodField : valibotField;
+  const get = model.injectId === false ? '' : `, get: ${getSchema}`;
+  let schemas = `{ base: ${id}Schema${get} }`;
+  if (hasStageFields(model.fields)) {
+    const object = library === 'zod' ? 'z.object' : 'v.object';
+    const stages: readonly Stage[] = ['get', 'create', 'set'];
+    schemas = block([`base: ${id}Schema`, ...stages.map(stage => {
+      const fields = stageFields(model.fields, stage);
+      if (stage === 'get' && model.injectId !== false) {
+        const { id: _id, ...rest } = fields;
+        return `get: ${object}(${shape({ id: { kind: 'string' }, ...rest }, emit, '    ')})`;
+      }
+      return `${stage}: ${object}(${shape(fields, emit, '    ')})`;
+    })], '  ');
+  }
+  const options = [`name: ${quote(model.name)}`, `schemas: ${schemas}`];
   const excludedPaths = new Set([...(model.immutableFields ?? []), ...(model.ignoreAttributesAtUpdate ?? [])]);
   const fieldSchemas = collectFieldSchemas(model, excludedPaths);
-  if (fieldSchemas.length > 0 || model.validateOnUpdate === 'strict') {
-    const emit = library === 'zod' ? zodField : valibotField;
+  const unknownUpdatePath = model.unknownUpdatePath ?? (model.validateOnUpdate === 'strict' ? 'error' : undefined);
+  if (fieldSchemas.length > 0 || unknownUpdatePath === 'strip' || unknownUpdatePath === 'error') {
     options.push(`fieldSchemas: ${block(fieldSchemas.map(([key, spec]) => `${propertyKey(key)}: ${emit(pruneForUpdate(spec, key, excludedPaths), '    ')}`), '  ')}`);
   }
-  if (model.validateOnUpdate === 'strict') options.push("unknownUpdatePath: 'error'");
+  if (unknownUpdatePath !== undefined) options.push(`unknownUpdatePath: ${quote(unknownUpdatePath)}`);
   for (const key of MODEL_OPTIONS) {
     if (model[key] !== undefined) options.push(`${key}: ${literal(model[key])}`);
   }
@@ -226,6 +308,9 @@ function emitModel(model: ModelSpec, path: readonly string[], library: SchemaLib
     const timestamps = typeof model.timestamps === 'boolean' ? { enabled: model.timestamps } : model.timestamps;
     options.push(`timestamps: ${literal(timestamps)}`);
   }
+  const scopes = Object.entries(model.scopes ?? {})
+    .map(([name, spec]) => `${propertyKey(name)}: (q) => q.apply(${literal(spec)})`);
+  if (scopes.length > 0) options.push(`scopes: ${block(scopes, '  ')}`);
   const children = Object.keys(model.subcollections ?? {})
     .map(key => `${propertyKey(key)}: ${camelName(pascalName([...path, key]))}Model`);
   if (children.length > 0) options.push(`subcollections: ${block(children, '  ')}`);
@@ -324,12 +409,45 @@ export function generateFirestoreIndexes(config: ModelsConfig): FirestoreIndexes
     };
     indexes.set(JSON.stringify(index), index);
   };
+  const overrides = new Map<string, FirestoreFieldOverride>();
+  const defaultIndexes: FirestoreFieldOverride['indexes'] = [
+    { order: 'ASCENDING', queryScope: 'COLLECTION' },
+    { order: 'DESCENDING', queryScope: 'COLLECTION' },
+    { arrayConfig: 'CONTAINS', queryScope: 'COLLECTION' },
+  ];
+  const walkFields = (collectionGroup: string, fields: Fields, prefix: string): void => {
+    for (const [key, spec] of Object.entries(fields)) {
+      const fieldPath = `${prefix}${key}`;
+      if (spec.ttl === true || spec.index === false) {
+        const key = JSON.stringify([collectionGroup, fieldPath]);
+        const previous = overrides.get(key);
+        const ttl = spec.ttl === true || previous?.ttl === true;
+        const disabled = spec.index === false || previous?.indexes.length === 0;
+        overrides.set(key, {
+          collectionGroup,
+          fieldPath,
+          ...(ttl ? { ttl: true } : {}),
+          indexes: disabled ? [] : defaultIndexes,
+        });
+      }
+      // Recurse into union variants for index/ttl overrides
+      if (spec.kind === 'object') walkFields(collectionGroup, spec.fields, `${fieldPath}.`);
+      else if (spec.kind === 'union') {
+        for (const variantFields of Object.values(spec.variants)) {
+          walkFields(collectionGroup, variantFields, `${fieldPath}.`);
+        }
+      }
+    }
+  };
   const visit = (model: ModelSpec, path: string): void => {
     model.indexes?.forEach((spec, i) => add(model.name, spec, `${path}.indexes.${i}`));
+    walkFields(model.name, model.fields, '');
     for (const [key, child] of Object.entries(model.subcollections ?? {})) visit(child, `${path}.subcollections.${key}`);
   };
   for (const [key, model] of Object.entries(config.models)) visit(model, key);
-  return { indexes: [...indexes.values()] };
+  return overrides.size === 0
+    ? { indexes: [...indexes.values()] }
+    : { indexes: [...indexes.values()], fieldOverrides: [...overrides.values()] };
 }
 
 export function generateIndexesFromYaml(yamlText: string): string {

@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### 추가
+
+- `unknownUpdatePath`를 독립 설정해 검증기와 일치하지 않는 부분 업데이트 경로를 통과시키거나 제거하거나 거부합니다.
+- `QuerySpec`으로 재사용 가능한 정적 YAML `scopes`를 선언합니다.
+- `readOnly`, `writeOnly`, `createOnly`로 `get`, `create`, `set` 스키마를 분리해 생성합니다.
+- `index: false`와 `ttl: true`로 단일 필드 색인 제외와 TTL 정책을 생성합니다.
+- `--rules` 또는 `generateFirestoreRules`로 Firestore Security Rules를 생성합니다.
+- `--fixtures` 또는 `generateFixtures`로 타입 지정 테스트 픽스처 팩토리를 생성합니다.
+- 변환 읽기에 `schemaVersion`, `versionField`, `migrations`를 적용합니다. 지원 연산은 `rename`, `copy`, `default`, `coerce`, `drop`입니다.
+- `softDelete`를 켜면 `doc.softDelete()`, `doc.restore()`, `active()`, `trashed()`로 원본 문서의 삭제 상태를 관리할 수 있습니다.
+
 ## [0.3.0] - 2026-12-28
 
 ### 추가
@@ -80,7 +93,8 @@
 - Zod 헬퍼(`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases/tag/v0.1.0

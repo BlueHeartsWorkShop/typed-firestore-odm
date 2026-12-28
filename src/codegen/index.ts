@@ -5,6 +5,10 @@ export {
   generateFirestoreIndexes,
   generateIndexesFromYaml,
 } from './generator';
+export { generateFirestoreRules, generateRulesFromYaml } from './rules';
+export type { GenerateRulesOptions } from './rules';
+export { generateFixtures, generateFixturesFromYaml } from './fixtures';
+export type { GenerateFixturesOptions } from './fixtures';
 export { YamlModelError } from './types';
 export type {
   SchemaLibrary,
@@ -12,6 +16,8 @@ export type {
   FieldSpec,
   TimestampsSpec,
   ModelSpec,
+  ModelRulesSpec,
+  YamlScopeSpec,
   ModelsConfig,
   GenerateOptions,
   IndexQueryScope,
@@ -19,5 +25,7 @@ export type {
   IndexSpec,
   FirestoreIndexField,
   FirestoreIndex,
+  FirestoreFieldOverride,
+  FirestoreFieldOverrideIndex,
   FirestoreIndexesConfig,
 } from './types';

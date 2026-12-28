@@ -27,12 +27,12 @@ entrypoint별로 정리했다. 각 섹션은 시그니처, 파라미터 제약 �
 
 ```ts
 // 축약형: `schema: X`는 `schemas: { base: X }`와 같다
-function defineModel(options: ModelShorthandOptions<TName, TBase, TSubcollections, TInjectId, TScopes>):
-  Model<TName, { readonly base: TBase }, TSubcollections, TInjectId, TScopes>;
+function defineModel(options: ModelShorthandOptions<TName, TBase, TSubcollections, TInjectId, TScopes> & { readonly softDelete?: TSoftDelete | undefined }):
+  Model<TName, { readonly base: TBase }, TSubcollections, TInjectId, TScopes, TSoftDelete>;
 
 // 전체형
-function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes>):
-  Model<TName, TSchemas, TSubcollections, TInjectId, TScopes>;
+function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes> & { readonly softDelete?: TSoftDelete | undefined }):
+  Model<TName, TSchemas, TSubcollections, TInjectId, TScopes, TSoftDelete>;
 ```
 
 #### 파라미터 제약 및 기본값
@@ -57,6 +57,12 @@ function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TIn
 | `transforms` | `{ [field]?: { read?, write? } }` | `undefined` | **최상위** 필드 단위 변환. [transform과 hook](#transform과-hook) 참고 |
 | `hooks` | `{ beforeCreate?, beforeSet?, beforeUpdate?, afterRead? }` | `undefined` | 라이프사이클 hook. [transform과 hook](#transform과-hook) 참고 |
 | `scopes` | `Record<string, (query, ...args) => TypedQuery>` | `{}` | 이름 붙인 쿼리 조각. `collection.scopes` / `group.scopes`로 노출. [scope](#scope) 참고 |
+| `unknownUpdatePath` | `'allow' \| 'strip' \| 'error'` | `'allow'` | `fieldSchemas`가 활성화된 경우 변경된 경로가 `fieldSchemas` 항목과 매칭되지 않을 때 처리하는 방식. 기본값은 `'allow'`입니다. [스키마 및 마이그레이션](./schemas-and-migrations.ko.md) 참고 |
+| `fieldSchemas` | `Readonly<Record<string, AnyStandardSchema>>` | `undefined` | 부분 쓰기의 변경 경로 검증기 |
+| `schemaVersion` | `number` | `undefined` | 생성, 전체 set, 마이그레이션을 거친 읽기에 기록할 현재 버전 |
+| `versionField` | `string` | `'schemaVersion'` | 최상위 버전 필드 |
+| `migrations` | `readonly MigrationStep[]` | `undefined` | `toVersion`과 `ops`를 포함하는 읽기 시 적용 단계 |
+| `softDelete` | `SoftDeleteConfig` | `undefined` | boolean 또는 `{ enabled?, field? }`. `true`는 `deletedAt` 사용 |
 
 > **참고:** `injectId !== false`이면 `immutableFields`를 `[]`로 지정해도 `'id'`는 `set` / `update`에서 제거된다.
 
@@ -133,12 +139,15 @@ interface LifecycleHooks {
 
 각 scope는 첫 번째 인자로 새 쿼리를 받아 쿼리를 반환한다. 나머지 인자는 호출자에게 노출된다.
 
+YAML 코드젠은 정적 `QuerySpec`마다 `query.apply(spec)`를 호출하는 스코프 콜백을 생성합니다. `softDelete`를 켜면 컬렉션과 컬렉션 그룹에 인자가 없는 `active()`와 `trashed()` 스코프가 생깁니다. 각각 지정한 마커에 `== null`과 `!= null` 조건을 적용합니다. 이름이 같은 사용자 정의 스코프가 우선합니다.
+
 ```ts
 const Member = defineModel({
   name: 'members',
   schema: z.object({ email: z.string(), age: z.number(), createdAt: timestampSchema().optional() }),
   timestamps: true,
   archive: 'members_trash',
+  softDelete: true,
   transforms: { email: { write: email => email.trim().toLowerCase() } },
   hooks: { beforeCreate: data => ({ ...data, age: data.age ?? 0 }) },
   scopes: {
@@ -150,9 +159,17 @@ const Member = defineModel({
 const members = Member.collection(createMemoryAdapter());
 await members.scopes.adults().orderBy('age').get();
 await members.scopes.olderThan(30).count();
+await members.scopes.active().get();
+await members.scopes.trashed().get();
 ```
 
 scope의 결과는 일반 `TypedQuery`이므로 builder와 종결 메서드를 이어서 호출할 수 있다. scope끼리는 체이닝할 수 없고, `ArchiveCollection`에는 `scopes`가 없다.
+
+---
+
+### 선언형 마이그레이션
+
+`applyMigrations(data: Readonly<Record<string, unknown>>, options: MigrationOptions): Record<string, unknown>`는 대기 중인 단계를 복사본에 적용합니다. `MigrationOptions`는 선택 속성 `schemaVersion`, `versionField`, `migrations`를 받습니다. `MigrationStep`에는 `toVersion`과 `ops: readonly MigrationOp[]`가 있습니다. `MigrationOp`는 `rename`, `copy`, `default`, `coerce`, `drop`을 지원합니다. `CoerceTarget`은 `'number' | 'int' | 'string' | 'boolean' | 'date'`입니다. 버전이나 마이그레이션 단계가 설정되면 변환 읽기에서 파이프라인이 이 함수를 호출합니다. [스키마 및 마이그레이션](./schemas-and-migrations.ko.md) 참고.
 
 ---
 
@@ -203,13 +220,13 @@ const open = await db.groups.tasks.find({ where: { done: false } });
 | `archiveCollectionName` | `string` | 읽기 전용 아카이브 컬렉션 ID |
 | `subcollections` | `TSubcollections` | 읽기 전용 자식 모델 맵 |
 | `injectId` | `TInjectId` | `id` 주입 제어 읽기 전용 플래그(기본값 `true`) |
-| `scopes` | `TScopes` | 읽기 전용 scope 정의(기본값 `{}`) |
+| `scopes` | `ModelScopeSet<TSchemas, TInjectId, TScopes, TSoftDelete>` | 읽기 전용 scope 정의(기본값 `{}`) |
 | `isBase(value)` | `value is InferSchemaInput<TSchemas['base']>` | `base` 스키마 입력의 동기 type guard |
 | `isGet(value)` | `value is InferGetInput<TSchemas>` | `get ?? base` 스키마 입력의 동기 type guard |
 | `isSet(value)` | `value is InferSetInput<TSchemas>` | `set ?? base` 스키마 입력의 동기 type guard |
 | `isCreate(value)` | `value is InferCreateInput<TSchemas>` | `create ?? set ?? base` 스키마 입력의 동기 type guard |
-| `withSubcollections(subcollections)` | `Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId>` | 서브컬렉션을 추가·덮어쓴 새 `Model` 반환 |
-| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<…>, TNextInjectId, MergeScopes<…>>` | `readFilters`/`writeFilters`(이어 붙임), `immutableFields`(중복 제거, 기본 `['createdAt']` 유지), `ignoreAttributesAtUpdate`(중복 제거), `subcollections`, `transforms`(필드별), `hooks`(hook별), `scopes`(이름별)를 병합한 새 `Model` 반환. `schema` 축약형이 아닌 `schemas`를 받음 |
+| `withSubcollections(subcollections)` | `Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId, TScopes, TSoftDelete>` | 서브컬렉션을 추가·덮어쓴 새 `Model` 반환 |
+| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<…>, TNextInjectId, MergeScopes<…>, TNextSoftDelete>` | `readFilters`/`writeFilters`(이어 붙임), `immutableFields`(중복 제거, 기본 `['createdAt']` 유지), `ignoreAttributesAtUpdate`(중복 제거), `subcollections`, `transforms`(필드별), `hooks`(hook별), `scopes`(이름별), `migrations`(추가, 대상 버전 중복 거부)를 병합한 새 `Model` 반환. `schema` 축약형이 아닌 `schemas`를 받음 |
 | `collection(adapter, path = name)` | `Collection<this>` | `joinPath`로 `path` 정규화 |
 | `collectionGroup(adapter)` | `CollectionGroup<this>` | `collectionId = name` 범위 |
 | `archiveCollection(adapter, path = archiveCollectionName)` | `ArchiveCollection<this>` | 기본값은 **최상위** 아카이브 컬렉션 |
@@ -513,10 +530,11 @@ const ada = await users.findOne({ where: { name: 'Ada' } });
 | `exists()` | `snapshot.exists` (`boolean`) 반환 | 읽기 RPC 1회(Firestore에서 전체 문서 읽기 과금) |
 | `create(data)` | `create ?? set ?? base` 검증, 타임스탬프·`parentalId` 추가. 있으면 실패 | Admin: 쓰기 1회 · Web: 트랜잭션 1회(읽기 1 + 쓰기 1) |
 | `set(data)` | 문서 전체 덮어쓰기. `set ?? base` 검증, 제외 필드 이중 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
-| `set(data, { merge: true })` | 부분 병합. 스키마 검증 **안 함**, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
-| `set(data, { mergeFields })` | 지정 필드 병합. 스키마 검증 **안 함**, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
+| `set(data, { merge: true })` | 부분 병합. `fieldSchemas` 설정 시 변경 경로 검증, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
+| `set(data, { mergeFields })` | 지정 필드 병합. `fieldSchemas` 설정 시 변경 경로 검증, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
 | `merge(data)` | `set(data, { merge: true })`의 축약형 | 쓰기 RPC 1회 |
-| `update(data)` | 부분 갱신. 스키마 검증 **안 함**, 제외 필드 제거, `updatedAt` 설정. 없으면 실패 | 쓰기 RPC 1회 |
+| `update(data)` | 부분 갱신. `fieldSchemas` 설정 시 변경 경로 검증, 제외 필드 제거, `updatedAt` 설정. 없으면 실패 | 쓰기 RPC 1회 |
+| `softDelete()` / `restore()` | 소프트 삭제 필드를 각각 서버 타임스탬프 또는 `null`로 갱신. 기능을 비활성화한 모델에서는 실패 | 쓰기 RPC 1회 |
 | `delete()` | 문서 삭제(없어도 성공하는 멱등 연산) | 쓰기 RPC 1회 |
 | `archive(archiveCollection?)` | `archiveCollection.archiveDocument(this)`로 위임 | 트랜잭션 1회(읽기 1 + 생성 1 + 삭제 1) |
 | `subcollection(key)` | 자식 `Collection<ModelSubcollections<M>[K]>` | **RPC 0회** |
@@ -624,6 +642,7 @@ const transaction: { run: typeof runTypedTransaction; batch: typeof createTypedB
 | `create(doc, data)` | ✓ | ✓ | 동기(대기열) |
 | `set(doc, data, options?)` | ✓ | ✓ | 동기(대기열) |
 | `update(doc, data)` | ✓ | ✓ | 동기(대기열) |
+| `softDelete(doc)` / `restore(doc)` | ✓ | ✓ | 동기(대기열에 추가) |
 | `delete(doc)` | ✓ | ✓ | 동기(대기열) |
 | `get(doc, options?)` / `getRaw(doc)` | ✓ | | 비동기(Promise) |
 | `getOrThrow(doc, options?)` | ✓ | | 비동기(Promise. 없으면 `DocumentNotFoundError`로 reject) |
@@ -726,14 +745,14 @@ type UnknownUpdatePathMode = 'allow' | 'strip' | 'error';
 
 interface ConverterPipelineOptions {
   // ...기존 옵션
-  fieldSchemas?: Readonly<Record<string, StandardSchema>>; // 점 경로, `*`는 레코드의 임의 키
+  fieldSchemas?: Readonly<Record<string, AnyStandardSchema>>; // 점 경로, `*`는 레코드의 임의 키
   unknownUpdatePath?: UnknownUpdatePathMode;               // 기본 'allow', fieldSchemas 필요
 }
 ```
 
 - `fieldSchemas`는 `update()`와 merge `set()`을 변경 경로 검증에 옵트인시킵니다(`defineModel`에서도 받으며 `extend` 시 병합). 센티널은 유지되고 대상 스키마와 대조되며 실패 시 `SchemaValidationError`가 발생합니다.
 - `UnknownUpdatePathMode`: `'allow'`는 일치하지 않는 변경 경로를 통과, `'strip'`은 제거, `'error'`는 `Unknown update path: <path>`를 던집니다.
-- `validateOnWrite: false`면 비활성화됩니다. [스키마 및 마이그레이션](./schemas-and-migrations.md)을 참고하세요.
+- `validateOnWrite: false`면 비활성화됩니다. [스키마 및 마이그레이션](./schemas-and-migrations.ko.md)을 참고하세요.
 
 ### Standard Schema 헬퍼
 
@@ -871,7 +890,7 @@ interface NonNumericIncrementInfo {
 | `select()` | 클라이언트 `projectFields` | Admin: 서버 측 · Web: 클라이언트 `projectFields` |
 | `create` / `bulkCreate` | 원자적 Map 검사 | Admin: 네이티브 `create` · Web: `runTransaction` 래핑 |
 | 트랜잭션 재시도 한도 | 최대 5회 후 `Error` | SDK 자체 백오프·재시도 |
-| `!=` / `not-in`과 `null` | `null` 대상 / `null` 포함 배열 제외 | Firestore 의미와 동일 |
+| `null`이 포함된 쿼리 조건 | `!= null`은 존재하는 필드의 `null` 이외 값과 일치. `null`을 포함한 `not-in` 조건에는 일치하는 문서가 없음 | Firestore 백엔드가 평가 |
 | `orderBy` 필드 누락 문서 | 결과에서 제외 | 결과에서 제외 |
 | `sum` / `average`의 비유한 수 | 무시 | 서버 집계 규칙 |
 
@@ -884,7 +903,7 @@ interface NonNumericIncrementInfo {
 type ValidateOnUpdateSpec = boolean | 'strict';
 ```
 
-`true`는 `fieldSchemas`를, `'strict'`는 `unknownUpdatePath: 'error'`까지 출력합니다. 필드 수준 `false`는 해당 필드를 제외합니다. [YAML 코드젠](./yaml-codegen.md)을 참고하세요.
+`true`는 검증 대상 경로의 검증기를 출력합니다. `'strict'`는 `unknownUpdatePath: 'error'`도 출력합니다. 필드 수준 `false`는 해당 필드를 제외합니다. [YAML 코드젠](./yaml-codegen.ko.md)을 참고하세요.
 
 ### Adapter 타입
 
@@ -962,11 +981,15 @@ sentinel은 쓰기 검증 시 `ConverterPipeline`이 이미 처리하므로, 모
 | `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | 검증·정규화. 실패 시 `YamlModelError` |
 | `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | TypeScript 소스 |
 | `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | 파싱 후 생성 |
-| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | 서브컬렉션을 포함한 모든 모델의 `indexes`로 `{ indexes }` 생성. 동일한 항목은 중복 제거 |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | 서브컬렉션을 포함한 모든 모델의 `indexes`로 `{ indexes, fieldOverrides? }` 생성. 동일한 항목은 중복 제거 |
 | `generateIndexesFromYaml` | `(yamlText: string) => string` | 같은 결과를 `firestore.indexes.json` 형식의 텍스트로 반환 |
+| `generateFirestoreRules` | `(config: ModelsConfig, options?: GenerateRulesOptions) => string` | Firestore Rules 소스. |
+| `generateRulesFromYaml` | `(yamlText: string, options?: GenerateRulesOptions) => string` | YAML 파싱 후 규칙 생성. |
+| `generateFixtures` | `(config: ModelsConfig, options?: GenerateFixturesOptions) => string` | TypeScript 픽스처 팩토리. |
+| `generateFixturesFromYaml` | `(yamlText: string, options?: GenerateFixturesOptions) => string` | YAML 파싱 후 픽스처 생성. |
 | `YamlModelError` | `class extends Error` | 선택적 `path`. 메시지는 경로로 시작 |
 
-타입: `SchemaLibrary`, `StringFormat`, `FieldSpec`, `TimestampsSpec`, `ModelSpec`, `ModelsConfig`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreIndexesConfig`.
+타입: `SchemaLibrary`, `StringFormat`, `FieldSpec`, `TimestampsSpec`, `ModelSpec`, `ModelsConfig`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreFieldOverride`, `FirestoreFieldOverrideIndex`, `FirestoreIndexesConfig`, `ModelRulesSpec`, `YamlScopeSpec`, `GenerateRulesOptions`, `GenerateFixturesOptions`.
 
 ---
 

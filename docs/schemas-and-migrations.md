@@ -36,7 +36,7 @@ export interface SchemaSet<
 | `set(data)` (non-merge) | `schemas.set ?? schemas.base` | `validateOnWrite !== false` | Throws `SchemaValidationError` |
 | `set(data, { merge: true })` / `set(data, { mergeFields })` | `fieldSchemas` (touched paths only) | Skipped unless `fieldSchemas` is set (and `validateOnWrite !== false`) | `writeFilters` run; protected fields stripped; `updatedAt` added |
 | `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | `fieldSchemas` (touched paths only) | Skipped unless `fieldSchemas` is set (and `validateOnWrite !== false`) | `writeFilters` run; protected fields stripped; `updatedAt` added |
-| `archive()`, `restore()` | None | Skipped | `id` (and `archivedAt` on restore) stripped; timestamps updated |
+| `doc.archive()`, `archiveCollection.restore(id, targetCollection)` | None | Skipped | `id` (and `archivedAt` on restore) stripped; timestamps updated |
 
 ### Why splitting matters
 
@@ -93,6 +93,20 @@ export const User = defineModel({
 > `Model` also exposes synchronous type guards created from each stage: `User.isBase(value)`, `User.isGet(value)`, `User.isSet(value)`, and `User.isCreate(value)`. Because `safeValidateSchema` is synchronous, passing an async schema (one whose `~standard.validate()` returns a Promise/thenable) throws `Error: Schema validation is asynchronous. Use safeValidateSchemaAsync`.
 >
 > Pair `readFilters` with `writeFilters` when writes need normalization, derived search fields (such as `emailLower`), or automatic `schemaVersion` stamping. On `create`, `writeFilters` run after `id` is stripped and before `create ?? set ?? base` validation; on `set` and `update`, they run before `stripUpdateFields` so protected fields cannot be bypassed.
+
+---
+
+### Generated read, create, and set schemas
+
+Use YAML `readOnly` for fields that appear only in `get`, `writeOnly` for fields accepted by `create` and `set`, and `createOnly` for fields returned by `get` and accepted by `create`. Static `createOnly` paths are added to `immutableFields`. Add `immutable: true` to protect a `readOnly` field from partial writes. A `writeOnly` field can still appear in raw or unvalidated reads. See [YAML Codegen](./yaml-codegen.md#field-access-modifiers).
+
+### In-place soft deletion
+
+Enable `softDelete: true` to use `deletedAt`, or set `softDelete: { field: 'removedAt' }` for a custom top-level field. Creates and full sets default the marker to `null` and preserve an explicit non-null value. `doc.softDelete()` writes `serverTimestamp()` and `doc.restore()` writes `null`. Both return `Promise<void>`; transactions and typed batches expose corresponding synchronous `softDelete(doc)` and `restore(doc)` queueing methods.
+
+The methods use the update pipeline, including write hooks and timestamp handling. The configured marker accepts `null` and the server timestamp sentinel during touched-path validation even with `unknownUpdatePath: 'error'`. Keep the marker out of update exclusions. To expose the marker in a validated read, declare a nullable timestamp-compatible field in the get schema. Make it optional for legacy documents without a marker.
+
+Normal reads and queries include both states. For filters use `collection.scopes.active()` (marker equals `null`) or `collection.scopes.trashed()` (marker differs from `null`). Backfill a missing marker with `null` before relying on the active query for legacy documents. See [Static scopes](./yaml-codegen.md#static-scopes).
 
 ---
 
@@ -362,7 +376,7 @@ await users.doc('ada').update({ 'profile.visits': 'x' });           // throws Sc
 | Option | Values | Behavior |
 | --- | --- | --- |
 | `fieldSchemas` | `Record<string, StandardSchema>` | Opt-in. Keys are dot paths; `*` matches any single key of a record. A parent entry (`profile`) validates the whole value when a write replaces it; child entries (`profile.city`) validate and transform individual keys when a write merges into it. |
-| `unknownUpdatePath` | `'allow'` (default) \| `'strip'` \| `'error'` | What to do with touched paths that no entry matches: pass through, silently drop, or throw `SchemaValidationError` (`Unknown update path: ...`). Only active when `fieldSchemas` is set (an explicit empty `{}` also activates it). With `mergeFields`, an explicitly requested unknown path is still reported under `'strip'` rather than dropped. |
+| `unknownUpdatePath` | `'allow'` (default) \| `'strip'` \| `'error'` | Pass through, remove, or reject a touched path with no validator. An explicit `fieldSchemas: {}` activates the policy by itself. With `mergeFields`, `'strip'` preserves masked paths. |
 
 Details:
 
@@ -376,12 +390,60 @@ Details:
 > [!WARNING]
 > **Unvalidated `update()` + read-side `{ validate: false }` can hide corruption.** Without `fieldSchemas`, `update({ 'profile.visits': increment(1) })` is not validated, and Firestore overwrites a non-numeric existing value (a legacy `'42'`) with the operand `1` without error. If reads then use `get({ validate: false })` (or `select()`, which defaults to no validation), the damaged document passes through without any error. Configure `fieldSchemas` (or YAML `validateOnUpdate`) so the bad write is rejected at the boundary, and keep full validation on at least the paths that mutate data. See [Testing](./testing.md) for a regression recipe that detects such resets.
 
+### Index, rules, and fixture outputs
+
+Schema fields can also drive deployment and test artifacts. Use `index: false` for a single-field index exemption and `ttl: true` for TTL on a `date` or `timestamp` field. The CLI writes these as `fieldOverrides` with `--indexes`. With `--rules`, `generateFirestoreRules` validates stored document shapes and combines validation with model authorization expressions. With `--fixtures`, `generateFixtures` emits separate factories for the get and create stages. See [YAML Codegen](./yaml-codegen.md) and [Testing](./testing.md).
+
+---
+
 ## 7. Zero-downtime schema evolution & migrations
 
 Because Firestore is schemaless, old and new document versions coexist during deployments. Combine two strategies:
 
 1. **Lazy migration on read** (`schemaVersion` + `readFilters`) for immediate zero-downtime compatibility.
 2. **Batch backfill migration** (`stream()` + `bulkUpdate()`) to persist the new shape and enable queries/indexes on new fields.
+
+### Declarative migrations
+
+Set `schemaVersion` to a positive integer to stamp it on creates and full sets. `versionField` names the stored field and defaults to `schemaVersion`. Converted reads run pending `migrations` before read filters, transforms, hooks, and validation, even with `validate: false`. Raw reads return the stored version and fields. Persist a migration separately with a backfill when stored queries need the new fields.
+
+```ts
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { z } from 'zod';
+
+const profileSchema = z.object({
+  displayName: z.string(),
+  visits: z.number().int(),
+});
+
+const Profile = defineModel({
+  name: 'profiles',
+  schemas: {
+    base: profileSchema,
+    get: profileSchema.extend({ schemaVersion: z.number().int() }),
+  },
+  schemaVersion: 2,
+  migrations: [{
+    toVersion: 2,
+    ops: [
+      { op: 'rename', from: 'name', to: 'displayName' },
+      { op: 'coerce', field: 'visits', to: 'int' },
+      { op: 'default', field: 'visits', value: 0 },
+      { op: 'drop', field: 'legacyFlag' },
+    ],
+  }],
+});
+```
+
+| Operation | Fields | Effect |
+| --- | --- | --- |
+| `rename` | `from`, `to` | Move a value if the source exists and the target is absent or undefined. |
+| `copy` | `from`, `to` | Copy a value under the same source and target conditions. |
+| `default` | `field`, `value` | Fill a missing or undefined value. |
+| `coerce` | `field`, `to` | Convert to `number`, `int`, `string`, `boolean`, or `date` when possible. Failed conversions preserve the original value. |
+| `drop` | `field` | Remove a field if present. |
+
+The paths in `field`, `from`, and `to` can use dot notation for nested maps. Each step has `toVersion` and an ordered `ops` list. The core export `applyMigrations(data, options)` applies steps in ascending target order to a copy. A missing or null version starts at 1. Invalid non-null versions throw `RangeError`. With a target `schemaVersion`, it applies only steps through that version and stamps it on the result. Documents already above the target retain their stored version and fields. Without a target, it applies all pending steps and leaves the version stamp alone. `Model.extend()` merges the migration lists and rejects duplicate targets.
 
 ### Pattern A: Lazy migration (v1 → v2 → v3)
 

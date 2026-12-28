@@ -253,7 +253,61 @@ Keep these implementation details (`src/adapters/memory.ts`) in mind when debugg
 
 ---
 
-## 3. Firestore Emulator Integration Testing
+## 3. Generated Test Fixtures (`--fixtures` / `generateFixtures`)
+
+Generate fixtures from the same YAML as the model. For example, save this model as `models.yaml`.
+
+```yaml
+users:
+  fields:
+    email: string(email)
+    age: { type: int, min: 0 }
+```
+
+```sh
+pnpm exec typed-firestore-odm generate models.yaml \
+  --out src/db/models.gen.ts --fixtures src/db/models.fixtures.ts
+```
+
+Or call the codegen entrypoint from a build script. Set `modelsImportPath` relative to the fixture file.
+
+```ts
+import { generateFixtures, parseModelsYaml } from '@blueheartsworkshop/typed-firestore-odm/codegen';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const config = parseModelsYaml(readFileSync('models.yaml', 'utf8'));
+writeFileSync('src/db/models.fixtures.ts', generateFixtures(config, {
+  modelsImportPath: './models.gen',
+}));
+```
+
+The `users` key generates `createUsersFixture(overrides?: Partial<Users>): Users` and `createUsersCreateInputFixture(overrides?: Partial<UsersCreateInput>): UsersCreateInput`. Subcollection names include their parent model keys. Overrides are shallow. The read factory includes `id: 'fixture-id'` when ID injection is enabled. Use the create-input factory to exercise the write pipeline, including when the model has `writeOnly` fields.
+
+```ts
+import { expect, it } from 'vitest';
+import { createMemoryAdapter, SchemaValidationError } from '@blueheartsworkshop/typed-firestore-odm';
+import { usersModel } from './models.gen';
+import { createUsersCreateInputFixture, createUsersFixture } from './models.fixtures';
+
+it('validates generated fixtures at the read and create boundaries', async () => {
+  const adapter = createMemoryAdapter();
+  const users = usersModel.collection(adapter);
+  const input = createUsersCreateInputFixture({ age: 30 });
+  const doc = await users.create(input, 'fixture-id');
+
+  await expect(doc.getOrThrow()).resolves.toEqual(
+    expect.objectContaining(createUsersFixture({ email: input.email, age: 30 })),
+  );
+  await expect(users.create(createUsersCreateInputFixture({ age: -1 }), 'invalid'))
+    .rejects.toThrow(SchemaValidationError);
+});
+```
+
+If the version field belongs to the selected schema stage and accepts the configured version, the factory uses that version. To test a migration, seed the adapter directly with a legacy stored shape and version, then compare `get()` with `getRaw()`. Creating through the ODM stamps the current version.
+
+---
+
+## 4. Firestore Emulator Integration Testing
 
 Integration tests live in `tests/emulator/` and execute every test matrix against **both** `createAdminAdapter` and `createWebAdapter` using `describe.each(['admin', 'web'] as const)`.
 
@@ -333,7 +387,7 @@ Expect SDK-specific differences inside emulator tests (see `tests/emulator/fires
 
 ---
 
-## 4. Benchmarking & Regression Tracking
+## 5. Benchmarking & Regression Tracking
 
 Performance benchmarks live in `tests/bench/` and execute via Vitest's benchmark runner:
 
@@ -407,7 +461,7 @@ describe('Pagination benchmarks', () => {
 
 ---
 
-## 5. CI & Pre-Release Verification Checklist
+## 6. CI & Pre-Release Verification Checklist
 
 Run the full release gate sequentially from the repository root before tagging a release or merging major changes:
 

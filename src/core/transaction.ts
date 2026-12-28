@@ -1,6 +1,6 @@
 import type { AdapterBatch, AdapterTransaction, FirestoreAdapter, SetOptions } from '../adapters/types';
 import { archiveDocumentInTransaction } from './archiving';
-import { prepareSetWrite, readModel, readRaw, writeData } from './conversion';
+import { prepareSetWrite, readModel, readRaw, softDeleteUpdate, writeData } from './conversion';
 import type { MergeSetOptions, ReadOptions } from './conversion';
 import { DocumentNotFoundError } from './errors';
 import type { ArchiveCollection, Document } from './references';
@@ -34,6 +34,14 @@ class TypedWrites {
   update<M extends AnyModel>(doc: Document<M>, data: ModelUpdateInput<M>): void {
     this.requireSameAdapter(doc);
     this.writes.update(doc.path, writeData(doc, 'update', data));
+  }
+
+  softDelete<M extends AnyModel>(doc: Document<M>): void {
+    this.update(doc, softDeleteUpdate(doc.model, 'softDelete'));
+  }
+
+  restore<M extends AnyModel>(doc: Document<M>): void {
+    this.update(doc, softDeleteUpdate(doc.model, 'restore'));
   }
 
   delete<M extends AnyModel>(doc: Document<M>): void {

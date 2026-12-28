@@ -6,7 +6,7 @@ import {
 } from '../types/paths';
 import { archiveDocumentInTransaction } from './archiving';
 import {
-  assertPathSegment, bindScopes, prepareSetWrite, readModel, readRaw, siblingCollectionPath, writeData,
+  assertPathSegment, bindScopes, prepareSetWrite, readModel, readRaw, siblingCollectionPath, softDeleteUpdate, writeData,
 } from './conversion';
 import type { MergeSetOptions, ReadOptions } from './conversion';
 import { DocumentNotFoundError } from './errors';
@@ -311,6 +311,14 @@ export class Document<in out TModel extends AnyModel> {
 
   async update(data: ModelUpdateInput<TModel>): Promise<void> {
     await this.adapter.updateDocument(this.path, writeData(this, 'update', data));
+  }
+
+  async softDelete(): Promise<void> {
+    await this.update(softDeleteUpdate(this.model, 'softDelete'));
+  }
+
+  async restore(): Promise<void> {
+    await this.update(softDeleteUpdate(this.model, 'restore'));
   }
 
   /** Shorthand for `set(data, { merge: true })`. */

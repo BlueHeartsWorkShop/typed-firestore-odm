@@ -81,6 +81,17 @@ const stats = await orders
 3. **Never omit `orderBy` fields from `select()` when paginating:** `paginate()` extracts cursor values from `lastSnapshot.data()`. If you run `.orderBy('price', 'desc').select('name').paginate({ pageSize: 20 })`, `getFieldByPath(data, 'price')` returns `undefined` and breaks the next page's cursor. Always include every `orderBy` field in `select(...)`.
 4. **Path conflict handling:** `projectFields()` skips `undefined` values, ignores empty path segments, and silently drops a nested projection if an earlier selected path already populated that key with a non-plain-object value (e.g., selecting both `'meta'` as a primitive and `'meta.tag'`).
 
+### Static scopes and soft-delete queries
+
+YAML `scopes` reuse static `QuerySpec` constraints. The generator creates callbacks that call `q.apply(spec)`. Call a named scope on a collection or collection group to start a query and chain builders on its result. For model callbacks and YAML examples, see [YAML Codegen](./yaml-codegen.md#static-scopes).
+
+When soft deletion is enabled, `active()` applies `where(marker, '==', null)` and `trashed()` applies `where(marker, '!=', null)`. The marker defaults to `deletedAt`. The built-in scopes take zero arguments.
+
+```ts
+await users.scopes.active().get();
+await users.scopes.trashed().limit(20).get();
+```
+
 ---
 
 ## 2. Firestore Composite Index & `CollectionGroup` Index Rules
@@ -167,6 +178,31 @@ Firestore's automatic single-field indexes apply only to `COLLECTION` scope — 
 
 > [!TIP]
 > **Disable indexing on large unqueried blobs (`"indexes": []`):** Exempting high-churn, unqueried strings/maps (such as webhook payloads or prose bodies) reduces write latency, storage cost, and index fan-out limits (max 40,000 index entries per document in Firestore).
+
+### `firestore.indexes.json` `fieldOverrides`
+
+Use `index: false` to exempt a field from single-field indexing and `ttl: true` to generate a Firestore TTL policy on a `date` or `timestamp` field. A TTL-only override contains the default collection-scope ascending, descending, and array indexes. Combining the two flags emits `ttl: true` with `indexes: []`. Composite indexes are declared separately.
+
+```json
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "comments",
+      "fieldPath": "largeRawPayload",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "sessions",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    }
+  ]
+}
+```
+
+The CLI writes this configuration with `--indexes firestore.indexes.json`. See [YAML Codegen](./yaml-codegen.md#single-field-index-overrides-and-ttl) for field syntax.
 
 ---
 
@@ -392,7 +428,7 @@ Inside `validateWrite(schema, data)`:
 > **Keep hot models fast:**
 > - Prefer flat `immutableFields` (e.g., `['id', 'createdAt']`) over dot-notation entries unless nested stripping is genuinely needed.
 > - Reserve `FieldValue` sentinels (`increment`, `arrayUnion`, `serverTimestamp`) for updates/concurrent counters where server-side atomicity matters — plain writes take the zero-copy validation path automatically.
-> - Run `pnpm bench` after changing schemas or pipeline options (see [Testing](./testing.md#4-benchmarking--regression-tracking)).
+> - Run `pnpm bench` after changing schemas or pipeline options (see [Testing](./testing.md)).
 
 ---
 

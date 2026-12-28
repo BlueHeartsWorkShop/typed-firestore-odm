@@ -39,8 +39,9 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --wat
 # CI: 출력이 없거나 최신이 아니면 종료 코드 1 (아무것도 쓰지 않음)
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
 
-# Firestore 색인도 함께 작성
-pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json
+# 색인, 보안 규칙, 테스트 픽스처도 생성
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json \
+  --rules firestore.rules --fixtures src/db/models.fixtures.ts
 ```
 
 | 명령 / 옵션 | 의미 |
@@ -50,6 +51,8 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 | `-o, --out <file>` | 출력 파일. 기본값은 입력 경로의 `.yaml`/`.yml`을 `.gen.ts`로 바꾼 경로입니다. |
 | `--schema <library>` | `zod`(기본값) 또는 `valibot`. YAML 파일의 `schema:` 키보다 우선합니다. |
 | `--indexes <file>` | 모델의 [`indexes`](#색인)로 Firestore 색인 파일도 작성합니다. **파일 전체를 덮어씁니다.** `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 TypeScript 출력과 달라야 합니다. |
+| `--rules <path>` | 모델의 [`rules`](#rules)를 firestore.rules 파일로 작성합니다. **파일 전체를 덮어씁니다.** `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 TypeScript 출력과 달라야 합니다. |
+| `--fixtures <path>` | 모델의 파이썬 테스트 페이크 팩토리를 TypeScript로 작성합니다. `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 TypeScript 출력과 달라야 합니다. |
 | `--watch` | 입력이 바뀌면 다시 생성합니다. 계속 실행되며, YAML 오류는 출력되고 감시는 계속됩니다. |
 | `--check` | 출력이 없거나 새로 생성될 내용과 다르면 종료 코드 1로 끝납니다. `--watch`와 함께 쓸 수 없습니다. |
 | `-h, --help`, `-v, --version` | 도움말과 버전. |
@@ -109,7 +112,7 @@ models:
 ```
 
 - 축약 문법에서 내장 타입처럼 씁니다: `Address?`, `Address[]`, `Address | null`, `record(Address)`, `Email = "a@example.com"`(기본값은 타입과 맞아야 합니다).
-- 확장 형태의 `type: <이름>`은 `optional`, `nullable`, `default`, `immutable`, `ignoreOnUpdate`만 받습니다. `max` 같은 타입별 키는 정의 쪽에 둡니다.
+- 확장 형태의 `type: <이름>`은 `optional`, `nullable`, `default`, `immutable`, `ignoreOnUpdate`, `validateOnUpdate`, `readOnly`, `writeOnly`, `createOnly`, `index`, `ttl`을 받습니다. `max` 같은 타입별 키는 정의 쪽에 둡니다.
 - 타입끼리는 순서에 상관없이 참조할 수 있습니다. 순환 참조는 `types.A: circular type reference: A -> B -> A`처럼 경로를 보여 주는 오류가 됩니다.
 - 이름은 식별자여야 하며 내장 타입 이름이나 `null`은 쓸 수 없습니다. 사용하지 않는 타입도 검증합니다.
 - 생성 코드는 타입을 인라인으로 펼치며, 별도의 TypeScript 타입을 내보내지 않습니다.
@@ -122,7 +125,7 @@ models:
 | --- | --- | --- |
 | `name` | string | Firestore 컬렉션 ID. 기본값은 맵 키입니다. 비어 있으면 안 되고 `/`를 포함하면 안 됩니다. |
 | `fields` | map | 필드 정의. 선택 사항입니다(필드가 없는 모델도 허용됩니다). |
-| `archive` / `archiveCollectionName` | string | 소프트 삭제된 문서를 담을 컬렉션 이름. 둘 중 아무 키나 쓸 수 있으며, 둘 다 있으면 `archiveCollectionName`이 우선합니다. |
+| `archive` / `archiveCollectionName` | string | 보관된 문서를 담을 컬렉션 이름. 둘 중 아무 키나 쓸 수 있으며, 둘 다 있으면 `archiveCollectionName`이 우선합니다. |
 | `injectId` | boolean | 읽을 때 문서 ID를 `id`로 주입합니다. 기본값은 활성화입니다. [`id` 필드](#id-필드)를 참고하세요. |
 | `immutableFields` | string[] | 생성 후 바꿀 수 없는 필드 경로. |
 | `ignoreAttributesAtUpdate` | string[] | 업데이트 페이로드에서 조용히 제거되는 필드 경로. |
@@ -130,6 +133,14 @@ models:
 | `validateOnGet` | boolean | 읽을 때 문서를 검증합니다. |
 | `validateOnWrite` | boolean | 쓸 때 문서를 검증합니다. |
 | `timestamps` | boolean 또는 map | 타임스탬프 처리. `true`/`false`로 켜고 끄거나, map 형태로 `enabled`, `createdAtField`, `updatedAtField`, `archivedAtField`를 설정합니다. |
+| `validateOnUpdate` | boolean / strict | 변경 경로 검증 스키마 생성. |
+| `unknownUpdatePath` | allow / strip / error | 검증기와 일치하지 않는 변경 경로 처리 정책. |
+| `scopes` | map | 이름을 붙인 정적 쿼리 제약. |
+| `schemaVersion` | integer | 전체 쓰기와 변환 읽기에 기록할 현재 버전. |
+| `versionField` | string | 버전 필드 이름. 기본값은 `schemaVersion`. |
+| `migrations` | list | 순서대로 적용할 마이그레이션 단계. |
+| `softDelete` | boolean / map | 지정한 필드로 원본 문서에 소프트 삭제 표시. |
+| `rules` | map | `--rules` 생성에 쓰이는 접근 조건. |
 | `subcollections` | 모델 맵 | 중첩 모델. [서브컬렉션](#서브컬렉션)을 참고하세요. |
 | `indexes` | list | 복합 색인 정의. [색인](#색인)을 참고하세요. |
 
@@ -251,7 +262,7 @@ fields:
 | `object` | `fields` (필수) |
 | `union` | `discriminator`, `variants` (둘 다 필수) |
 
-모든 확장 필드는 `optional`, `nullable`, `default`, `immutable`, `ignoreOnUpdate`도 받습니다. `min`은 `max`보다 클 수 없습니다.
+모든 확장 필드의 공통 옵션은 `optional`, `nullable`, `default`, `immutable`, `ignoreOnUpdate`, `validateOnUpdate`, `readOnly`, `writeOnly`, `createOnly`, `index`, `ttl`입니다. `min`은 `max`보다 클 수 없습니다.
 
 ### 문자열 제약
 
@@ -265,7 +276,7 @@ fields:
     pattern: '^[a-z0-9_]+$'   # 슬래시와 플래그 없이
 ```
 
-`trim`과 `lowercase` / `uppercase`가 먼저 실행되므로 `format`, `min`, `max`, `pattern`은 정규화된 값을 검사합니다. 잘못된 `pattern`은 생성 오류입니다. 정규화는 스키마를 검증하는 곳(`create`, merge가 아닌 `set`, 읽기)에서만 일어나며, `update`와 merge `set`은 입력을 그대로 저장합니다.
+`trim`과 `lowercase` / `uppercase`가 먼저 실행되므로 `format`, `min`, `max`, `pattern`은 정규화된 값을 검사합니다. 잘못된 `pattern`은 생성 오류입니다. 정규화는 스키마 검증 중에 실행됩니다. 부분 쓰기에서도 일치하는 `fieldSchemas` 항목이 있으면 적용됩니다.
 
 ### `immutable`과 `ignoreOnUpdate`
 
@@ -347,22 +358,22 @@ fields:
 
 ### `validateOnUpdate`
 
-`update()`와 merge `set()`의 변경 경로 검증을 옵트인합니다. 생성기는 모델에 대해 `fieldSchemas`(`--lib`에 맞춰 Zod 또는 Valibot)를 출력합니다.
+`update()`와 merge `set()`의 변경 경로 검증을 옵트인합니다. 생성기는 모델에 대해 `fieldSchemas`(`--schema`에 맞춰 Zod 또는 Valibot)를 출력합니다.
 
 ```yaml
 users:
   validateOnUpdate: strict      # true | 'strict'
   fields:
-    email: string.email
+    email: string(email)
     profile:
       visits: { type: int, min: 0 }
       draft: { type: string, validateOnUpdate: false }   # 제외
-    scores: record<number>
+    scores: record(number)
 ```
 
 | 수준 | 값 | 효과 |
 | --- | --- | --- |
-| 모델 | `true` | 검증 대상 모든 필드 경로의 `fieldSchemas`를 출력합니다. |
+| 모델 | `true` | 검증 대상 경로가 있으면 `fieldSchemas`를 출력합니다. |
 | 모델 | `'strict'` | 위와 같고 `unknownUpdatePath: 'error'`도 출력합니다. 항목이 없는 경로를 건드리는 업데이트는 `SchemaValidationError`를 던집니다. |
 | 필드 | `false` | 해당 필드와 하위 전체를 `fieldSchemas`에서 제외합니다(`immutable` / `ignoreOnUpdate` 필드는 자동 제외). `'strict'`에서는 그 경로가 알 수 없는 경로로 거부됩니다. |
 | 필드 | `true` | 모델에 `validateOnUpdate`가 없을 때 해당 필드만 포함합니다. |
@@ -371,11 +382,41 @@ users:
 
 - 중첩 객체는 점 경로(`profile.visits`), 레코드 필드는 와일드카드 경로(`scores.*`)로 출력되며 판별 유니온은 통째로 유지됩니다.
 - 서브컬렉션은 별도 모델이므로 각 서브컬렉션의 `validateOnUpdate`가 해당 생성 모델에 출력됩니다.
-- `unknownUpdatePath: 'error'`는 `'strict'`일 때만 출력되며, `true`에서는 기본값(`'allow'`)이 적용됩니다.
+- 정책을 생략하면 `strict`는 `unknownUpdatePath: 'error'`를 생성하고 `true`는 기본값 `'allow'`를 사용합니다.
+
+### 독립 옵션 `unknownUpdatePath`
+
+`validateOnUpdate`와 별도로 `allow`(기본값), `strip`, `error`를 지정할 수 있습니다. 검증기가 없는 변경 경로를 각각 통과시키거나 제거하거나 `SchemaValidationError`로 거부합니다. `mergeFields`를 지정한 쓰기에서는 `strip`이 마스크에 명시된 경로를 유지합니다. `validateOnWrite: false`는 변경 경로 검증을 건너뜁니다.
+
+```yaml
+users:
+  unknownUpdatePath: error
+  fields:
+    email: { type: string, format: email, validateOnUpdate: true }
+```
+
+이 예제는 `email`을 검증하고 다른 변경 경로를 거부합니다. 필드 검증기가 없어도 `strip`과 `error`는 정책을 활성화할 `fieldSchemas: {}`를 생성합니다. `validateOnUpdate: strict`는 `error`를 적용하며 충돌하는 설정을 거부합니다.
+
+### 필드 접근 수식어
+
+| 확장 필드 옵션 | `get` | `create` | `set` |
+| --- | --- | --- | --- |
+| `readOnly: true` | ✓ | | |
+| `writeOnly: true` | | ✓ | ✓ |
+| `createOnly: true` | ✓ | ✓ | |
+
+```yaml
+users:
+  fields:
+    displayName: string
+    score: { type: int, optional: true, readOnly: true }
+    secret: { type: string, writeOnly: true }
+    signupSource: { type: string, createOnly: true }
+```
+
+세 수식어는 한 필드에 하나만 사용할 수 있습니다. 코드젠은 전체 `base` 스키마와 별도로 단계별 스키마를 생성합니다. 정적 경로가 있는 `createOnly` 필드는 `immutableFields`에 추가되어 부분 쓰기에서 제거됩니다. `readOnly` 필드에 같은 보호가 필요하면 `immutable: true`도 선언하세요. 읽기에서 필드를 제거하는 작업은 스키마 검증 중에 수행되므로 원시 읽기나 검증을 끈 읽기에서는 `writeOnly` 필드도 노출될 수 있습니다. 접근 제어에는 Firestore Security Rules와 문서 분리를 사용하세요.
 
 ### 서브컬렉션
-
-`subcollections`는 각 부모 문서 아래에 저장되는 모델을 선언합니다. 각 서브컬렉션은 전체 모델 문법을 그대로 받습니다.
 
 ```yaml
 models:
@@ -419,7 +460,84 @@ models:
 pnpm exec typed-firestore-odm generate models.yaml --indexes firestore.indexes.json
 ```
 
-출력은 `{ "indexes": [...] }`뿐입니다. 대상 파일을 **덮어쓰므로**, 기존 `firestore.indexes.json`의 `fieldOverrides`나 직접 작성한 색인은 사라집니다.
+CLI는 생성한 복합 색인과 필드 재정의로 대상 파일을 덮어씁니다. 관리할 항목은 YAML에 모두 선언하세요.
+
+### 단일 필드 색인 재정의와 TTL
+
+```yaml
+sessions:
+  fields:
+    payload: { type: string, index: false }
+    expiresAt: { type: timestamp, ttl: true, index: false }
+```
+
+`index: false`는 `fieldOverrides` 항목에 `indexes: []`를 생성합니다. `ttl: true`는 `date` 또는 `timestamp` 필드에 TTL 정책을 생성합니다. TTL만 설정하면 컬렉션 범위의 기본 오름차순, 내림차순, 배열 색인이 생성됩니다. 두 옵션을 함께 쓰면 TTL을 설정하고 단일 필드 색인에서 제외합니다. 재정의에는 컬렉션 ID와 정적 점 경로를 사용합니다. 배열 원소와 레코드 값에는 이 옵션을 지정할 수 없습니다.
+
+### 정적 스코프
+
+```yaml
+users:
+  fields:
+    role: string
+    age: int
+  scopes:
+    adultMembers:
+      where: { role: member, age: { gte: 18 } }
+      orderBy: [{ field: age, direction: asc }]
+      limit: 20
+```
+
+`where`에는 일치시킬 값이나 `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `notIn`, `arrayContains`, `arrayContainsAny` 연산자 맵을 사용합니다. `orderBy`에는 `{ age: asc }`처럼 필드와 방향을 짝지은 맵도 쓸 수 있습니다. `select`는 비어 있지 않은 경로 목록이며, `limit`과 `limitToLast`는 양의 정수입니다.
+
+스코프 이름은 YAML에 적은 그대로 사용합니다. 코드젠은 새 쿼리에 정적 `QuerySpec`을 적용하는 콜백을 생성합니다. 컬렉션이나 컬렉션 그룹에서 스코프를 호출하고 일반 쿼리 빌더를 이어서 사용하세요.
+
+```ts
+import { usersModel } from './models.gen';
+
+const users = usersModel.collection(adapter);
+await users.scopes.adultMembers().get();
+```
+
+### 선언형 마이그레이션과 소프트 삭제
+
+```yaml
+users:
+  schemaVersion: 2
+  versionField: schemaVersion
+  migrations:
+    - toVersion: 2
+      ops:
+        - { op: rename, from: name, to: displayName }
+        - { op: default, field: role, value: member }
+  softDelete: { field: deletedAt }
+  fields:
+    displayName: string
+    role: string
+    schemaVersion: { type: int, readOnly: true }
+    deletedAt: { type: timestamp, nullable: true, optional: true, readOnly: true }
+```
+
+마이그레이션 대상 버전은 양의 정수여야 하며 오름차순으로 선언해야 합니다. `schemaVersion`을 지정했다면 대상 버전은 그 이하여야 합니다. 연산은 `rename`, `copy`, `default`, `coerce`, `drop`을 지원합니다. 변환 읽기는 대기 중인 단계를 메모리에서 적용하며, 생성과 전체 `set`에는 설정한 버전이 기록됩니다.
+
+`softDelete: true`는 `deletedAt`을 사용하며 맵 형태는 `field`와 `enabled`를 받습니다. `doc.softDelete()`와 `doc.restore()`로 상태를 바꾸고 `scopes.active()`와 `scopes.trashed()`로 조회합니다. 검증된 읽기 결과에 메타데이터가 필요하면 읽기 스키마에 선언하세요. [스키마 및 마이그레이션](./schemas-and-migrations.ko.md) 참고.
+
+### Rules
+
+```yaml
+users:
+  fields:
+    displayName: string
+  rules:
+    read: 'request.auth != null && request.auth.uid == docId'
+    write: 'request.auth != null && request.auth.uid == docId'
+    delete: 'false'
+```
+
+Firestore Rules 표현식을 사용합니다. `read`의 기본값은 `false`입니다. `create`, `update`, `delete`를 생략하면 `write`를 사용하고, 이 값도 없으면 `false`를 적용합니다. `rules`가 없는 모델의 match는 모든 접근을 거부합니다. 생성과 업데이트 조건에는 저장 형태 검증기가 추가되며, 업데이트에서는 불변 경로와 `createOnly` 경로도 보호합니다. 검증기는 자동 관리 메타데이터를 고려하며, 목록과 레코드는 컨테이너 단위로 검사합니다. Firestore 패턴에는 RE2 문법을 사용합니다.
+
+### 테스트 픽스처 생성
+
+모델 키가 `users`라면 `--fixtures`는 `createUsersFixture(overrides?)`와 `createUsersCreateInputFixture(overrides?)`를 생성합니다. 팩토리는 각각 get과 create 단계에 대응하며 얕은 덮어쓰기를 지원합니다. CLI는 TypeScript 출력 경로에 맞춰 픽스처의 타입 import 경로를 계산합니다. 예제는 [테스팅](./testing.ko.md)을 참고하세요.
 
 ### `id` 필드
 
@@ -533,8 +651,14 @@ try {
 | `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | 파일을 검증하고 정규화합니다. 실패하면 `YamlModelError`를 던집니다. |
 | `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | 파싱된 설정에서 소스를 생성합니다. |
 | `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | `parseModelsYaml` 다음에 `generateTypeScript`를 실행합니다. |
-| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | 파싱된 설정에서 `{ indexes }`를 만듭니다. |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | 파싱된 설정에서 `{ indexes, fieldOverrides? }`를 만듭니다. |
 | `generateIndexesFromYaml` | `(yamlText: string) => string` | 같은 결과를 형식화된 JSON 텍스트로 반환합니다. |
+| `generateFirestoreRules` | `(config: ModelsConfig, options?: GenerateRulesOptions) => string` | Firestore Rules 소스. |
+| `generateRulesFromYaml` | `(yamlText: string, options?: GenerateRulesOptions) => string` | YAML 파싱 후 규칙 생성. |
+| `generateFixtures` | `(config: ModelsConfig, options?: GenerateFixturesOptions) => string` | TypeScript 픽스처 팩토리. |
+| `generateFixturesFromYaml` | `(yamlText: string, options?: GenerateFixturesOptions) => string` | YAML 파싱 후 픽스처 생성. |
 | `YamlModelError` | `class extends Error` | 선택적 `path`(예: `models.users.fields.age`)를 가집니다. 메시지는 경로로 시작합니다. |
 
 `GenerateOptions` 필드: `schema`(`'zod' | 'valibot'`), `packageName`(import 경로, 기본값 `@blueheartsworkshop/typed-firestore-odm`), `sourceFile`(헤더 주석에 기록됨). 명시적 옵션은 YAML 파일의 값보다 우선합니다. `ModelsConfig`, `ModelSpec`, `FieldSpec`, `TimestampsSpec`, `SchemaLibrary`, `StringFormat`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreIndexesConfig` 타입도 함께 내보냅니다.
+
+규칙과 픽스처 생성 옵션은 모두 `sourceFile`을 받습니다. `GenerateFixturesOptions.modelsImportPath`로 픽스처의 타입 import 경로를 바꿀 수 있습니다(기본값 `./models`).

@@ -253,7 +253,61 @@ it('레거시 문자열 카운터의 조용한 초기화를 감지한다', async
 
 ---
 
-## 3. Firestore Emulator 통합 테스트
+## 3. 테스트 픽스처 생성 (`--fixtures` / `generateFixtures`)
+
+모델을 생성하는 YAML에서 테스트 픽스처도 생성할 수 있습니다. 다음 모델을 `models.yaml`로 저장합니다.
+
+```yaml
+users:
+  fields:
+    email: string(email)
+    age: { type: int, min: 0 }
+```
+
+```sh
+pnpm exec typed-firestore-odm generate models.yaml \
+  --out src/db/models.gen.ts --fixtures src/db/models.fixtures.ts
+```
+
+빌드 스크립트에서는 코드젠 엔트리포인트를 호출합니다. `modelsImportPath`는 픽스처 파일 기준 상대 경로로 지정합니다.
+
+```ts
+import { generateFixtures, parseModelsYaml } from '@blueheartsworkshop/typed-firestore-odm/codegen';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const config = parseModelsYaml(readFileSync('models.yaml', 'utf8'));
+writeFileSync('src/db/models.fixtures.ts', generateFixtures(config, {
+  modelsImportPath: './models.gen',
+}));
+```
+
+`users` 키에서 `createUsersFixture(overrides?: Partial<Users>): Users`와 `createUsersCreateInputFixture(overrides?: Partial<UsersCreateInput>): UsersCreateInput`을 생성합니다. 서브컬렉션 팩토리 이름에는 상위 모델 키가 포함됩니다. 재정의는 얕게 적용합니다. ID 주입을 사용하면 읽기 픽스처에 `id: 'fixture-id'`가 들어갑니다. `writeOnly` 필드가 있는 모델을 포함해 쓰기 파이프라인을 테스트할 때는 생성 입력 팩토리를 사용하세요.
+
+```ts
+import { expect, it } from 'vitest';
+import { createMemoryAdapter, SchemaValidationError } from '@blueheartsworkshop/typed-firestore-odm';
+import { usersModel } from './models.gen';
+import { createUsersCreateInputFixture, createUsersFixture } from './models.fixtures';
+
+it('validates generated fixtures at the read and create boundaries', async () => {
+  const adapter = createMemoryAdapter();
+  const users = usersModel.collection(adapter);
+  const input = createUsersCreateInputFixture({ age: 30 });
+  const doc = await users.create(input, 'fixture-id');
+
+  await expect(doc.getOrThrow()).resolves.toEqual(
+    expect.objectContaining(createUsersFixture({ email: input.email, age: 30 })),
+  );
+  await expect(users.create(createUsersCreateInputFixture({ age: -1 }), 'invalid'))
+    .rejects.toThrow(SchemaValidationError);
+});
+```
+
+선택한 스키마 단계에 버전 필드가 있고 설정된 버전을 허용하면 팩토리가 그 버전을 사용합니다. 마이그레이션을 테스트하려면 어댑터에 이전 버전의 저장 형태를 직접 넣은 뒤 `get()`과 `getRaw()`를 비교하세요. ODM을 통해 생성하면 현재 버전이 기록됩니다.
+
+---
+
+## 4. Firestore Emulator 통합 테스트
 
 통합 테스트는 `tests/emulator/`에 위치하며 `describe.each(['admin', 'web'] as const)`로 모든 테스트를 **`createAdminAdapter`와 `createWebAdapter` 양쪽 모두**에서 실행한다.
 
@@ -333,7 +387,7 @@ afterAll(async () => {
 
 ---
 
-## 4. 벤치마킹 및 회귀 추적
+## 5. 벤치마킹 및 회귀 추적
 
 성능 벤치마크는 `tests/bench/`에 있으며 Vitest 벤치마크 러너로 실행한다.
 
@@ -407,7 +461,7 @@ describe('Pagination benchmarks', () => {
 
 ---
 
-## 5. CI 및 릴리스 전 검증 체크리스트
+## 6. CI 및 릴리스 전 검증 체크리스트
 
 릴리스 태깅이나 주요 변경 병합 전에 저장소 루트에서 전체 검증 게이트를 순차 실행한다.
 

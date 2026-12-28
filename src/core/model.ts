@@ -1,6 +1,8 @@
 import type { FirestoreAdapter } from '../adapters/types';
 import { ConverterPipeline } from '../converters/pipeline';
 import type { ConverterPipelineOptions, FieldTransform, LifecycleHooks } from '../converters/pipeline';
+import { assertMigrations } from '../converters/migrations';
+import type { SoftDeleteConfig } from '../converters/soft-delete';
 import { createTypeGuard } from '../schema/standard-schema';
 import type {
   AnyStandardSchema, InferBaseData, InferCreateInput, InferGetInput, InferSchemaInput, InferSetInput, SchemaSet,
@@ -8,7 +10,7 @@ import type {
 import { CollectionGroup } from './collection-group';
 import { ArchiveCollection, Collection, type Document } from './references';
 import { assertPathSegment } from './conversion';
-import type { AnyModel, ModelScopes, ScopeDefinitions } from './model-types';
+import type { AnyModel, ModelScopes, ScopeDefinitions, ScopeQuery } from './model-types';
 
 export type {
   AnyModel, BoundScopes, ModelArchivedData, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelScope, ModelScopes,
@@ -35,6 +37,18 @@ type MergeScopes<TBase extends ModelScopes, TExtra extends ModelScopes> =
     : [keyof TBase] extends [never]
       ? TExtra
       : Prettify<Omit<TBase, keyof TExtra> & TExtra>;
+
+type ModelScopeSet<
+  TSchemas extends SchemaSet,
+  TInjectId extends boolean,
+  TScopes extends ModelScopes,
+  TSoftDelete extends SoftDeleteConfig | undefined,
+> = [TSoftDelete] extends [true | { readonly enabled?: true | undefined; readonly field?: string }]
+  ? MergeScopes<{
+      readonly active: (query: ScopeQuery<TSchemas, TInjectId>) => ScopeQuery<TSchemas, TInjectId>;
+      readonly trashed: (query: ScopeQuery<TSchemas, TInjectId>) => ScopeQuery<TSchemas, TInjectId>;
+    }, TScopes>
+  : TScopes;
 
 type IsAny<T> = 0 extends (1 & T) ? true : false;
 type UntypedFieldTransforms = Readonly<Record<string, FieldTransform | undefined>>;
@@ -128,6 +142,7 @@ export class Model<
   TSubcollections extends Record<string, AnyModel> = Record<string, never>,
   TInjectId extends boolean = true,
   TScopes extends ModelScopes = Record<never, never>,
+  TSoftDelete extends SoftDeleteConfig | undefined = undefined,
 > implements AnyModel {
   readonly name: TName;
   readonly schemas: TSchemas;
@@ -135,14 +150,16 @@ export class Model<
   readonly archiveCollectionName: string;
   readonly subcollections: TSubcollections;
   readonly injectId: TInjectId;
-  readonly scopes: TScopes;
+  readonly scopes: ModelScopeSet<TSchemas, TInjectId, TScopes, TSoftDelete>;
   readonly options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes>;
   readonly isBase: (value: unknown) => value is InferSchemaInput<TSchemas['base']>;
   readonly isGet: (value: unknown) => value is InferGetInput<TSchemas>;
   readonly isSet: (value: unknown) => value is InferSetInput<TSchemas>;
   readonly isCreate: (value: unknown) => value is InferCreateInput<TSchemas>;
 
-  constructor(options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes>) {
+  constructor(options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes> & {
+    readonly softDelete?: TSoftDelete | undefined;
+  }) {
     this.options = options;
     this.name = options.name;
     this.schemas = options.schemas;
@@ -150,7 +167,12 @@ export class Model<
     this.archiveCollectionName = options.archiveCollectionName ?? options.archive ?? `archived_${this.name}`;
     this.subcollections = options.subcollections ?? ({} as TSubcollections);
     this.injectId = (options.injectId ?? true) as TInjectId;
-    this.scopes = options.scopes ?? ({} as TScopes);
+    const { deletedAtField } = this.pipeline;
+    this.scopes = (deletedAtField === undefined ? options.scopes ?? {} : {
+      active: (q: ScopeQuery<SchemaSet, boolean>) => q.where(deletedAtField, '==', null),
+      trashed: (q: ScopeQuery<SchemaSet, boolean>) => q.where(deletedAtField, '!=', null),
+      ...options.scopes,
+    }) as typeof this.scopes;
 
     assertPathSegment(this.name, 'Collection name');
     assertPathSegment(this.archiveCollectionName, 'Archive collection name');
@@ -164,9 +186,10 @@ export class Model<
 
   withSubcollections<const TExtra extends Record<string, AnyModel>>(
     subcollections: TExtra,
-  ): Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId, TScopes> {
-    return new Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId, TScopes>({
+  ): Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId, TScopes, TSoftDelete> {
+    return new Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId, TScopes, TSoftDelete>({
       ...this.options,
+      softDelete: this.options.softDelete as TSoftDelete,
       subcollections: {
         ...this.subcollections,
         ...subcollections,
@@ -180,15 +203,21 @@ export class Model<
     const TExtraSub extends Record<string, AnyModel> = Record<string, never>,
     TNextInjectId extends boolean = TInjectId,
     TExtraScopes extends ModelScopes = Record<never, never>,
+    const TNextSoftDelete extends SoftDeleteConfig | undefined = TSoftDelete,
   >(
-    overrides: ModelExtendOptions<TNextName, TNextSchemas, TExtraSub, TNextInjectId, TExtraScopes>,
+    overrides: ModelExtendOptions<TNextName, TNextSchemas, TExtraSub, TNextInjectId, TExtraScopes> & {
+      readonly softDelete?: TNextSoftDelete | undefined;
+    },
   ): Model<
-    TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId, MergeScopes<TScopes, TExtraScopes>
+    TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId, MergeScopes<TScopes, TExtraScopes>,
+    TNextSoftDelete
   > {
     const { transforms: baseTransforms, hooks: baseHooks, scopes: baseScopes, fieldSchemas: baseFieldSchemas, ...base } = this.options;
     const { transforms: nextTransforms, hooks: nextHooks, scopes: nextScopes, fieldSchemas: nextFieldSchemas, ...next } = overrides;
     const readFilters = mergeArrays(base.readFilters, next.readFilters);
     const writeFilters = mergeArrays(base.writeFilters, next.writeFilters);
+    const migrations = mergeArrays(base.migrations, next.migrations);
+    assertMigrations(migrations);
     const immutableFields = next.immutableFields === undefined
       ? base.immutableFields
       : mergeUnique(base.immutableFields ?? ['createdAt'], next.immutableFields);
@@ -208,7 +237,8 @@ export class Model<
     } as MergeSubcollections<TSubcollections, TExtraSub>;
 
     return new Model<
-      TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId, MergeScopes<TScopes, TExtraScopes>
+      TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId, MergeScopes<TScopes, TExtraScopes>,
+      TNextSoftDelete
     >({
       ...base,
       ...next,
@@ -216,6 +246,10 @@ export class Model<
       schemas: (next.schemas ?? base.schemas) as TNextSchemas,
       subcollections,
       injectId: (next.injectId ?? base.injectId) as TNextInjectId,
+      schemaVersion: next.schemaVersion ?? base.schemaVersion,
+      versionField: next.versionField ?? base.versionField,
+      softDelete: (next.softDelete ?? base.softDelete) as TNextSoftDelete,
+      ...(migrations === undefined ? {} : { migrations }),
       ...(readFilters === undefined ? {} : { readFilters }),
       ...(writeFilters === undefined ? {} : { writeFilters }),
       ...(immutableFields === undefined ? {} : { immutableFields }),
@@ -260,22 +294,26 @@ export function defineModel<
   const TSubcollections extends Record<string, AnyModel> = Record<string, never>,
   TInjectId extends boolean = true,
   TScopes extends ModelScopes = Record<never, never>,
+  const TSoftDelete extends SoftDeleteConfig | undefined = undefined,
 >(
   options: ModelShorthandOptions<TName, TBase, TSubcollections, TInjectId, TScopes> & {
     readonly scopes?: ScopeDefinitions<{ readonly base: TBase }, TInjectId> & TScopes;
+    readonly softDelete?: TSoftDelete | undefined;
   },
-): Model<TName, { readonly base: TBase }, TSubcollections, TInjectId, TScopes>;
+): Model<TName, { readonly base: TBase }, TSubcollections, TInjectId, TScopes, TSoftDelete>;
 export function defineModel<
   const TName extends string,
   TSchemas extends SchemaSet,
   const TSubcollections extends Record<string, AnyModel> = Record<string, never>,
   TInjectId extends boolean = true,
   TScopes extends ModelScopes = Record<never, never>,
+  const TSoftDelete extends SoftDeleteConfig | undefined = undefined,
 >(
   options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes> & {
     readonly scopes?: ScopeDefinitions<TSchemas, TInjectId> & TScopes;
+    readonly softDelete?: TSoftDelete | undefined;
   },
-): Model<TName, TSchemas, TSubcollections, TInjectId, TScopes>;
+): Model<TName, TSchemas, TSubcollections, TInjectId, TScopes, TSoftDelete>;
 export function defineModel(options: any): any {
   if (options.schema === undefined) return new Model(options);
   const { schema, ...rest } = options;

@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { mkdirSync, readFileSync, realpathSync, watchFile, writeFileSync } from 'node:fs';
+import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { generateFromYaml, generateIndexesFromYaml } from '../codegen/generator';
+import { generateFixtures, generateFirestoreIndexes, generateFirestoreRules, generateTypeScript, parseModelsYaml } from '../codegen';
 
 const USAGE = `Usage: typed-firestore-odm <command>
 
@@ -11,6 +11,8 @@ Commands:
     -o, --out <file>     Output file (default: <input>.gen.ts)
     --schema <library>   zod (default) or valibot
     --indexes <file>     Also write Firestore indexes (firestore.indexes.json)
+    --rules <path>       Also write Firestore Security Rules
+    --fixtures <path>    Also write TypeScript test fixture factories
     --watch              Regenerate when the input changes
     --check              Exit 1 if an output is missing or out of date
   init [path]        Write a starter YAML file (default: models.yaml)
@@ -60,6 +62,12 @@ function readIfExists(file: string): string | undefined {
 
 const report = (error: unknown): void => console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
 
+function modelsImportPath(models: string, fixtures: string): string {
+  const path = relative(dirname(resolve(fixtures)), resolve(models)).split(sep).join('/')
+    .replace(/\.([cm])ts$/i, '.$1js').replace(/\.tsx?$/i, '');
+  return path.startsWith('../') ? path : `./${path}`;
+}
+
 /** Runs one CLI invocation and returns its exit code. `argv` excludes the node and script paths. */
 export function runCli(argv: readonly string[]): number {
   try {
@@ -70,6 +78,8 @@ export function runCli(argv: readonly string[]): number {
         out: { type: 'string', short: 'o' },
         schema: { type: 'string' },
         indexes: { type: 'string' },
+        rules: { type: 'string' },
+        fixtures: { type: 'string' },
         watch: { type: 'boolean' },
         check: { type: 'boolean' },
         force: { type: 'boolean' },
@@ -102,17 +112,20 @@ export function runCli(argv: readonly string[]): number {
 
     if (command !== 'generate') throw new Error(`unknown command "${command}"\n\n${USAGE}`);
     if (target === undefined) throw new Error('generate requires an input file');
-    const { schema, check, indexes } = values;
+    const { schema, check, indexes, rules, fixtures } = values;
     if (schema !== undefined && schema !== 'zod' && schema !== 'valibot') {
       throw new Error(`--schema must be "zod" or "valibot", got "${schema}"`);
     }
     if (check && values.watch) throw new Error('--check and --watch cannot be combined');
     const out = values.out ?? `${target.replace(/\.ya?ml$/i, '')}.gen.ts`;
-    if (resolve(out) === resolve(target)) throw new Error('output would overwrite the input file');
-
-    if (indexes !== undefined) {
-      if (resolve(indexes) === resolve(target)) throw new Error('indexes output would overwrite the input file');
-      if (resolve(indexes) === resolve(out)) throw new Error('--indexes and the TypeScript output must differ');
+    const input = resolve(target);
+    const paths = new Set<string>();
+    for (const file of [out, indexes, rules, fixtures]) {
+      if (file === undefined) continue;
+      const path = resolve(file);
+      if (path === input) throw new Error(`${file} would overwrite the input file`);
+      if (paths.has(path)) throw new Error(`output paths must differ: ${file}`);
+      paths.add(path);
     }
 
     const emit = (file: string, content: string): number => {
@@ -134,13 +147,18 @@ export function runCli(argv: readonly string[]): number {
     };
 
     const generate = (): number => {
-      const yaml = readFileSync(target, 'utf8');
+      const config = parseModelsYaml(readFileSync(target, 'utf8'));
+      const sourceFile = basename(target);
       // Build every output before writing, so a generation error leaves no partial update.
-      const outputs: [file: string, content: string][] = [[out, generateFromYaml(yaml, {
-        sourceFile: basename(target),
+      const outputs: [file: string, content: string][] = [[out, generateTypeScript(config, {
+        sourceFile,
         ...(schema === undefined ? {} : { schema }),
       })]];
-      if (indexes !== undefined) outputs.push([indexes, generateIndexesFromYaml(yaml)]);
+      if (indexes !== undefined) outputs.push([indexes, `${JSON.stringify(generateFirestoreIndexes(config), null, 2)}\n`]);
+      if (rules !== undefined) outputs.push([rules, generateFirestoreRules(config, { sourceFile })]);
+      if (fixtures !== undefined) {
+        outputs.push([fixtures, generateFixtures(config, { sourceFile, modelsImportPath: modelsImportPath(out, fixtures) })]);
+      }
       // Visit every output so that --check reports all stale files.
       return Math.max(...outputs.map(([file, content]) => emit(file, content)));
     };
@@ -155,13 +173,8 @@ export function runCli(argv: readonly string[]): number {
       }
     };
     regenerate();
-    // Watch the directory: editors that save by renaming would detach a file watcher.
-    let timer: NodeJS.Timeout | undefined;
-    watch(dirname(resolve(target)), (_event, filename) => {
-      if (filename !== basename(target)) return;
-      clearTimeout(timer);
-      timer = setTimeout(regenerate, 100);
-    });
+    // Poll the input path so a save by atomic rename keeps the watch active.
+    watchFile(input, { interval: 250 }, regenerate);
     console.log(`Watching ${target}`);
     return 0;
   } catch (error) {

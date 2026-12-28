@@ -1,4 +1,5 @@
 import type { FieldTransform } from '../converters/pipeline';
+import type { SoftDeleteConfig } from '../converters/soft-delete';
 import type { AnyStandardSchema, SchemaSet } from '../types/schema';
 import { defineModel } from './model';
 import type { Model, ModelOptions } from './model';
@@ -49,7 +50,8 @@ export type SchemaNodeModel<TNode, TKey extends string> =
         ? AsModels<SchemaModels<TTree>>
         : Record<string, never>,
       TNode extends { readonly injectId: infer TInjectId extends boolean } ? TInjectId : true,
-      TNode extends { readonly scopes: infer TScopes extends ModelScopes } ? TScopes : Record<never, never>
+      TNode extends { readonly scopes: infer TScopes extends ModelScopes } ? TScopes : Record<never, never>,
+      TNode extends { readonly softDelete: infer TSoftDelete extends SoftDeleteConfig } ? TSoftDelete : undefined
     >;
 
 export type SchemaModels<TTree extends SchemaTree> = {

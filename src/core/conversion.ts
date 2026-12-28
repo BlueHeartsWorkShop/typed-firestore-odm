@@ -1,7 +1,8 @@
 import type { DocumentSnapshotLike, SetOptions } from '../adapters/types';
 import type { WriteContext } from '../converters/pipeline';
+import { serverTimestamp } from '../types/firestore-values';
 import { getDocumentParentId, splitPath } from '../types/paths';
-import type { AnyModel, BoundScopes, ModelGetData, ModelScopes } from './model-types';
+import type { AnyModel, BoundScopes, ModelGetData, ModelScopes, ModelUpdateInput } from './model-types';
 
 export function bindScopes<M extends AnyModel>(
   scopes: ModelScopes | undefined,
@@ -62,6 +63,14 @@ export type WriteReference = {
   readonly parentId: string | undefined;
   readonly model: AnyModel;
 };
+
+export function softDeleteUpdate<M extends AnyModel>(model: M, operation: 'softDelete' | 'restore'): ModelUpdateInput<M> {
+  const { deletedAtField } = model.pipeline;
+  if (deletedAtField === undefined) {
+    throw new Error(`Cannot ${operation} a document: softDelete is not enabled on model "${model.name}"`);
+  }
+  return { [deletedAtField]: operation === 'softDelete' ? serverTimestamp() : null } as ModelUpdateInput<M>;
+}
 
 export function writeData(
   { id, path, parentId, model }: WriteReference,
