@@ -39,7 +39,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          registry-url: https://registry.npmjs.org
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -70,17 +69,11 @@ jobs:
 
       - name: ${{ inputs.publish && 'Publish to npm' || 'Publish to npm (dry run)' }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           PUBLISH: ${{ inputs.publish }}
         run: |
           flags='--access public --no-git-checks'
           if [[ "$VERSION" == *-* ]]; then
             flags="$flags --tag next"
-          fi
-
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::NPM_TOKEN secret is not set"
-            exit 1
           fi
 
           if [ "$PUBLISH" = "true" ]; then
