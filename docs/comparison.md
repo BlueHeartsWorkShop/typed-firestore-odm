@@ -2,7 +2,7 @@
 
 # Comparison Guide
 
-This guide compares `@blueheartsworkshop/typed-firestore-odm` with direct Firebase SDK usage, Fireorm, and Typesaurus across the capabilities that most affect day-to-day Firestore work. It is meant to help you choose the right layer rather than argue that one tool fits every project; the comparison reflects package capabilities and measured v0.1.0 artifact sizes, not benchmarks of application performance.
+This guide compares `@blueheartsworkshop/typed-firestore-odm` with direct Firebase SDK usage, Fireorm, and Typesaurus across the capabilities that most affect day-to-day Firestore work. It is meant to help you choose the right layer rather than argue that one tool fits every project; the comparison reflects package capabilities and measured v0.2.0 artifact sizes, not benchmarks of application performance.
 
 ![Feature comparison of Firestore access approaches and typed-firestore-odm](./images/comparison-matrix-en.svg)
 
@@ -10,10 +10,10 @@ Related: [Architecture](./architecture.md) · [Converters](./converters.md) · [
 
 ## Scope and methodology
 
-- `typed-firestore-odm` claims are based on this repository at v0.1.0 and its documentation: [architecture](./architecture.md), [converters](./converters.md), [adapters](./adapters.md), and [YAML codegen](./yaml-codegen.md).
+- `typed-firestore-odm` claims are based on this repository at v0.2.0 and its documentation: [architecture](./architecture.md), [converters](./converters.md), [adapters](./adapters.md), and [YAML codegen](./yaml-codegen.md).
 - Raw SDK, Fireorm, and Typesaurus are summarized at the capability level. These projects evolve independently, so check their current docs and versions before deciding; no competitor benchmarks or bundle sizes were measured for this guide.
 - "Strict dot-path typing" means compile-time checking of field paths passed to `where`, `orderBy`, `select`, and `update`, including nested paths.
-- Build sizes are measured gzip sizes for the v0.1.0 output listed below; your bundler, tree shaking, and peer dependencies (for example `firebase-admin` or `zod`) change the final application footprint.
+- Build sizes are measured gzip sizes for the v0.2.0 output listed below; your bundler, tree shaking, and peer dependencies (for example `firebase-admin` or `zod`) change the final application footprint.
 
 ## When to choose `typed-firestore-odm`
 
@@ -50,7 +50,7 @@ The matrix below compares built-in capabilities. "Manual" means you can implemen
 | Declarative queries & named scopes | Object-style `find`/`findOne`/`query(spec)` alongside fluent builders, reusable model `scopes`, and `ArchiveCollection` query shortcuts. | Imperative chained `query()`/`where()`/`orderBy()` calls only; reusable filters are manual helpers. | Fluent repository query builder; no declarative object query spec. | Functional query builders (`query`, `where`, `order`); no reusable model `scopes`. |
 | Converter pipeline, transforms, hooks & writes | 6 modes (`raw`, `get`, `create`, `set`, `update`, `archive`) plus `restore`; `transforms`, `hooks`, `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`, `db.batch(fn)` auto-commit, `tx.getOrThrow`/`tx.getMany`, and `doc.merge`. | `FirestoreDataConverter` with two methods (`toFirestore`, `fromFirestore`); archive, field protection, transforms, and batch auto-commit are manual. | Entity lifecycle hooks and optional soft-delete support; no 6-mode converter pipeline. | Converter-style mapping at the schema/type layer; archive, field protection, and restore are manual. |
 | YAML-to-TS & `firestore.indexes.json` codegen | `typed-firestore-odm` CLI: `init`, `generate`, `--watch`, `--check`, `--indexes` (generates `firestore.indexes.json`), plus `types:`, `union`, string constraints, and inline `immutable`/`ignoreOnUpdate`; generated code has no YAML parser at runtime. | Not included; models, converters, and `firestore.indexes.json` are hand-written. | Not included; decorators/classes are the source of truth. | Not included; TypeScript schemas are the source of truth. |
-| Runtime dependencies & bundle footprint | Only `@standard-schema/spec` at runtime; peer SDKs (`firebase-admin`, `firebase`, `zod`) are optional. Measured v0.1.0 ESM entry sizes are listed below. | No extra ODM runtime; you ship the Firebase SDK and any validation library you choose. | Requires the Firebase Admin SDK and its class-based validation stack (verify current dependencies for your version). | Requires its own core/schema packages plus the Firebase SDK (verify current dependencies for your version); sizes not measured here. |
+| Runtime dependencies & bundle footprint | Only `@standard-schema/spec` at runtime; peer SDKs (`firebase-admin`, `firebase`, `zod`) are optional. Measured v0.2.0 ESM entry sizes are listed below. | No extra ODM runtime; you ship the Firebase SDK and any validation library you choose. | Requires the Firebase Admin SDK and its class-based validation stack (verify current dependencies for your version). | Requires its own core/schema packages plus the Firebase SDK (verify current dependencies for your version); sizes not measured here. |
 
 ### Other Firestore ecosystem tools
 
@@ -62,9 +62,9 @@ Beyond Fireorm and Typesaurus, several other projects target typed Firebase data
 | **FirelordJS / Firelord** | Strict type-level wrapper directly over Firebase Admin and Web SDKs. | Emphasizes zero-overhead compile-time path and operator typing; does not include runtime schema validation, converter lifecycle (`transforms`/`hooks`/`archive`), or an in-memory adapter. |
 | **Firebase Data Connect** | Managed PostgreSQL + GraphQL backend with generated typed SDKs. | Targets relational SQL workloads rather than Firestore NoSQL. Choose Data Connect when you want relational schemas and SQL queries; choose `typed-firestore-odm` when staying on Firestore. |
 
-### Measured build footprint (v0.1.0)
+### Measured build footprint (v0.2.0)
 
-Build sizes below are the measured v0.1.0 ESM output. They include the ODM code for each entrypoint but exclude optional peer dependencies such as `firebase-admin`, `firebase`, and `zod`.
+Build sizes below are the measured v0.2.0 ESM output. They include the ODM code for each entrypoint but exclude optional peer dependencies such as `firebase-admin`, `firebase`, and `zod`.
 
 | Entrypoint | ESM output | Raw | Gzip |
 | --- | --- | ---: | ---: |

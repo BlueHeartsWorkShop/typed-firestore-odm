@@ -2,7 +2,7 @@
 
 # 비교 가이드
 
-이 가이드는 `@blueheartsworkshop/typed-firestore-odm`을 직접 Firebase SDK 사용, Fireorm, Typesaurus와 비교하여 일상적인 Firestore 개발에 가장 큰 영향을 주는 역량을 정리합니다. 하나의 도구가 모든 프로젝트에 맞는다고 주장하기보다 프로젝트에 맞는 계층을 선택하도록 돕는 것이 목적입니다. 비교는 패키지 기능과 측정된 v0.1.0 산출물 크기를 기준으로 하며 애플리케이션 성능 벤치마크가 아닙니다.
+이 가이드는 `@blueheartsworkshop/typed-firestore-odm`을 직접 Firebase SDK 사용, Fireorm, Typesaurus와 비교하여 일상적인 Firestore 개발에 가장 큰 영향을 주는 역량을 정리합니다. 하나의 도구가 모든 프로젝트에 맞는다고 주장하기보다 프로젝트에 맞는 계층을 선택하도록 돕는 것이 목적입니다. 비교는 패키지 기능과 측정된 v0.2.0 산출물 크기를 기준으로 하며 애플리케이션 성능 벤치마크가 아닙니다.
 
 ![Firestore 접근 방식 및 typed-firestore-odm 기능 비교](./images/comparison-matrix-ko.svg)
 
@@ -10,10 +10,10 @@
 
 ## 범위와 방법론
 
-- `typed-firestore-odm` 관련 주장은 이 저장소의 v0.1.0과 문서([아키텍처](./architecture.ko.md), [컨버터](./converters.ko.md), [어댑터](./adapters.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md))를 근거로 합니다.
+- `typed-firestore-odm` 관련 주장은 이 저장소의 v0.2.0과 문서([아키텍처](./architecture.ko.md), [컨버터](./converters.ko.md), [어댑터](./adapters.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md))를 근거로 합니다.
 - Raw SDK, Fireorm, Typesaurus는 기능 수준에서 요약했습니다. 이 프로젝트들은 독립적으로 발전하므로 선택 전에 현재 문서와 버전을 확인하세요. 이 가이드에서는 경쟁 라이브러리의 벤치마크나 번들 크기를 측정하지 않았습니다.
 - "엄격한 점 경로 타이핑"은 `where`, `orderBy`, `select`, `update`에 전달하는 필드 경로(중첩 경로 포함)를 컴파일 타임에 검사하는 것을 뜻합니다.
-- 빌드 크기는 아래에 나열한 v0.1.0 출력의 gzip 측정값입니다. 번들러, tree shaking, peer dependency(예: `firebase-admin`, `zod`)에 따라 최종 애플리케이션 크기는 달라집니다.
+- 빌드 크기는 아래에 나열한 v0.2.0 출력의 gzip 측정값입니다. 번들러, tree shaking, peer dependency(예: `firebase-admin`, `zod`)에 따라 최종 애플리케이션 크기는 달라집니다.
 
 ## `typed-firestore-odm`을 선택해야 할 때
 
@@ -50,7 +50,7 @@
 | 선언형 쿼리 및 이름 붙은 스코프 | 체이닝 빌더와 함께 객체 스타일 `find`/`findOne`/`query(spec)` 지원, 재사용 가능한 모델 `scopes`, `ArchiveCollection` 쿼리 단축 메서드 제공. | 명령형 체이닝(`query()`/`where()`/`orderBy()`)만 제공; 재사용 필터는 수동 헬퍼로 작성. | 리포지토리 기반 체이닝 쿼리 빌더; 선언형 객체 쿼리 스펙 없음. | 함수형 쿼리 빌더(`query`, `where`, `order`); 재사용 가능한 모델 `scopes` 없음. |
 | 컨버터 파이프라인, 변환·훅 및 쓰기 편의성 | 6개 모드(`raw`, `get`, `create`, `set`, `update`, `archive`)와 `restore`; `transforms`, `hooks`, `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`, `db.batch(fn)` 자동 커밋, `tx.getOrThrow`/`tx.getMany`, `doc.merge`. | `FirestoreDataConverter`의 두 메서드(`toFirestore`, `fromFirestore`); 아카이브, 필드 보호, 변환, 배치 자동 커밋은 수동입니다. | 엔티티 수명주기 훅과 선택적 소프트 삭제 지원; 6모드 컨버터 파이프라인이 없습니다. | 스키마/타입 계층에서 컨버터식 매핑; 아카이브, 필드 보호, 복원은 수동입니다. |
 | YAML → TS 및 `firestore.indexes.json` 코드 생성 | `typed-firestore-odm` CLI: `init`, `generate`, `--watch`, `--check`, `--indexes`(`firestore.indexes.json` 생성), `types:`·`union`·문자열 제약·인라인 `immutable`/`ignoreOnUpdate` 지원; 생성된 코드에는 런타임 YAML 파서가 없습니다. | 미포함; 모델, 컨버터, `firestore.indexes.json`을 직접 작성합니다. | 미포함; 데코레이터/클래스가 기준입니다. | 미포함; TypeScript 스키마가 기준입니다. |
-| 런타임 의존성 및 번들 크기 | 런타임에는 `@standard-schema/spec`만 사용; peer SDK(`firebase-admin`, `firebase`, `zod`)는 선택 사항입니다. 측정된 v0.1.0 ESM 엔트리 크기는 아래와 같습니다. | 추가 ODM 런타임 없음; Firebase SDK와 선택한 검증 라이브러리를 번들합니다. | Firebase Admin SDK와 클래스 기반 검증 스택이 필요합니다(현재 버전의 의존성을 확인하세요). | 자체 core/schema 패키지와 Firebase SDK가 필요합니다(현재 버전의 의존성을 확인하세요). 크기는 여기서 측정하지 않았습니다. |
+| 런타임 의존성 및 번들 크기 | 런타임에는 `@standard-schema/spec`만 사용; peer SDK(`firebase-admin`, `firebase`, `zod`)는 선택 사항입니다. 측정된 v0.2.0 ESM 엔트리 크기는 아래와 같습니다. | 추가 ODM 런타임 없음; Firebase SDK와 선택한 검증 라이브러리를 번들합니다. | Firebase Admin SDK와 클래스 기반 검증 스택이 필요합니다(현재 버전의 의존성을 확인하세요). | 자체 core/schema 패키지와 Firebase SDK가 필요합니다(현재 버전의 의존성을 확인하세요). 크기는 여기서 측정하지 않았습니다. |
 
 ### 그 밖의 Firestore 생태계 도구
 
@@ -62,9 +62,9 @@ Fireorm과 Typesaurus 외에도 서로 다른 관점에서 타입 안전한 Fire
 | **FirelordJS / Firelord** | Firebase Admin·Web SDK 위에서 엄격한 타입 레벨 래퍼 제공. | 런타임 오버헤드 없는 컴파일 타임 경로·연산자 타이핑에 집중합니다. 런타임 스키마 검증, 컨버터 수명주기(`transforms`/`hooks`/`archive`), 인메모리 어댑터는 포함하지 않습니다. |
 | **Firebase Data Connect** | 관리형 PostgreSQL + GraphQL 백엔드 및 타입 안전 SDK 자동 생성. | Firestore NoSQL이 아닌 관계형 SQL 워크로드를 대상으로 합니다. 관계형 스키마와 SQL 쿼리가 필요하면 Data Connect를, Firestore를 유지하면서 타입 안전성과 검증을 얻으려면 `typed-firestore-odm`을 선택하세요. |
 
-### 측정된 빌드 크기 (v0.1.0)
+### 측정된 빌드 크기 (v0.2.0)
 
-아래 빌드 크기는 측정된 v0.1.0 ESM 출력입니다. 각 엔트리포인트의 ODM 코드를 포함하지만 `firebase-admin`, `firebase`, `zod` 같은 선택적 peer dependency는 제외합니다.
+아래 빌드 크기는 측정된 v0.2.0 ESM 출력입니다. 각 엔트리포인트의 ODM 코드를 포함하지만 `firebase-admin`, `firebase`, `zod` 같은 선택적 peer dependency는 제외합니다.
 
 | 엔트리포인트 | ESM 출력 | Raw | Gzip |
 | --- | --- | ---: | ---: |

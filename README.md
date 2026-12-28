@@ -5,13 +5,13 @@
 [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-blue.svg)](https://blueheartsworkshop.github.io/typed-firestore-odm/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6.svg)](https://www.typescriptlang.org/)
 [![Node.js >= 20](https://img.shields.io/badge/Node.js-%3E%3D20-339933.svg)](https://nodejs.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/LICENSE)
 
-[Docs (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/) · [문서 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/) · [한국어](./README.ko.md) · [API Reference](./docs/api.md) · [Architecture](./docs/architecture.md) · [Queries & Performance](./docs/queries-and-performance.md) · [Transactions & Errors](./docs/transactions-and-errors.md) · [Testing](./docs/testing.md)
+[Docs (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/) · [문서 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/) · [한국어](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/README.ko.md) · [API Reference](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md) · [Architecture](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/architecture.md) · [Queries & Performance](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/queries-and-performance.md) · [Transactions & Errors](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/transactions-and-errors.md) · [Testing](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/testing.md)
 
 Type-safe Firestore ODM for TypeScript. Validate and transform documents with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more), and run the same model on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
-![Architecture overview](./docs/images/architecture-overview-en.svg)
+![Architecture overview](https://raw.githubusercontent.com/BlueHeartsWorkShop/typed-firestore-odm/main/docs/images/architecture-overview-en.svg)
 
 ## Entrypoints
 
@@ -213,7 +213,7 @@ const adults = await members.scopes.adults().orderBy('age').get();
 const count = await members.scopes.olderThan(30).count();
 ```
 
-See the [API reference](./docs/api.md#definemodel) for ordering rules and limits, and [`QuerySpec`](./docs/api.md#queryspec) for the full query syntax.
+See the [API reference](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md#definemodel) for ordering rules and limits, and [`QuerySpec`](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md#queryspec) for the full query syntax.
 
 ## Subcollections and CollectionGroup
 
@@ -387,7 +387,7 @@ models:
 
 YAML also supports reusable `types:`, discriminated `union` fields, inline `immutable` / `ignoreOnUpdate`, and `indexes` written to `firestore.indexes.json` with `--indexes`.
 
-Generated models are plain `defineModel` results, so they keep full dot-path typing and can be extended with `.extend({ writeFilters })`. See [YAML Codegen](./docs/yaml-codegen.md) for the full syntax.
+Generated models are plain `defineModel` results, so they keep full dot-path typing and can be extended with `.extend({ writeFilters })`. See [YAML Codegen](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md) for the full syntax.
 
 ## Performance & I/O Features
 
@@ -458,24 +458,24 @@ Measured with `pnpm bench` (Vitest v5.1.2, Node.js `v26.15.0`, Apple M6 `arm64`)
 ## Documentation
 | Topic | When to read | English | 한국어 |
 | --- | --- | --- | --- |
-| Comparison | Feature and alternative comparison | [comparison.md](./docs/comparison.md) | [comparison.ko.md](./docs/comparison.ko.md) |
+| Comparison | Feature and alternative comparison | [comparison.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/comparison.md) | [comparison.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/comparison.ko.md) |
 | Interactive YAML Playground | Edit YAML and preview generated TypeScript in the browser | [Playground (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/playground) | [플레이그라운드 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/playground) |
-| API Reference | Complete API reference, constraints, throws, and FAQ | [api.md](./docs/api.md) | [api.ko.md](./docs/api.ko.md) |
-| Architecture | Layered architecture, entrypoint isolation, and data flow | [architecture.md](./docs/architecture.md) | [architecture.ko.md](./docs/architecture.ko.md) |
-| Converters | 6-mode converter pipeline, field protection, and sentinels | [converters.md](./docs/converters.md) | [converters.ko.md](./docs/converters.ko.md) |
-| Adapters | Admin, Web, Memory, and custom adapter contracts | [adapters.md](./docs/adapters.md) | [adapters.ko.md](./docs/adapters.ko.md) |
-| Schemas & Migrations | Schema design, Zod/Valibot, `Timestamp`/`deleteField`, and zero-downtime migrations | [schemas-and-migrations.md](./docs/schemas-and-migrations.md) | [schemas-and-migrations.ko.md](./docs/schemas-and-migrations.ko.md) |
-| Queries & Performance | Composite indexes, billing/RPC costs, cursor pagination, streaming, and bulk write tuning | [queries-and-performance.md](./docs/queries-and-performance.md) | [queries-and-performance.ko.md](./docs/queries-and-performance.ko.md) |
-| Transactions & Errors | Transactions, atomicity, error catalog, and soft-delete recovery | [transactions-and-errors.md](./docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](./docs/transactions-and-errors.ko.md) |
-| Testing | Memory vs Emulator verification matrix, test isolation, and benchmarking | [testing.md](./docs/testing.md) | [testing.ko.md](./docs/testing.ko.md) |
-| YAML Codegen | YAML model syntax, `generate`/`init` CLI, CI `--check`, and programmatic API | [yaml-codegen.md](./docs/yaml-codegen.md) | [yaml-codegen.ko.md](./docs/yaml-codegen.ko.md) |
-| Recipes | Practical patterns for common Firestore workflows | [recipes.md](./docs/recipes.md) | [recipes.ko.md](./docs/recipes.ko.md) |
-| Releasing | Release checklist, verification, and bilingual doc policy | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
-| Changelog | Version history and release notes | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
+| API Reference | Complete API reference, constraints, throws, and FAQ | [api.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md) | [api.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.ko.md) |
+| Architecture | Layered architecture, entrypoint isolation, and data flow | [architecture.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/architecture.md) | [architecture.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/architecture.ko.md) |
+| Converters | 6-mode converter pipeline, field protection, and sentinels | [converters.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/converters.md) | [converters.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/converters.ko.md) |
+| Adapters | Admin, Web, Memory, and custom adapter contracts | [adapters.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/adapters.md) | [adapters.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/adapters.ko.md) |
+| Schemas & Migrations | Schema design, Zod/Valibot, `Timestamp`/`deleteField`, and zero-downtime migrations | [schemas-and-migrations.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/schemas-and-migrations.md) | [schemas-and-migrations.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/schemas-and-migrations.ko.md) |
+| Queries & Performance | Composite indexes, billing/RPC costs, cursor pagination, streaming, and bulk write tuning | [queries-and-performance.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/queries-and-performance.md) | [queries-and-performance.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/queries-and-performance.ko.md) |
+| Transactions & Errors | Transactions, atomicity, error catalog, and soft-delete recovery | [transactions-and-errors.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/transactions-and-errors.ko.md) |
+| Testing | Memory vs Emulator verification matrix, test isolation, and benchmarking | [testing.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/testing.md) | [testing.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/testing.ko.md) |
+| YAML Codegen | YAML model syntax, `generate`/`init` CLI, CI `--check`, and programmatic API | [yaml-codegen.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md) | [yaml-codegen.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.ko.md) |
+| Recipes | Practical patterns for common Firestore workflows | [recipes.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/recipes.md) | [recipes.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/recipes.ko.md) |
+| Releasing | Release checklist, verification, and bilingual doc policy | [releasing.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/releasing.md) | [releasing.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/releasing.ko.md) |
+| Changelog | Version history and release notes | [CHANGELOG.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/CHANGELOG.md) | [CHANGELOG.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/CHANGELOG.ko.md) |
 
 ## Contributing & Security
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for setup and verification, and [SECURITY.md](./SECURITY.md) to report vulnerabilities and understand the Firestore security boundary.
+See [CONTRIBUTING.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/CONTRIBUTING.md) for setup and verification, and [SECURITY.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/SECURITY.md) to report vulnerabilities and understand the Firestore security boundary.
 
 ## Development and Testing
 
@@ -491,4 +491,4 @@ pnpm check:release        # version, changelog, bilingual docs, and exports chec
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/LICENSE)

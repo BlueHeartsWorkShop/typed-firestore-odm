@@ -6,9 +6,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
 ### Added
 
-- YAML-to-TypeScript model codegen via the `@blueheartsworkshop/typed-firestore-odm/codegen` entrypoint (`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError`) and the `typed-firestore-odm` CLI (`generate <input>` with `-o`, `--schema zod|valibot`, `--watch`, `--check`; `init [path]`). Generated code uses `defineModel` and keeps full dot-path typing; see [docs/yaml-codegen.md](./docs/yaml-codegen.md).
+- Top-down declarative schema tree builder `defineSchema(tree)` (`SchemaTree`, `SchemaNode`, `SchemaModels`), property-style `Document.sub` lazy subcollection accessor, and recursive `createDatabase` collection-group collection (`CollectAllModels`, shallower keys win on collision).
+- Declarative `defineModel` shorthands and lifecycle extensions: `schema` (shorthand for `schemas: { base }`), `timestamps: boolean`, `archive` alias for `archiveCollectionName`, per-field `transforms`, lifecycle `hooks`, and reusable named `scopes` on `Collection` and `CollectionGroup`.
+- Declarative object queries (`QuerySpec`, `apply`, `query(spec)`, `find(spec?)`, `findOne(spec?)`) across `Collection`, `CollectionGroup`, and `ArchiveCollection` (including `select` type narrowing), plus `ArchiveCollection` query/aggregate/pagination/stream shortcuts.
+- Ergonomic write and transaction helpers: `db.batch(callback)` auto-commit overload (commits on resolve, skips commit on throw), `tx.getOrThrow`, `tx.getMany`, and `doc.merge` (shorthand for `set(data, { merge: true })`).
+- YAML-to-TypeScript model codegen via the `@blueheartsworkshop/typed-firestore-odm/codegen` entrypoint (`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError`) and the `typed-firestore-odm` CLI (`generate <input>` with `-o`, `--schema zod|valibot`, `--indexes <path>`, `--watch`, `--check`; `init [path]`), including reusable `types:` with circular-reference detection, `union` (`z.discriminatedUnion` / `v.variant`), string constraints (`trim`, `lowercase`, `uppercase`, `pattern`), inline `immutable` / `ignoreOnUpdate` (preserving default `createdAt` protection when timestamps are enabled), and `indexes` → `firestore.indexes.json` generation; see [docs/yaml-codegen.md](./docs/yaml-codegen.md).
 - `schemas.create` stage (`create ?? set ?? base` resolution) in `SchemaSet`, `createModelSchemas`, `ConverterPipeline.toFirestoreCreate`, and `Model.isCreate` type guard.
 - `writeFilters` (`WriteFilter`) on `ConverterPipeline` / `defineModel`: runs on `create` after `id` strip and before `validateWrite`, and on `set` / `update` before `stripUpdateFields` so protected fields cannot be bypassed.
 - Model composition and binding helpers: `model.withSubcollections(subcollections)`, `model.extend(overrides)` (merging filters, deduplicated field lists preserving default `['id', 'createdAt']`, and subcollections), `model.bind(adapter, path?)`, and `BoundModel`.
@@ -31,6 +37,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `Model.extend()` now consistently preserves the default `immutableFields: ['createdAt']` protection (matching `defineModel`), and `fromFirestoreGet` augments `id` after validation when `injectId !== false` and the schema does not declare `id`.
 - Merge `set` takes `ModelMergeSetInput<M>` (no dot-path keys), and the automatic `updatedAt` field is added to `mergeFields`.
 - `injectId: false` keeps the caller's `id` on writes.
 - `paginate()` / `stream()` keep explicit `orderBy('__name__')` ordering, add missing inequality and document-key ordering, and reject `limit()` / `limitToLast()`. Saved cursors may need to restart from the first page.
@@ -59,5 +66,6 @@ Initial clean-room release.
 - Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases/tag/v0.1.0

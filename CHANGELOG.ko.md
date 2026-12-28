@@ -6,9 +6,15 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
 ### Added
 
-- `@blueheartsworkshop/typed-firestore-odm/codegen` 엔트리포인트(`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError`)와 `typed-firestore-odm` CLI(`generate <input>`의 `-o`, `--schema zod|valibot`, `--watch`, `--check`; `init [path]`)를 통한 YAML → TypeScript 모델 코드 생성 추가. 생성 코드는 `defineModel`을 사용하며 점 경로 타이핑을 그대로 유지합니다. 자세한 내용은 [docs/yaml-codegen.ko.md](./docs/yaml-codegen.ko.md)를 참고하세요.
+- Top-down 선언형 스키마 트리 빌더 `defineSchema(tree)`(`SchemaTree`, `SchemaNode`, `SchemaModels`), 프로퍼티 스타일 지연 하위 컬렉션 접근자 `Document.sub`, 중첩 하위 컬렉션까지 재귀 수집하는 `createDatabase`의 `groups`(`CollectAllModels`, 키 충돌 시 더 얕은 레벨 우선) 추가.
+- 선언형 `defineModel` 축약형 및 수명주기 확장 추가: `schema`(`schemas: { base }` 축약형), `timestamps: boolean`, `archive`(`archiveCollectionName` 별칭), 필드별 `transforms`, 수명주기 `hooks`, `Collection`·`CollectionGroup`에서 재사용 가능한 이름 붙은 `scopes`.
+- `Collection`, `CollectionGroup`, `ArchiveCollection` 전반의 선언형 객체 쿼리(`QuerySpec`, `apply`, `query(spec)`, `find(spec?)`, `findOne(spec?)`, `select` 타입 좁히기 포함)와 `ArchiveCollection` 쿼리·집계·페이지네이션·스트림 단축 메서드 추가.
+- 쓰기 및 트랜잭션 편의 헬퍼 추가: `db.batch(callback)` 자동 커밋 오버로드(정상 완료 시 커밋, 예외 시 미커밋), `tx.getOrThrow`, `tx.getMany`, `doc.merge`(`set(data, { merge: true })` 축약형).
+- `@blueheartsworkshop/typed-firestore-odm/codegen` 엔트리포인트(`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError`)와 `typed-firestore-odm` CLI(`generate <input>`의 `-o`, `--schema zod|valibot`, `--indexes <path>`, `--watch`, `--check`; `init [path]`)를 통한 YAML → TypeScript 모델 및 `firestore.indexes.json` 코드 생성 추가. 순환 참조 감지가 포함된 재사용 `types:`, `union`(`z.discriminatedUnion` / `v.variant`), 문자열 제약(`trim`, `lowercase`, `uppercase`, `pattern`), 인라인 `immutable` / `ignoreOnUpdate`(타임스탬프 활성 시 기본 `createdAt` 보호 유지), `indexes` 선언을 지원합니다. 자세한 내용은 [docs/yaml-codegen.ko.md](./docs/yaml-codegen.ko.md)를 참고하세요.
 - `SchemaSet`, `createModelSchemas`, `ConverterPipeline.toFirestoreCreate`에 `schemas.create` 단계(`create ?? set ?? base` 해석 규칙) 및 `Model.isCreate` 타입 가드 추가.
 - `ConverterPipeline` / `defineModel`에 `writeFilters`(`WriteFilter`) 추가: `create`에서는 `id` 제거 후 `validateWrite` 전에, `set` / `update`에서는 보호 필드 제거를 우회하지 못하도록 `stripUpdateFields` 전에 실행.
 - 모델 조합 및 바인딩 헬퍼 추가: `model.withSubcollections(subcollections)`, `model.extend(overrides)`(필터 병합, 기본 `['id', 'createdAt']`를 유지한 중복 제거 필드 목록, 서브컬렉션 병합), `model.bind(adapter, path?)`, `BoundModel`.
@@ -31,6 +37,7 @@
 
 ### Fixed
 
+- `Model.extend()`가 `defineModel`과 일관되게 기본 `immutableFields: ['createdAt']` 보호를 유지하도록 수정하고, `injectId !== false`이면서 스키마에 `id`가 없을 때 `fromFirestoreGet`이 검증 후 `id`를 자동 보강하도록 개선.
 - merge `set`의 입력 타입을 `ModelMergeSetInput<M>`(점 경로 key 없음)로 바꾸고, 자동 `updatedAt` 필드를 `mergeFields`에 추가.
 - `injectId: false`이면 쓰기에서 호출자의 `id`를 유지.
 - `paginate()` / `stream()`이 명시한 `orderBy('__name__')` 순서를 유지하고, 빠진 부등식·문서 키 정렬을 추가하며, `limit()` / `limitToLast()`를 거부. 저장해 둔 커서는 첫 페이지부터 다시 생성해야 할 수 있음.
@@ -59,5 +66,6 @@
 - Zod 헬퍼(`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases/tag/v0.1.0
