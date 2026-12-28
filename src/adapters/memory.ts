@@ -35,22 +35,47 @@ export class MemoryTimestamp implements TimestampLike {
   }
 }
 
-function cloneValue(value: unknown): unknown {
+function cloneValueInner(value: unknown, ancestors: WeakSet<object>): unknown {
   if (isFieldValueSentinel(value)) {
     if (value.__odmFieldValue === 'arrayUnion' || value.__odmFieldValue === 'arrayRemove') {
-      return Object.freeze({ ...value, elements: Object.freeze(value.elements.map(cloneValue)) });
+      return Object.freeze({ ...value, elements: Object.freeze(value.elements.map(item => cloneValueInner(item, ancestors))) });
     }
     return value;
   }
   if (value instanceof Date) return new Date(value.getTime());
   if (isTimestampLike(value)) return new MemoryTimestamp(value.seconds, value.nanoseconds);
   if (value instanceof Uint8Array) return new Uint8Array(value);
-  if (Array.isArray(value)) return value.map(cloneValue);
-  return isPlainObject(value) ? cloneData(value) : value;
+  if (Array.isArray(value)) {
+    if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
+    ancestors.add(value);
+    try {
+      return value.map(item => cloneValueInner(item, ancestors));
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (isPlainObject(value)) {
+    if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
+    ancestors.add(value);
+    try {
+      return cloneDataInner(value, ancestors);
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  return value;
+}
+
+function cloneDataInner(data: DocumentData, ancestors: WeakSet<object>): DocumentData {
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, cloneValueInner(value, ancestors)]));
+}
+
+function cloneValue(value: unknown): unknown {
+  return cloneValueInner(value, new WeakSet());
 }
 
 function cloneData(data: DocumentData): DocumentData {
-  return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, cloneValue(value)]));
+  return cloneDataInner(data, new WeakSet());
 }
 
 function ownValue(data: unknown, key: string): unknown {
@@ -378,7 +403,7 @@ function computeAggregate<TSpec extends AggregateSpec>(
   for (const [key, entry] of Object.entries(spec)) {
     switch (entry.type) {
       case 'count':
-        result[key] = docs.length;
+        setOwnValue(result, key, docs.length);
         break;
       case 'sum': {
         let total = 0;
@@ -386,7 +411,7 @@ function computeAggregate<TSpec extends AggregateSpec>(
           const value = getFieldByPath(doc.data() ?? {}, entry.field);
           if (typeof value === 'number' && Number.isFinite(value)) total += value;
         }
-        result[key] = total;
+        setOwnValue(result, key, total);
         break;
       }
       case 'average': {
@@ -399,7 +424,7 @@ function computeAggregate<TSpec extends AggregateSpec>(
             count++;
           }
         }
-        result[key] = count === 0 ? null : total / count;
+        setOwnValue(result, key, count === 0 ? null : total / count);
         break;
       }
     }

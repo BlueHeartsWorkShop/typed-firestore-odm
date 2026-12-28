@@ -1,6 +1,6 @@
 {
   "name": "@blueheartsworkshop/typed-firestore-odm",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.",
   "type": "module",
   "license": "MIT",

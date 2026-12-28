@@ -1,5 +1,6 @@
 import { AggregateField, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import type { DocumentReference, DocumentSnapshot, Firestore, Query, SetOptions } from 'firebase-admin/firestore';
+import { setOwnProperty } from '../types/plain-object';
 import { createEncoder, normalizeSetOptions } from './shared';
 import type {
   AdapterTransaction, AggregateResult, AggregateSpec, DocumentSnapshotLike, FirestoreAdapter, QueryConstraintSpec,
@@ -63,9 +64,9 @@ async function aggregateQuery<TSpec extends AggregateSpec>(
   const aggSpec: Record<string, AggregateField<number | null>> = {};
   for (const [key, entry] of Object.entries(spec)) {
     switch (entry.type) {
-      case 'count': aggSpec[key] = AggregateField.count(); break;
-      case 'sum': aggSpec[key] = AggregateField.sum(entry.field); break;
-      case 'average': aggSpec[key] = AggregateField.average(entry.field); break;
+      case 'count': setOwnProperty(aggSpec, key, AggregateField.count()); break;
+      case 'sum': setOwnProperty(aggSpec, key, AggregateField.sum(entry.field)); break;
+      case 'average': setOwnProperty(aggSpec, key, AggregateField.average(entry.field)); break;
     }
   }
   const snapshot = await query.aggregate(aggSpec).get();

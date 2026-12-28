@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-28
+
+### 수정
+
+- `assertPathSegment`, `assertCollectionPath`, `Document` 생성자, YAML 코드젠 `collectionId()`에서 경로 탐색(`.`, `..`), 널 바이트(`\0`), Firestore 예약 세그먼트(`/^__.*__$/`, `__proto__`·`__name__` 포함)를 거부하도록 강화했습니다.
+- `containsSentinel`을 `WeakSet` 기반 반복형 DFS로 전환하고 `MemoryAdapter.cloneValue` 및 `createEncoder`에 순환 참조 가드를 추가해 순환·고심도 입력에서의 스택 오버플로를 방지했습니다.
+- `prepareSetWrite`에서 `immutableFields`, `ignoreAttributesAtUpdate`, 주입된 `id` 등 제외 경로를 `options.mergeFields`에서도 제거해 `MemoryAdapter`가 Admin/Web 어댑터와 동일하게 동작하도록 수정했습니다.
+- `TypedQuery.paginate()` / `stream()`에 `cursor`가 주어질 때 기존 `startAt`/`startAfter` 경계를 제외하고 `endAt`/`endBefore`만 유지해 Firestore Web SDK의 중복 시작 경계 오류를 방지했습니다.
+- 컨버터 transform, `createDatabase`, 어댑터 `aggregateQuery` 맵에서 `__proto__` setter 호출을 피하도록 `setOwnProperty` / `setOwnValue`를 사용했습니다.
+
+### 변경
+
+- `docs/api.md` 및 `docs/api.ko.md`의 `validateOnWrite` 설명과 경로 세그먼트 제약 문서를 최신 동작에 맞게 갱신했습니다.
+- `tests/unit/hardening.test.ts`에 5개 수정 사항을 검증하는 회귀 테스트를 추가했습니다(단위 테스트 556/556 통과).
+
 ## [0.4.1] - 2026-12-28
 
 ### 변경

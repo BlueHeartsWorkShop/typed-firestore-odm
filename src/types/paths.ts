@@ -8,8 +8,30 @@ export function joinPath(...segments: readonly string[]): string {
   return segments.flatMap(segment => splitPath(segment)).join('/');
 }
 
+const RESERVED_SEGMENT = /^__.*__$/;
+
+export function isValidPathSegment(segment: string): boolean {
+  return segment.length > 0 &&
+    !segment.includes('/') &&
+    !segment.includes('\0') &&
+    segment !== '.' &&
+    segment !== '..' &&
+    !RESERVED_SEGMENT.test(segment);
+}
+
+export function assertPathSegment(value: string, label: string): void {
+  if (!isValidPathSegment(value)) {
+    throw new TypeError(
+      `${label} must be a valid single Firestore path segment (non-empty, no "/" or "\\0", not "." or "..", and not matching /^__.*__$/)`,
+    );
+  }
+}
+
 export function assertCollectionPath(path: string): string {
   const segments = splitPath(path);
+  for (const segment of segments) {
+    assertPathSegment(segment, 'Collection path segment');
+  }
   if (segments.length % 2 === 0) {
     throw new TypeError(`Invalid Firestore collection path "${path}": expected an odd number of non-empty segments`);
   }

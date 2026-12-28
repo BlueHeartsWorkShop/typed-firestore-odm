@@ -1,5 +1,6 @@
 import { parse } from 'yaml';
 import type { CoerceTarget, MigrationOp, MigrationStep } from '../converters/migrations';
+import { isValidPathSegment } from '../types/paths';
 import { isSafeFieldName, isSafeTopLevelFieldName } from '../types/plain-object';
 import { YamlModelError } from './types';
 import type {
@@ -372,8 +373,8 @@ const mergePaths = (declared: string[] | undefined, flagged: string[]): string[]
   flagged.length === 0 ? declared : [...new Set([...(declared ?? []), ...flagged])];
 
 function collectionId(value: unknown, path: string): string {
-  if (typeof value !== 'string' || value === '' || value.includes('/')) {
-    fail('expected a non-empty collection name without "/"', path);
+  if (typeof value !== 'string' || !isValidPathSegment(value)) {
+    fail('expected a valid single Firestore collection name (non-empty, no "/" or "\\0", not "." or "..", and not matching /^__.*__$/)', path);
   }
   return value;
 }

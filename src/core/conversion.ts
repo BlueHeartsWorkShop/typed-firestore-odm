@@ -1,7 +1,8 @@
 import type { DocumentSnapshotLike, SetOptions } from '../adapters/types';
 import type { WriteContext } from '../converters/pipeline';
 import { serverTimestamp } from '../types/firestore-values';
-import { getDocumentParentId, splitPath } from '../types/paths';
+import { assertPathSegment, getDocumentParentId, splitPath } from '../types/paths';
+export { assertPathSegment };
 import type { AnyModel, BoundScopes, ModelGetData, ModelScopes, ModelUpdateInput } from './model-types';
 
 export function bindScopes<M extends AnyModel>(
@@ -12,12 +13,6 @@ export function bindScopes<M extends AnyModel>(
     name,
     (...args: unknown[]) => scope(createQuery(), ...args),
   ])) as unknown as BoundScopes<NonNullable<M['scopes']>>;
-}
-
-export function assertPathSegment(value: string, label: string): void {
-  if (value.length === 0 || value.includes('/')) {
-    throw new TypeError(`${label} must be a single Firestore path segment`);
-  }
 }
 
 export function siblingCollectionPath(path: string, name: string): string {
@@ -96,10 +91,18 @@ export type MergeSetOptions = SetOptions & ({ readonly merge: true } | { readonl
 export function prepareSetWrite(reference: WriteReference, input: unknown, options?: SetOptions) {
   const data = writeData(reference, 'set', input, options);
   const mergeFields = options?.mergeFields;
-  const { updatedAtField } = reference.model.pipeline;
-  if (mergeFields !== undefined && reference.model.pipeline.autoTimestamps &&
-      Object.hasOwn(data, updatedAtField) && !mergeFields.includes(updatedAtField)) {
-    return { data, options: { ...options, mergeFields: [...mergeFields, updatedAtField] } };
+  if (mergeFields !== undefined) {
+    const { pipeline } = reference.model;
+    const filtered = mergeFields.filter(field => !pipeline.isExcludedPath(field));
+    const { updatedAtField } = pipeline;
+    const nextMergeFields = pipeline.autoTimestamps &&
+      Object.hasOwn(data, updatedAtField) && !filtered.includes(updatedAtField)
+      ? [...filtered, updatedAtField]
+      : filtered;
+    if (nextMergeFields.length !== mergeFields.length ||
+        nextMergeFields.some((field, index) => field !== mergeFields[index])) {
+      return { data, options: { ...options, mergeFields: nextMergeFields } };
+    }
   }
   return { data, options };
 }

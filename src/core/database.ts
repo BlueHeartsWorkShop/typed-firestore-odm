@@ -1,4 +1,5 @@
 import type { FirestoreAdapter } from '../adapters/types';
+import { setOwnProperty } from '../types/plain-object';
 import { CollectionGroup } from './collection-group';
 import { ArchiveCollection, Collection } from './references';
 import type { AnyModel } from './model-types';
@@ -66,15 +67,15 @@ export function createDatabase<const TModels extends Record<string, AnyModel>>(
   const archives: Record<string, ArchiveCollection<AnyModel>> = {};
 
   for (const [key, model] of Object.entries(models)) {
-    collections[key] = new Collection(model, adapter);
-    archives[key] = new ArchiveCollection(model, adapter);
+    setOwnProperty(collections, key, new Collection(model, adapter));
+    setOwnProperty(archives, key, new ArchiveCollection(model, adapter));
   }
 
   // Breadth-first, so that top-level and shallower keys win on collision.
   const pending: [string, AnyModel][] = Object.entries(models);
   const expanded = new Set<AnyModel>();
   for (const [key, model] of pending) {
-    if (!Object.hasOwn(groups, key)) groups[key] = new CollectionGroup(model, adapter);
+    if (!Object.hasOwn(groups, key)) setOwnProperty(groups, key, new CollectionGroup(model, adapter));
     if (expanded.has(model)) continue;
     expanded.add(model);
     pending.push(...Object.entries(model.subcollections));

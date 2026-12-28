@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-28
+
+### Fixed
+
+- Reject path traversal (`.`, `..`), null bytes (`\0`), and Firestore reserved segments (`/^__.*__$/`, including `__proto__` and `__name__`) across `assertPathSegment`, `assertCollectionPath`, `Document` constructor, and YAML codegen `collectionId()`.
+- Replace recursive `containsSentinel` with an iterative `WeakSet`-tracked DFS and add ancestor cycle guards to `MemoryAdapter.cloneValue` and `createEncoder` to prevent stack overflows on circular or deeply nested inputs.
+- Filter excluded (`immutableFields`, `ignoreAttributesAtUpdate`, and injected `id`) paths out of `options.mergeFields` in `prepareSetWrite` so `MemoryAdapter` matches Admin/Web behavior.
+- Omit prior `startAt`/`startAfter` bounds in `TypedQuery.paginate()` / `stream()` when a `cursor` is provided, preventing duplicate start bounds on Firestore Web SDK while preserving `endAt`/`endBefore`.
+- Use own-property assignment (`setOwnProperty` / `setOwnValue`) in converter transforms, `createDatabase`, and adapter `aggregateQuery` maps to avoid invoking `__proto__` setters.
+
+### Changed
+
+- Updated EN/KO `validateOnWrite` and path segment constraint documentation in `docs/api.md` and `docs/api.ko.md`.
+- Added regression tests covering all five fixes in `tests/unit/hardening.test.ts` (556/556 unit tests passing).
+
 ## [0.4.1] - 2026-12-28
 
 ### Changed

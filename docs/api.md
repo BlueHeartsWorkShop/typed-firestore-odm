@@ -39,10 +39,10 @@ function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TIn
 
 | Option | Type | Default | Constraint / Notes |
 | --- | --- | --- | --- |
-| `name` | `string` | required | Non-empty single path segment; must not contain `/` |
+| `name` | `string` | required | Non-empty single path segment; no `/` or `\0`, not `.` or `..`, and not matching `/^__.*__$/` |
 | `schemas` | `SchemaSet` | required unless `schema` is given | `{ base, get?, set?, create? }` Standard Schema v1 objects; validation **must be synchronous** |
 | `schema` | Standard Schema v1 | — | Shorthand for `schemas: { base: schema }`; cannot be combined with `schemas` |
-| `archiveCollectionName` | `string` | `` `archived_${name}` `` | Non-empty single path segment; must not contain `/` |
+| `archiveCollectionName` | `string` | `` `archived_${name}` `` | Non-empty single path segment; no `/` or `\0`, not `.` or `..`, and not matching `/^__.*__$/` |
 | `archive` | `string` | — | Alias of `archiveCollectionName`, which takes precedence when both are given |
 | `subcollections` | `Record<string, AnyModel>` | `{}` | Child models addressed by key; collection ID is child `model.name` |
 | `readFilters` | `readonly ReadFilter[]` | `undefined` | Applied in order on `fromFirestoreGet` after `id` injection and before validation |
@@ -53,7 +53,7 @@ function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TIn
 | `timestamps` | `boolean \| { enabled?, createdAtField?, updatedAtField?, archivedAtField? }` | enabled | `true` / `false` are shorthands for `{ enabled: true }` / `{ enabled: false }`. Field defaults: `'createdAt'`, `'updatedAt'`, `'archivedAt'`. See [Converters](./converters.md#timestamps) |
 | `parentalIdField` | `string \| false` | `'parentalId'` | Written on `create` only when `parentId !== undefined` and absent from both input & validated output |
 | `validateOnGet` | `boolean` | `true` | Default read validation flag (overridden per call by `{ validate }` or `select()`) |
-| `validateOnWrite` | `boolean` | `true` | Validates `create` (`create ?? set ?? base`) and non-merge `set` (`set ?? base`); never validates `update` or merge `set` |
+| `validateOnWrite` | `boolean` | `true` | Validates `create` (`create ?? set ?? base`), non-merge `set` (`set ?? base`), and `fieldSchemas` validation on `update` / merge `set` (`false` disables both) |
 | `transforms` | `{ [field]?: { read?, write? } }` | `undefined` | Per-field conversion of **top-level** fields. See [Transforms and hooks](#transforms-and-hooks) |
 | `hooks` | `{ beforeCreate?, beforeSet?, beforeUpdate?, afterRead? }` | `undefined` | Lifecycle hooks. See [Transforms and hooks](#transforms-and-hooks) |
 | `scopes` | `Record<string, (query, ...args) => TypedQuery>` | `{}` | Named query fragments exposed as `collection.scopes` / `group.scopes`. See [Scopes](#scopes) |
@@ -70,8 +70,8 @@ function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TIn
 
 | Error | Condition |
 | --- | --- |
-| `TypeError` | `name` is empty or contains `/` (`Collection name must be a single Firestore path segment`) |
-| `TypeError` | `archiveCollectionName` is empty or contains `/` (`Archive collection name must be a single Firestore path segment`) |
+| `TypeError` | `name` is empty, contains `/` or `\0`, is `.` or `..`, or matches `/^__.*__$/` |
+| `TypeError` | `archiveCollectionName` is empty, contains `/` or `\0`, is `.` or `..`, or matches `/^__.*__$/` |
 
 #### I/O & cost
 

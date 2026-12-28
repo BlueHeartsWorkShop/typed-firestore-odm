@@ -234,19 +234,50 @@ function restoreSentinels(
   ));
 }
 
-function containsSentinel(value: unknown): boolean {
-  if (isFieldValueSentinel(value)) return true;
-  if (value instanceof Date || value instanceof Uint8Array || isTimestampLike(value)) return false;
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      if (containsSentinel(value[i])) return true;
+function containsSentinel(root: unknown): boolean {
+  if (isFieldValueSentinel(root)) return true;
+  if (root instanceof Date || root instanceof Uint8Array || isTimestampLike(root)) return false;
+  if (!Array.isArray(root) && !isPlainObject(root)) return false;
+
+  const ancestors = new WeakSet<object>();
+  const visited = new WeakSet<object>();
+  const stack: Array<{ value: object; exit: boolean }> = [{ value: root, exit: false }];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    const { value } = frame;
+    if (frame.exit) {
+      ancestors.delete(value);
+      visited.add(value);
+      continue;
     }
-    return false;
-  }
-  if (!isPlainObject(value)) return false;
-  const keys = Object.keys(value);
-  for (let i = 0; i < keys.length; i++) {
-    if (containsSentinel(value[keys[i]!])) return true;
+    if (visited.has(value)) continue;
+    if (ancestors.has(value)) {
+      throw new RangeError('Cannot copy a circular value for validation');
+    }
+    ancestors.add(value);
+    stack.push({ value, exit: true });
+
+    if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i--) {
+        const child = value[i];
+        if (isFieldValueSentinel(child)) return true;
+        if (child instanceof Date || child instanceof Uint8Array || isTimestampLike(child)) continue;
+        if (Array.isArray(child) || isPlainObject(child)) {
+          stack.push({ value: child, exit: false });
+        }
+      }
+    } else {
+      const keys = Object.keys(value);
+      for (let i = keys.length - 1; i >= 0; i--) {
+        const child = (value as Record<string, unknown>)[keys[i]!];
+        if (isFieldValueSentinel(child)) return true;
+        if (child instanceof Date || child instanceof Uint8Array || isTimestampLike(child)) continue;
+        if (Array.isArray(child) || isPlainObject(child)) {
+          stack.push({ value: child, exit: false });
+        }
+      }
+    }
   }
   return false;
 }
@@ -549,7 +580,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     for (const [key, transform] of Object.entries(transforms)) {
       if (transform?.read === undefined || !Object.hasOwn(data, key) || data[key] === undefined) continue;
       result ??= { ...data };
-      result[key] = transform.read(data[key], context);
+      setOwnProperty(result, key, transform.read(data[key], context));
     }
     return result ?? data;
   }
@@ -563,7 +594,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
       const value = data[key];
       if (value === undefined || isFieldValueSentinel(value)) continue;
       result ??= { ...data };
-      result[key] = transform.write(value, context);
+      setOwnProperty(result, key, transform.write(value, context));
     }
     return result ?? data;
   }
@@ -699,7 +730,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     return value;
   }
 
-  private isExcludedPath(path: string): boolean {
+  isExcludedPath(path: string): boolean {
     if (this.excludedSet.has(path)) return true;
     let dot = path.indexOf('.');
     while (dot !== -1) {

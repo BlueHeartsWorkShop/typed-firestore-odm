@@ -6,10 +6,11 @@ import { createAdminAdapter } from '../../src/adapters/admin';
 import { createWebAdapter } from '../../src/adapters/web';
 import { createEncoder } from '../../src/adapters/shared';
 import {
-  ArchiveCollection, Collection, MemoryTimestamp, arrayRemove, arrayUnion, createConverterPipeline,
-  createMemoryAdapter, defineModel, deleteField, increment, isFieldValueSentinel, SchemaValidationError,
+  ArchiveCollection, Collection, Document, MemoryTimestamp, arrayRemove, arrayUnion, createConverterPipeline,
+  createDatabase, createMemoryAdapter, defineModel, deleteField, increment, isFieldValueSentinel, SchemaValidationError,
   serverTimestamp, transaction,
 } from '../../src/index';
+import { parseModelsYaml } from '../../src/codegen/parser';
 import type { FirestoreAdapter, ModelArchivedData, PageResult, TimestampLike } from '../../src/index';
 import { getFieldByPath, projectFields } from '../../src/types/object-path';
 import { getDocumentParentId } from '../../src/types/paths';
@@ -616,5 +617,174 @@ describe('adversarial audit regressions', () => {
     await expect(createWebAdapter(webDb).createDocument('items/a', { score: 2 }))
       .rejects.toMatchObject({ code: 'already-exists', message: 'Document already exists: items/a' });
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe('Round 1 deep audit regressions', () => {
+  const User = defineModel({
+    name: 'users',
+    schema: z.object({ name: z.string(), age: z.number().optional() }),
+  });
+
+  it('rejects path traversal, null bytes, and Firestore reserved segments across entry points', () => {
+    const adapter = createMemoryAdapter();
+    const col = User.collection(adapter);
+    const badSegments = ['.', '..', '__proto__', '__name__', '__reserved__', 'a\0b'];
+
+    for (const bad of badSegments) {
+      expect(() => col.doc(bad)).toThrow(TypeError);
+      expect(() => defineModel({ name: bad, schema: z.object({ name: z.string() }) })).toThrow(TypeError);
+      expect(() => defineModel({
+        name: 'valid',
+        archiveCollectionName: bad,
+        schema: z.object({ name: z.string() }),
+      })).toThrow(TypeError);
+      expect(() => parseModelsYaml(`models:\n  valid:\n    name: ${JSON.stringify(bad)}\n    fields:\n      a: string\n`)).toThrow();
+    }
+
+    expect(() => User.collection(adapter, 'users/../admins')).toThrow(TypeError);
+    expect(() => User.collection(adapter, 'users/./admins')).toThrow(TypeError);
+    expect(() => User.collection(adapter, '__reserved__')).toThrow(TypeError);
+    expect(() => User.collection(adapter, 'users/a\0b/sub')).toThrow(TypeError);
+    expect(() => new Document(User, adapter, 'users/..')).toThrow(TypeError);
+    expect(() => new Document(User, adapter, 'users/.')).toThrow(TypeError);
+    expect(() => new Document(User, adapter, 'users/__name__')).toThrow(TypeError);
+    expect(() => new Document(User, adapter, '__proto__/doc1')).toThrow(TypeError);
+    expect(() => new Document(User, adapter, 'users/a\0b')).toThrow(TypeError);
+  });
+
+  it('throws RangeError instead of stack overflow on circular or deep inputs', async () => {
+    const adapter = createMemoryAdapter();
+    const Loose = defineModel({
+      name: 'loose',
+      schema: z.object({ name: z.string() }).passthrough(),
+    });
+    const col = Loose.collection(adapter);
+
+    const circular: Record<string, unknown> = { name: 'a' };
+    circular.self = circular;
+    await expect(col.create(circular as never)).rejects.toThrow(RangeError);
+    await expect(col.create(circular as never, 'c1')).rejects.toThrow(RangeError);
+
+    // Circular array in validateOnWrite: false path (MemoryAdapter.cloneValue)
+    const NoValidate = defineModel({
+      name: 'novalidate',
+      schema: z.object({ name: z.string() }).passthrough(),
+      validateOnWrite: false,
+    });
+    await expect(NoValidate.collection(adapter).create(circular as never)).rejects.toThrow(RangeError);
+
+    // Circular value in createEncoder
+    const encoder = createEncoder({
+      serverTimestamp: () => 'ts',
+      increment: n => n,
+      arrayUnion: (...e) => e,
+      arrayRemove: (...e) => e,
+      deleteField: () => 'del',
+    });
+    expect(() => encoder.encodeData(circular)).toThrow(RangeError);
+
+    // Deep non-sentinel nested object should not stack overflow in containsSentinel
+    let deep: Record<string, unknown> = { leaf: 'ok' };
+    for (let i = 0; i < 15000; i++) {
+      deep = { next: deep };
+    }
+    const pipeline = createConverterPipeline({});
+    expect(() => pipeline.toFirestoreCreate(deep, { id: 'd1', path: 'loose/d1', parentId: undefined, mode: 'create' })).not.toThrow();
+  });
+
+  it('strips immutable/ignored/injected-id paths from mergeFields so MemoryAdapter matches Admin/Web', async () => {
+    const adapter = createMemoryAdapter();
+    const setSpy = vi.spyOn(adapter, 'setDocument');
+    const col = defineModel({
+      name: 'profiles',
+      schema: z.object({
+        name: z.string(),
+        role: z.string().optional(),
+        meta: z.object({ created: z.string().optional(), note: z.string().optional() }).optional(),
+      }),
+      immutableFields: ['createdAt', 'meta.created'],
+      ignoreAttributesAtUpdate: ['role'],
+    }).collection(adapter);
+
+    const doc = col.doc('u1');
+    await doc.create({ name: 'alice', role: 'user', meta: { created: 'v1', note: 'init' } });
+    await doc.set(
+      { id: 'spoofed', name: 'bobby', role: 'admin', createdAt: new Date(0), meta: { created: 'v2', note: 'updated' } } as never,
+      { mergeFields: ['id', 'name', 'role', 'createdAt', 'meta.created', 'meta.note'] },
+    );
+
+    const callOptions = setSpy.mock.calls.at(-1)?.[2];
+    expect(callOptions?.mergeFields).toEqual(['name', 'meta.note', 'updatedAt']);
+
+    const saved = await doc.get();
+    expect(saved?.name).toBe('bobby');
+    expect(saved?.role).toBe('user');
+    expect(saved?.meta?.created).toBe('v1');
+    expect(saved?.meta?.note).toBe('updated');
+  });
+
+  it('omits prior startAt/startAfter bounds when paginate() or stream() receives a cursor', async () => {
+    const adapter = createMemoryAdapter();
+    const querySpy = vi.spyOn(adapter, 'queryCollection');
+    const col = User.collection(adapter);
+    await col.create({ name: 'a', age: 1 }, 'u1');
+    await col.create({ name: 'b', age: 2 }, 'u2');
+    await col.create({ name: 'c', age: 3 }, 'u3');
+
+    const page1 = await col.orderBy('age').startAt(1).endAt(3).paginate({ pageSize: 1 });
+    expect(page1.items.map(u => u.id)).toEqual(['u1']);
+    expect(page1.nextCursor).toBeDefined();
+
+    querySpy.mockClear();
+    const page2 = await col.orderBy('age').startAt(1).endAt(3).paginate({
+      pageSize: 1,
+      cursor: page1.nextCursor,
+    });
+    expect(page2.items.map(u => u.id)).toEqual(['u2']);
+
+    const constraints = querySpy.mock.calls[0]?.[1] ?? [];
+    const startBounds = constraints.filter(c => c.type === 'startAt' || c.type === 'startAfter');
+    const endBounds = constraints.filter(c => c.type === 'endAt' || c.type === 'endBefore');
+    expect(startBounds).toEqual([{ type: 'startAfter', values: page1.nextCursor }]);
+    expect(endBounds).toEqual([{ type: 'endAt', values: [3] }]);
+  });
+
+  it('uses own-property assignment for __proto__ in transforms, database maps, and aggregates', async () => {
+    const adapter = createMemoryAdapter();
+    const pipeline = createConverterPipeline({
+      transforms: {
+        ['__proto__']: {
+          read: (v: unknown) => `read:${String(v)}`,
+          write: (v: unknown) => `write:${String(v)}`,
+        },
+      } as never,
+    });
+    const input: Record<string, unknown> = {};
+    Object.defineProperty(input, '__proto__', { value: 'val', enumerable: true, writable: true, configurable: true });
+    const written = pipeline.toFirestoreCreate(input, { id: 'x', path: 'c/x', parentId: undefined, mode: 'create' });
+    expect(Object.hasOwn(written, '__proto__')).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(written, '__proto__')?.value).toBe('write:val');
+    expect(Object.getPrototypeOf(written)).toBe(Object.prototype);
+
+    const read = pipeline.fromFirestoreGet(input, { id: 'x', path: 'c/x', parentId: undefined }, { validate: false });
+    expect(Object.hasOwn(read, '__proto__')).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(read, '__proto__')?.value).toBe('read:val');
+    expect(Object.getPrototypeOf(read)).toBe(Object.prototype);
+
+    const models: Record<string, typeof User> = {};
+    Object.defineProperty(models, '__proto__', { value: User, enumerable: true, writable: true, configurable: true });
+    const db = createDatabase(adapter, models);
+    expect(Object.hasOwn(db.collections, '__proto__')).toBe(true);
+    expect(Object.hasOwn(db.archives, '__proto__')).toBe(true);
+    expect(Object.hasOwn(db.groups, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(db.collections)).toBe(Object.prototype);
+
+    const spec: Record<string, { readonly type: 'count' }> = {};
+    Object.defineProperty(spec, '__proto__', { value: { type: 'count' }, enumerable: true, writable: true, configurable: true });
+    const agg = await adapter.aggregateCollection('users', spec as never, []);
+    expect(Object.hasOwn(agg, '__proto__')).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(agg, '__proto__')?.value).toBe(0);
+    expect(Object.getPrototypeOf(agg)).toBe(Object.prototype);
   });
 });

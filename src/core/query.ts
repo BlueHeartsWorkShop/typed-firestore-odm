@@ -346,7 +346,10 @@ export class TypedQuery<
       }
       effectiveConstraints.push({ type: 'select', fields: selectedFields });
     }
-    effectiveConstraints.push(...orders, ...bounds);
+    const effectiveBounds = options.cursor !== undefined
+      ? bounds.filter(bound => bound.type !== 'startAt' && bound.type !== 'startAfter')
+      : bounds;
+    effectiveConstraints.push(...orders, ...effectiveBounds);
     if (options.cursor !== undefined) {
       effectiveConstraints.push({ type: 'startAfter', values: options.cursor });
     }

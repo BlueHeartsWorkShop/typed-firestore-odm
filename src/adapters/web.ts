@@ -7,6 +7,7 @@ import {
 import type {
   AggregateField, DocumentReference, DocumentSnapshot, Firestore, Query, QueryConstraint, SetOptions, Transaction,
 } from 'firebase/firestore';
+import { setOwnProperty } from '../types/plain-object';
 import { createEncoder, normalizeSetOptions, projectFields, queueWrites } from './shared';
 import type { Write } from './shared';
 import type {
@@ -72,9 +73,9 @@ async function aggregateQuery<TSpec extends AggregateSpec>(
   const aggSpec: Record<string, AggregateField<number | null>> = {};
   for (const [key, entry] of Object.entries(spec)) {
     switch (entry.type) {
-      case 'count': aggSpec[key] = count(); break;
-      case 'sum': aggSpec[key] = sum(entry.field); break;
-      case 'average': aggSpec[key] = average(entry.field); break;
+      case 'count': setOwnProperty(aggSpec, key, count()); break;
+      case 'sum': setOwnProperty(aggSpec, key, sum(entry.field)); break;
+      case 'average': setOwnProperty(aggSpec, key, average(entry.field)); break;
     }
   }
   const snapshot = await getAggregateFromServer(query(base, ...queryConstraints), aggSpec);

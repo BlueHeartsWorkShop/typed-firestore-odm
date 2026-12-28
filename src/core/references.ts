@@ -2,7 +2,7 @@ import type { AggregateResult, FirestoreAdapter, SetOptions } from '../adapters/
 import type { FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue } from '../types/field-paths';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import {
-  assertCollectionPath, getDocumentIdFromPath, getDocumentParentId, getParentCollectionPath, getParentDocumentId, joinPath,
+  assertCollectionPath, getDocumentIdFromPath, getDocumentParentId, getParentCollectionPath, getParentDocumentId, joinPath, splitPath,
 } from '../types/paths';
 import { archiveDocumentInTransaction } from './archiving';
 import {
@@ -273,7 +273,11 @@ export class Document<in out TModel extends AnyModel> {
     readonly adapter: FirestoreAdapter,
     path: string,
   ) {
-    this.path = joinPath(path);
+    const segments = splitPath(path);
+    for (const segment of segments) {
+      assertPathSegment(segment, 'Document path segment');
+    }
+    this.path = segments.join('/');
     const id = getDocumentIdFromPath(this.path);
     if (!id) throw new TypeError(`Invalid Firestore document path: ${path}`);
     this.id = id;

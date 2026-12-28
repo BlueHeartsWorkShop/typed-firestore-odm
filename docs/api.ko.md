@@ -39,10 +39,10 @@ function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TIn
 
 | 옵션 | 타입 | 기본값 | 제약 / 비고 |
 | --- | --- | --- | --- |
-| `name` | `string` | 필수 | 비어 있지 않고 `/`를 포함하지 않는 단일 경로 세그먼트 |
+| `name` | `string` | 필수 | 비어 있지 않은 단일 경로 세그먼트 (`/`·`\0` 불가, `.`·`..` 불가, `/^__.*__$/` 예약어 불가) |
 | `schemas` | `SchemaSet` | `schema`가 없으면 필수 | `{ base, get?, set?, create? }` Standard Schema v1 객체. 검증은 **동기 방식**이어야 함 |
 | `schema` | Standard Schema v1 | — | `schemas: { base: schema }`의 축약형. `schemas`와 함께 쓸 수 없음 |
-| `archiveCollectionName` | `string` | `` `archived_${name}` `` | 비어 있지 않고 `/`를 포함하지 않는 단일 경로 세그먼트 |
+| `archiveCollectionName` | `string` | `` `archived_${name}` `` | 비어 있지 않은 단일 경로 세그먼트 (`/`·`\0` 불가, `.`·`..` 불가, `/^__.*__$/` 예약어 불가) |
 | `archive` | `string` | — | `archiveCollectionName`의 별칭. 둘 다 있으면 `archiveCollectionName`이 우선 |
 | `subcollections` | `Record<string, AnyModel>` | `{}` | key로 접근하는 자식 모델. 컬렉션 ID는 자식 `model.name` |
 | `readFilters` | `readonly ReadFilter[]` | `undefined` | `fromFirestoreGet`에서 `id` 주입 후, 검증 전에 순서대로 적용 |
@@ -53,7 +53,7 @@ function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TIn
 | `timestamps` | `boolean \| { enabled?, createdAtField?, updatedAtField?, archivedAtField? }` | 활성 | `true` / `false`는 `{ enabled: true }` / `{ enabled: false }`의 축약형. 기본 필드명: `'createdAt'`, `'updatedAt'`, `'archivedAt'`. [컨버터](./converters.ko.md#타임스탬프) 참고 |
 | `parentalIdField` | `string \| false` | `'parentalId'` | `parentId !== undefined`이고 입력·검증 출력 모두에 없을 때만 `create`에서 기록 |
 | `validateOnGet` | `boolean` | `true` | 기본 읽기 검증 여부(호출별 `{ validate }` 또는 `select()`로 덮어씀) |
-| `validateOnWrite` | `boolean` | `true` | `create`(`create ?? set ?? base`)와 merge가 아닌 `set`(`set ?? base`) 검증. `update`와 merge `set`은 검증하지 않음 |
+| `validateOnWrite` | `boolean` | `true` | `create`(`create ?? set ?? base`), merge가 아닌 `set`(`set ?? base`), 그리고 `update` / merge `set`의 `fieldSchemas` 검증을 제어 (`false`면 모두 비활성화) |
 | `transforms` | `{ [field]?: { read?, write? } }` | `undefined` | **최상위** 필드 단위 변환. [transform과 hook](#transform과-hook) 참고 |
 | `hooks` | `{ beforeCreate?, beforeSet?, beforeUpdate?, afterRead? }` | `undefined` | 라이프사이클 hook. [transform과 hook](#transform과-hook) 참고 |
 | `scopes` | `Record<string, (query, ...args) => TypedQuery>` | `{}` | 이름 붙인 쿼리 조각. `collection.scopes` / `group.scopes`로 노출. [scope](#scope) 참고 |
@@ -70,8 +70,8 @@ function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TIn
 
 | 에러 | 발생 조건 |
 | --- | --- |
-| `TypeError` | `name`이 비어 있거나 `/`를 포함함 (`Collection name must be a single Firestore path segment`) |
-| `TypeError` | `archiveCollectionName`이 비어 있거나 `/`를 포함함 (`Archive collection name must be a single Firestore path segment`) |
+| `TypeError` | `name`이 비어 있거나, `/`·`\0`를 포함하거나, `.`·`..`이거나, `/^__.*__$/` 예약어임 |
+| `TypeError` | `archiveCollectionName`이 비어 있거나, `/`·`\0`를 포함하거나, `.`·`..`이거나, `/^__.*__$/` 예약어임 |
 
 #### I/O 및 비용
 

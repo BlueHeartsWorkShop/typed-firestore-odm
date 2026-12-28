@@ -50,24 +50,41 @@ interface FieldTransforms {
 }
 
 export function createEncoder(transforms: FieldTransforms) {
-  function encodeValue(value: unknown): unknown {
+  function encodeValueInner(value: unknown, ancestors: WeakSet<object>): unknown {
     if (isFieldValueSentinel(value)) {
       switch (value.__odmFieldValue) {
         case 'serverTimestamp': return transforms.serverTimestamp();
         case 'increment': return transforms.increment(value.operand);
-        case 'arrayUnion': return transforms.arrayUnion(...value.elements.map(encodeValue));
-        case 'arrayRemove': return transforms.arrayRemove(...value.elements.map(encodeValue));
+        case 'arrayUnion': return transforms.arrayUnion(...value.elements.map(element => encodeValueInner(element, ancestors)));
+        case 'arrayRemove': return transforms.arrayRemove(...value.elements.map(element => encodeValueInner(element, ancestors)));
         case 'deleteField': return transforms.deleteField();
       }
     }
-    if (Array.isArray(value)) return value.map(encodeValue);
-    return isPlainObject(value) ? encodeData(value) : value;
+    if (Array.isArray(value)) {
+      if (ancestors.has(value)) throw new RangeError('Cannot encode a circular value');
+      ancestors.add(value);
+      try {
+        return value.map(element => encodeValueInner(element, ancestors));
+      } finally {
+        ancestors.delete(value);
+      }
+    }
+    if (isPlainObject(value)) {
+      if (ancestors.has(value)) throw new RangeError('Cannot encode a circular value');
+      ancestors.add(value);
+      try {
+        return encodeDataInner(value, ancestors);
+      } finally {
+        ancestors.delete(value);
+      }
+    }
+    return value;
   }
 
-  function encodeData(data: DocumentData): DocumentData {
+  function encodeDataInner(data: DocumentData, ancestors: WeakSet<object>): DocumentData {
     const encoded: DocumentData = {};
     for (const key of Object.keys(data)) {
-      const value = encodeValue(data[key]);
+      const value = encodeValueInner(data[key], ancestors);
       if (key === '__proto__') {
         Object.defineProperty(encoded, key, { value, enumerable: true, writable: true, configurable: true });
       } else {
@@ -77,5 +94,8 @@ export function createEncoder(transforms: FieldTransforms) {
     return encoded;
   }
 
-  return { encodeValue, encodeData };
+  return {
+    encodeValue: (value: unknown): unknown => encodeValueInner(value, new WeakSet()),
+    encodeData: (data: DocumentData): DocumentData => encodeDataInner(data, new WeakSet()),
+  };
 }
