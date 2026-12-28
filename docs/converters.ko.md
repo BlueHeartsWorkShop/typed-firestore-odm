@@ -2,6 +2,8 @@
 
 # 컨버터
 
+![ConverterPipeline 읽기/쓰기 모드](./images/converter-pipeline-ko.svg)
+
 모델을 통한 모든 읽기와 쓰기는 모델의 `ConverterPipeline`을 거친다. 관련 문서: [아키텍처](./architecture.ko.md) · [API 레퍼런스](./api.ko.md)
 
 ## 모드

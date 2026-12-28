@@ -104,12 +104,13 @@ export default withMermaid(
           'Type-safe Firestore ODM with Standard Schema v1, converter pipelines, and Admin/Web/Memory adapters.',
         themeConfig: {
           nav: [
-            { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters)' },
+            { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|comparison)' },
             {
               text: 'Production Manuals',
               link: '/schemas-and-migrations',
               activeMatch: '^/(schemas-and-migrations|queries-and-performance|transactions-and-errors|testing)',
             },
+            { text: 'Playground', link: '/playground', activeMatch: '^/playground' },
             { text: 'API Reference', link: '/api', activeMatch: '^/api' },
             { text: 'Releasing', link: '/releasing' },
           ],
@@ -121,6 +122,8 @@ export default withMermaid(
                 { text: 'Converters', link: '/converters' },
                 { text: 'Adapters', link: '/adapters' },
                 { text: 'YAML Codegen', link: '/yaml-codegen' },
+                { text: 'Playground', link: '/playground' },
+                { text: 'Comparison', link: '/comparison' },
               ],
             },
             {
@@ -159,12 +162,13 @@ export default withMermaid(
           'Standard Schema v1, 컨버터 파이프라인, Admin/Web/Memory 어댑터를 지원하는 타입 안전 Firestore ODM.',
         themeConfig: {
           nav: [
-            { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters)' },
+            { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|comparison)' },
             {
               text: '프로덕션 매뉴얼',
               link: '/ko/schemas-and-migrations',
               activeMatch: '^/ko/(schemas-and-migrations|queries-and-performance|transactions-and-errors|testing)',
             },
+            { text: '플레이그라운드', link: '/ko/playground', activeMatch: '^/ko/playground' },
             { text: 'API 레퍼런스', link: '/ko/api', activeMatch: '^/ko/api' },
             { text: '릴리스', link: '/ko/releasing' },
           ],
@@ -176,6 +180,8 @@ export default withMermaid(
                 { text: '컨버터', link: '/ko/converters' },
                 { text: '어댑터', link: '/ko/adapters' },
                 { text: 'YAML 코드 생성', link: '/ko/yaml-codegen' },
+                { text: '플레이그라운드', link: '/ko/playground' },
+                { text: '비교', link: '/ko/comparison' },
               ],
             },
             {

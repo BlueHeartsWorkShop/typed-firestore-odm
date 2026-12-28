@@ -2,6 +2,8 @@
 
 # Architecture
 
+![Architecture overview](./images/architecture-overview-en.svg)
+
 `typed-firestore-odm` puts schema validation, data conversion and typed operations on top of a small adapter interface. The core never imports a Firebase SDK. Everything SDK-specific sits behind `FirestoreAdapter`.
 
 Related: [API reference](./api.md) · [Converters](./converters.md) · [Adapters](./adapters.md) · [Releasing](./releasing.md)

@@ -2,6 +2,10 @@
 
 # YAML Codegen
 
+![YAML to TypeScript codegen flow](./images/yaml-codegen-flow-en.svg)
+
+Try the [interactive browser playground](./playground.md) to edit YAML and preview generated TypeScript.
+
 Define your Firestore models once in a YAML file and generate typed `defineModel` code from it. The generated TypeScript is plain source: it has no YAML parser at runtime and gets full static typing, including strict dot-path queries and updates.
 
 ## Overview

@@ -11,6 +11,8 @@
 
 Type-safe Firestore ODM for TypeScript. Validate and transform documents with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more), and run the same model on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
+![Architecture overview](./docs/images/architecture-overview-en.svg)
+
 ## Entrypoints
 
 | Import | Contents | Needs |
@@ -382,9 +384,10 @@ Measured with `pnpm bench` (Vitest v5.1.2, Node.js `v26.15.0`, Apple M6 `arm64`)
 | `getAll()` (vs `select`) | 1,516 | 0.6945 ms |
 
 ## Documentation
-
 | Topic | When to read | English | 한국어 |
 | --- | --- | --- | --- |
+| Comparison | Feature and alternative comparison | [comparison.md](./docs/comparison.md) | [comparison.ko.md](./docs/comparison.ko.md) |
+| Interactive YAML Playground | Edit YAML and preview generated TypeScript in the browser | [Playground (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/playground) | [플레이그라운드 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/playground) |
 | API Reference | Complete API reference, constraints, throws, and FAQ | [api.md](./docs/api.md) | [api.ko.md](./docs/api.ko.md) |
 | Architecture | Layered architecture, entrypoint isolation, and data flow | [architecture.md](./docs/architecture.md) | [architecture.ko.md](./docs/architecture.ko.md) |
 | Converters | 6-mode converter pipeline, field protection, and sentinels | [converters.md](./docs/converters.md) | [converters.ko.md](./docs/converters.ko.md) |

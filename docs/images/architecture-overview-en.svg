@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="606" viewBox="0 0 960 606" role="img" aria-labelledby="arch-en-title arch-en-desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">
+  <title id="arch-en-title">Architecture overview of typed-firestore-odm</title>
+  <desc id="arch-en-desc">Four layers: input and definition, core, adapter contract, and three interchangeable backends for Admin, Web, and Memory.</desc>
+  <defs>
+    <marker id="arrow-slate" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#64748b"/></marker>
+    <marker id="arrow-purple" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#8b5cf6"/></marker>
+  </defs>
+  <style>
+    .kicker{font-size:10.5px;font-weight:700;letter-spacing:1.2px;fill:#92400e}
+    .title{font-size:26px;font-weight:750;letter-spacing:-0.4px;fill:#0f172a}
+    .subtitle{font-size:13px;fill:#64748b}
+    .brand{font-size:10.5px;fill:#64748b}
+    .badge{font-size:10px;font-weight:700;fill:#92400e}
+    .layer-label{font-size:13px;font-weight:700;fill:#0f172a}
+    .layer-sub{font-size:10.5px;fill:#64748b}
+    .card-title{font-size:13.5px;font-weight:700;fill:#0f172a}
+    .card-sub{font-size:11px;fill:#64748b}
+    .chip-title{font-size:12.3px;font-weight:700;fill:#0f172a}
+    .chip-sub{font-size:10.5px;fill:#64748b}
+    .mono{font-family:ui-monospace, SFMono-Regular, Menlo, monospace}
+  </style>
+
+  <rect x="1" y="1" width="958" height="604" rx="24" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+
+  <!-- Header -->
+  <rect x="40" y="22" width="126" height="22" rx="11" fill="#fef3c7"/>
+  <text x="52" y="37" class="kicker mono">ARCHITECTURE</text>
+  <text x="920" y="37" class="brand mono" text-anchor="end">@blueheartsworkshop/typed-firestore-odm</text>
+  <text x="40" y="64" class="title">Architecture Overview</text>
+  <text x="40" y="86" class="subtitle">Four layers — typed definitions, one core, a single adapter contract, and three interchangeable backends.</text>
+
+  <!-- Layer 1: Input / Definition -->
+  <rect x="40" y="106" width="880" height="94" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="56" y="120" width="30" height="20" rx="10" fill="#fef3c7"/>
+  <text x="71" y="134" class="badge mono" text-anchor="middle">01</text>
+  <text x="56" y="158" class="layer-label">Input &amp; Definition</text>
+  <text x="56" y="175" class="layer-sub">Declare once</text>
+
+  <rect x="216" y="120" width="200" height="66" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="230" y="146" class="card-title mono">defineModel()</text>
+  <text x="230" y="165" class="card-sub">Type-safe model definition</text>
+
+  <rect x="428" y="120" width="204" height="66" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="442" y="146" class="card-title mono">models.yaml</text>
+  <text x="442" y="165" class="card-sub">CLI codegen · declarative</text>
+
+  <rect x="644" y="120" width="260" height="66" rx="12" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="658" y="146" class="card-title">Standard Schema v1</text>
+  <text x="658" y="165" class="card-sub" style="fill:#92400e">Zod v4 · Valibot · ArkType</text>
+
+  <line x1="560" y1="202" x2="560" y2="214" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <!-- Layer 2: Core -->
+  <rect x="40" y="216" width="880" height="136" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="56" y="230" width="30" height="20" rx="10" fill="#dbeafe"/>
+  <text x="71" y="244" class="badge mono" text-anchor="middle" style="fill:#1e40af">02</text>
+  <text x="56" y="268" class="layer-label">Core Layer</text>
+  <text x="56" y="285" class="layer-sub mono">src/core/</text>
+
+  <rect x="216" y="230" width="163" height="44" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <circle cx="230" cy="252" r="3" fill="#3b82f6"/>
+  <text x="240" y="257" class="chip-title mono">Database</text>
+
+  <rect x="391" y="230" width="163" height="44" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <circle cx="405" cy="252" r="3" fill="#3b82f6"/>
+  <text x="415" y="257" class="chip-title mono">Collection</text>
+
+  <rect x="566" y="230" width="163" height="44" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <circle cx="580" cy="252" r="3" fill="#3b82f6"/>
+  <text x="590" y="257" class="chip-title mono">Document</text>
+
+  <rect x="741" y="230" width="163" height="44" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <circle cx="755" cy="252" r="3" fill="#3b82f6"/>
+  <text x="765" y="257" class="chip-title mono">TypedQuery</text>
+
+  <rect x="216" y="284" width="232" height="54" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="230" y="307" class="mono" style="font-size:11.2px;font-weight:700;fill:#0f172a">TypedTransaction / TypedBatch</text>
+  <text x="230" y="325" class="chip-sub">Atomic writes</text>
+
+  <rect x="460" y="284" width="164" height="54" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="472" y="307" class="mono" style="font-size:11px;font-weight:700;fill:#0f172a">ArchiveCollection</text>
+  <text x="472" y="325" class="chip-sub" style="font-size:10px">Soft delete &amp; restore</text>
+
+  <rect x="636" y="284" width="268" height="54" rx="10" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="650" y="307" class="mono" style="font-size:12px;font-weight:700;fill:#1e40af">ConverterPipeline</text>
+  <rect x="834" y="293" width="56" height="20" rx="10" fill="#ffffff" stroke="#3b82f6" stroke-width="1"/>
+  <text x="862" y="307" class="badge mono" text-anchor="middle" style="fill:#1e40af">6 modes</text>
+  <text x="650" y="326" class="mono" style="font-size:9.2px;fill:#1e40af">raw · get · create · set · update · archive</text>
+
+  <line x1="560" y1="354" x2="560" y2="366" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <!-- Layer 3: Adapter Contract -->
+  <rect x="40" y="368" width="880" height="134" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="56" y="382" width="30" height="20" rx="10" fill="#ede9fe"/>
+  <text x="71" y="396" class="badge mono" text-anchor="middle" style="fill:#5b21b6">03</text>
+  <text x="56" y="420" class="layer-label">Adapter Contract</text>
+  <text x="56" y="437" class="layer-sub mono" style="font-size:9.8px">FirestoreAdapter</text>
+
+  <rect x="216" y="382" width="688" height="30" rx="9" fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.5"/>
+  <text x="560" y="402" text-anchor="middle" style="font-size:11.5px;fill:#5b21b6"><tspan class="mono" style="font-weight:700;font-size:12px">FirestoreAdapter</tspan> · one pluggable backend contract</text>
+
+  <line x1="326" y1="413" x2="326" y2="422" stroke="#8b5cf6" stroke-width="1.6" marker-end="url(#arrow-purple)"/>
+  <line x1="560" y1="413" x2="560" y2="422" stroke="#8b5cf6" stroke-width="1.6" marker-end="url(#arrow-purple)"/>
+  <line x1="794" y1="413" x2="794" y2="422" stroke="#8b5cf6" stroke-width="1.6" marker-end="url(#arrow-purple)"/>
+
+  <rect x="216" y="424" width="220" height="64" rx="12" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="230" y="446" class="card-title" style="font-size:14px">Admin Adapter</text>
+  <text x="230" y="464" class="mono" style="font-size:11.5px;font-weight:700;fill:#92400e">firebase-admin</text>
+  <text x="230" y="479" class="chip-sub" style="font-size:10.5px;fill:#92400e">Node.js server</text>
+
+  <rect x="450" y="424" width="220" height="64" rx="12" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="464" y="446" class="card-title" style="font-size:14px">Web Adapter</text>
+  <text x="464" y="464" class="mono" style="font-size:11.5px;font-weight:700;fill:#1e40af">firebase/firestore</text>
+  <text x="464" y="479" class="chip-sub" style="font-size:10.5px;fill:#1e40af">Browser client</text>
+
+  <rect x="684" y="424" width="220" height="64" rx="12" fill="#d1fae5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="698" y="446" class="card-title" style="font-size:14px">Memory Adapter</text>
+  <text x="698" y="464" class="mono" style="font-size:11.5px;font-weight:700;fill:#065f46">in-memory tests</text>
+  <text x="698" y="479" class="chip-sub" style="font-size:10.5px;fill:#065f46">Tests &amp; local dev</text>
+
+  <!-- Footer badge -->
+  <rect x="80" y="524" width="800" height="42" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="480" y="550" text-anchor="middle" style="font-size:12px;fill:#334155"><tspan style="font-weight:650">Zero-dep core</tspan> (<tspan class="mono" style="font-size:11px">@standard-schema/spec</tspan> only) · Strict dot-path typing · Full Admin/Web/Memory parity</text>
+</svg>

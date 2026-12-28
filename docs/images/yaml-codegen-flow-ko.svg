@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="528" viewBox="0 0 960 528" role="img" aria-labelledby="yaml-ko-title yaml-ko-desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">
+  <title id="yaml-ko-title">YAML 코드 생성 워크플로</title>
+  <desc id="yaml-ko-desc">models.yaml을 typed-firestore-odm generate CLI가 읽어 models.gen.ts를 생성하고, 이를 확장해 db.collections로 사용하는 흐름.</desc>
+  <defs>
+    <marker id="arrow-slate" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#64748b"/></marker>
+    <clipPath id="clip-yaml"><rect x="40" y="108" width="248" height="336" rx="16"/></clipPath>
+    <clipPath id="clip-cli"><rect x="316" y="108" width="232" height="336" rx="16"/></clipPath>
+    <clipPath id="clip-gen"><rect x="576" y="108" width="344" height="336" rx="16"/></clipPath>
+  </defs>
+  <style>
+    .kicker{font-size:10.5px;font-weight:700;letter-spacing:1.2px;fill:#92400e}
+    .title{font-size:26px;font-weight:750;letter-spacing:-0.5px;fill:#0f172a}
+    .subtitle{font-size:13px;fill:#64748b}
+    .mono{font-family:ui-monospace, SFMono-Regular, Menlo, monospace}
+    .code{font-family:ui-monospace, SFMono-Regular, Menlo, monospace;font-size:11.2px;fill:#334155}
+    .key{fill:#1e40af}
+    .val{fill:#92400e}
+    .kw{fill:#5b21b6}
+    .comment{fill:#64748b}
+    .head{font-family:ui-monospace, SFMono-Regular, Menlo, monospace;font-size:12.5px;font-weight:700;fill:#ffffff}
+    .tag{font-family:ui-monospace, SFMono-Regular, Menlo, monospace;font-size:8.6px;font-weight:700;letter-spacing:.5px}
+    .micro{font-size:9.2px;font-weight:700;letter-spacing:.9px;fill:#64748b}
+    .arrow-label{font-size:9.2px;fill:#64748b}
+  </style>
+
+  <rect x="1" y="1" width="958" height="526" rx="24" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+
+  <!-- Header -->
+  <rect x="40" y="22" width="118" height="22" rx="11" fill="#fef3c7"/>
+  <text x="52" y="37" class="kicker">YAML 코드 생성</text>
+  <text x="40" y="64" class="title">models.yaml에서 타입 안전 컬렉션까지</text>
+  <text x="40" y="86" class="subtitle">선언형 YAML을 넣으면 커밋 가능한 TypeScript가 나오고, 런타임에는 완전한 타입의 컬렉션을 바로 사용합니다.</text>
+
+  <!-- 1. models.yaml -->
+  <rect x="40" y="108" width="248" height="336" rx="16" fill="#ffffff"/>
+  <g clip-path="url(#clip-yaml)">
+    <rect x="40" y="108" width="248" height="38" fill="#0f172a"/>
+  </g>
+  <circle cx="58" cy="127" r="3" fill="#f59e0b"/>
+  <circle cx="68" cy="127" r="3" fill="#10b981"/>
+  <circle cx="78" cy="127" r="3" fill="#3b82f6"/>
+  <text x="90" y="132" class="head">models.yaml</text>
+  <rect x="40" y="108" width="248" height="336" rx="16" fill="none" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <text x="58" y="176" class="code" xml:space="preserve"><tspan class="comment"># 선언형 단일 소스</tspan></text>
+  <text x="58" y="200" class="code" xml:space="preserve"><tspan class="key">users</tspan>:</text>
+  <text x="58" y="223" class="code" xml:space="preserve">  <tspan class="key">fields</tspan>:</text>
+  <text x="58" y="247" class="code" xml:space="preserve">    <tspan class="key">email</tspan>: <tspan class="val">string(email)</tspan></text>
+  <text x="58" y="270" class="code" xml:space="preserve">  <tspan class="key">subcollections</tspan>:</text>
+  <text x="58" y="294" class="code" xml:space="preserve">    <tspan class="key">posts</tspan>:</text>
+  <text x="58" y="317" class="code" xml:space="preserve">      <tspan class="key">fields</tspan>:</text>
+  <text x="58" y="341" class="code" xml:space="preserve">        <tspan class="key">title</tspan>: <tspan class="val">string</tspan></text>
+  <text x="58" y="364" class="code" xml:space="preserve">        <tspan class="key">published</tspan>: <tspan class="kw">boolean</tspan></text>
+  <line x1="58" y1="386" x2="270" y2="386" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="164" y="414" text-anchor="middle" style="font-size:10.5px;fill:#64748b">빌드 시점에만 파싱</text>
+
+  <!-- Arrow 1 -->
+  <text x="302" y="256" class="arrow-label" text-anchor="middle">실행</text>
+  <line x1="290" y1="266" x2="314" y2="266" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <!-- 2. CLI -->
+  <rect x="316" y="108" width="232" height="336" rx="16" fill="#ffffff"/>
+  <g clip-path="url(#clip-cli)">
+    <rect x="316" y="108" width="232" height="38" fill="#0f172a"/>
+  </g>
+  <circle cx="334" cy="127" r="3" fill="#f59e0b"/>
+  <circle cx="344" cy="127" r="3" fill="#10b981"/>
+  <circle cx="354" cy="127" r="3" fill="#3b82f6"/>
+  <text x="366" y="132" class="head">CLI generate</text>
+  <rect x="470" y="117" width="64" height="20" rx="10" fill="#fef3c7"/>
+  <text x="502" y="131" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#92400e">빌드 타임</text>
+  <rect x="316" y="108" width="232" height="336" rx="16" fill="none" stroke="#f59e0b" stroke-width="1.5"/>
+
+  <text x="332" y="166" style="font-size:11.2px;fill:#64748b">선언형 모델 → 타입 안전 TS</text>
+
+  <rect x="330" y="178" width="204" height="72" rx="9" fill="#0f172a"/>
+  <text x="342" y="198" class="mono" style="font-size:10.2px;fill:#f8fafc" xml:space="preserve"><tspan fill="#10b981">$</tspan> typed-firestore-odm</text>
+  <text x="342" y="215" class="mono" style="font-size:10.2px;fill:#f8fafc" xml:space="preserve">  generate models.yaml</text>
+  <text x="342" y="232" class="mono" style="font-size:10.2px;fill:#f8fafc" xml:space="preserve">  -o src/db/models.gen.ts</text>
+
+  <text x="332" y="272" class="mono" style="font-size:11.2px;font-weight:700;fill:#92400e">--schema zod|valibot</text>
+  <text x="332" y="287" style="font-size:10.3px;fill:#64748b">Zod 또는 Valibot 출력 선택</text>
+  <text x="332" y="312" class="mono" style="font-size:11.2px;font-weight:700;fill:#92400e">--watch</text>
+  <text x="332" y="327" style="font-size:10.3px;fill:#64748b">YAML 변경 시 자동 재생성</text>
+  <text x="332" y="352" class="mono" style="font-size:11.2px;font-weight:700;fill:#92400e">--check</text>
+  <text x="332" y="367" style="font-size:10.3px;fill:#64748b">출력이 오래되면 CI 실패</text>
+
+  <rect x="330" y="384" width="204" height="46" rx="9" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <text x="432" y="403" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#92400e">빌드 타임 전용</text>
+  <text x="432" y="419" text-anchor="middle" style="font-size:10.2px;fill:#92400e">런타임 YAML 파서 없음</text>
+
+  <!-- Arrow 2 -->
+  <text x="562" y="256" class="arrow-label" text-anchor="middle">생성</text>
+  <line x1="550" y1="266" x2="574" y2="266" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <!-- 3. models.gen.ts -->
+  <rect x="576" y="108" width="344" height="336" rx="16" fill="#f8fafc"/>
+  <g clip-path="url(#clip-gen)">
+    <rect x="576" y="108" width="344" height="38" fill="#0f172a"/>
+  </g>
+  <circle cx="594" cy="127" r="3" fill="#f59e0b"/>
+  <circle cx="604" cy="127" r="3" fill="#10b981"/>
+  <circle cx="614" cy="127" r="3" fill="#3b82f6"/>
+  <text x="626" y="132" class="head">models.gen.ts</text>
+  <rect x="842" y="117" width="62" height="20" rx="10" fill="#d1fae5"/>
+  <text x="873" y="131" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#065f46">생성됨</text>
+  <rect x="576" y="108" width="344" height="336" rx="16" fill="none" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <text x="592" y="168" class="micro" style="letter-spacing:.3px">생성되는 익스포트</text>
+
+  <rect x="592" y="178" width="151" height="27" rx="8" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="667.5" y="196" class="mono" text-anchor="middle" style="font-size:11.2px;font-weight:700;fill:#1e40af">usersSchema</text>
+  <rect x="753" y="178" width="151" height="27" rx="8" fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="828.5" y="196" class="mono" text-anchor="middle" style="font-size:11.2px;font-weight:700;fill:#5b21b6">usersModel</text>
+  <rect x="592" y="211" width="151" height="27" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <text x="667.5" y="229" class="mono" text-anchor="middle" style="font-size:11.2px;font-weight:700;fill:#92400e">Users</text>
+  <rect x="753" y="211" width="151" height="27" rx="8" fill="#d1fae5" stroke="#10b981" stroke-width="1.2"/>
+  <text x="828.5" y="229" class="mono" text-anchor="middle" style="font-size:11.2px;font-weight:700;fill:#065f46">createTypedDatabase</text>
+
+  <line x1="748" y1="242" x2="748" y2="255" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <rect x="592" y="258" width="312" height="34" rx="9" fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.5"/>
+  <text x="716" y="280" class="mono" text-anchor="middle" style="font-size:11.8px;font-weight:700;fill:#5b21b6">.extend({ writeFilters })</text>
+  <rect x="852" y="266" width="40" height="18" rx="9" fill="#ffffff" stroke="#8b5cf6" stroke-width="1"/>
+  <text x="872" y="279" text-anchor="middle" style="font-size:8.8px;font-weight:700;fill:#5b21b6">선택</text>
+
+  <line x1="748" y1="296" x2="748" y2="308" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+
+  <rect x="592" y="310" width="312" height="102" rx="10" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="606" y="329" class="micro" style="fill:#1e40af;letter-spacing:.3px">앱 사용 예</text>
+  <text x="606" y="351" class="mono" style="font-size:10.4px;fill:#1e40af">const db = createTypedDatabase(adapter)</text>
+  <text x="606" y="372" class="mono" style="font-size:12px;font-weight:700;fill:#0f172a">db.collections.users.create(...)</text>
+  <text x="606" y="392" style="font-size:10.2px;fill:#1e40af">모든 호출 지점에서 완전한 타입 추론</text>
+
+  <!-- Footer -->
+  <rect x="40" y="464" width="880" height="40" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="480" y="489" text-anchor="middle" style="font-size:11.8px;fill:#334155">YAML은 빌드 시점에만 읽습니다 — 생성된 TypeScript를 커밋하고 diff로 검토하며 CI에서 검사합니다.</text>
+</svg>

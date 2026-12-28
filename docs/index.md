@@ -13,6 +13,9 @@ hero:
       text: Architecture
       link: /architecture
     - theme: alt
+      text: Playground
+      link: /playground
+    - theme: alt
       text: GitHub
       link: https://github.com/BlueHeartsWorkShop/typed-firestore-odm
 
@@ -37,6 +40,11 @@ features:
     details: Zero-copy validation fast paths, optional read validation bypass, batched getMany, server-side count/aggregate, select projections, chunked bulk writes, pagination, and streaming.
     link: /queries-and-performance
     linkText: Queries & Performance
+  - icon: 🧪
+    title: YAML Codegen & Playground
+    details: Define Firestore models in YAML, generate typed TypeScript, or try the interactive browser playground.
+    link: /yaml-codegen
+    linkText: YAML Codegen & Playground
   - icon: 📘
     title: Production-Grade Documentation
     details: Bilingual English and Korean production manuals covering composite indexes, RPC/billing costs, concurrency traps, error recovery, and Emulator verification matrices.

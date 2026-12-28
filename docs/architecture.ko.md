@@ -2,6 +2,8 @@
 
 # 아키텍처
 
+![아키텍처 개요](./images/architecture-overview-ko.svg)
+
 `typed-firestore-odm`은 작은 adapter 인터페이스 위에 스키마 검증, 데이터 변환, 타입이 지정된 작업을 올린 구조다. core는 Firebase SDK를 import하지 않는다. SDK에 의존하는 코드는 모두 `FirestoreAdapter` 뒤에 있다.
 
 관련 문서: [API 레퍼런스](./api.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [릴리스](./releasing.ko.md)

@@ -2,6 +2,8 @@
 
 # Converters
 
+![ConverterPipeline read and write modes](./images/converter-pipeline-en.svg)
+
 Every read and write through a model passes through its `ConverterPipeline`. Related: [Architecture](./architecture.md) · [API reference](./api.md)
 
 ## Modes

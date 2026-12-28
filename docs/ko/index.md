@@ -13,6 +13,9 @@ hero:
       text: 아키텍처
       link: /ko/architecture
     - theme: alt
+      text: 플레이그라운드
+      link: /ko/playground
+    - theme: alt
       text: GitHub
       link: https://github.com/BlueHeartsWorkShop/typed-firestore-odm
 
@@ -37,6 +40,11 @@ features:
     details: 제로카피 검증 패스트패스, 읽기 검증 생략 옵션, getMany 일괄 조회, 서버 count/aggregate, select 프로젝션, 자동 청킹 벌크 쓰기, 페이지네이션과 스트리밍을 제공합니다.
     link: /ko/queries-and-performance
     linkText: 쿼리와 성능
+  - icon: 🧪
+    title: YAML 코드 생성과 플레이그라운드
+    details: YAML로 Firestore 모델을 정의해 타입 안전한 TypeScript를 생성하거나 브라우저 플레이그라운드에서 직접 사용해 보세요.
+    link: /ko/yaml-codegen
+    linkText: YAML 코드 생성과 플레이그라운드
   - icon: 📘
     title: 프로덕션 운영 문서
     details: 복합 색인, RPC·과금 비용, 동시성 함정, 에러 복구, 에뮬레이터 검증 매트릭스까지 한·영 이중 언어 매뉴얼로 정리했습니다.

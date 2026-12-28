@@ -11,6 +11,8 @@
 
 TypeScript를 위한 타입 안전 Firestore ODM 라이브러리입니다. [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
+![아키텍처 개요](./docs/images/architecture-overview-ko.svg)
+
 ## 엔트리포인트
 
 | Import | 내용 | 필요한 패키지 |
@@ -385,6 +387,8 @@ for await (const user of users.orderBy('score', 'desc').stream({ pageSize: 100 }
 
 | 주제 | 읽는 시점 | English | 한국어 |
 | --- | --- | --- | --- |
+| Comparison | 기능 및 대안(Raw SDK, Fireorm, Typesaurus) 비교 | [comparison.md](./docs/comparison.md) | [comparison.ko.md](./docs/comparison.ko.md) |
+| Interactive YAML Playground | 브라우저에서 YAML을 편집하고 생성되는 TypeScript를 즉시 미리보기 | [Playground (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/playground) | [플레이그라운드 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/playground) |
 | API Reference | 전체 API 레퍼런스, 제약 조건, 예외, 트러블슈팅 FAQ | [api.md](./docs/api.md) | [api.ko.md](./docs/api.ko.md) |
 | Architecture | 계층 아키텍처, 엔트리포인트 격리, 데이터 흐름 | [architecture.md](./docs/architecture.md) | [architecture.ko.md](./docs/architecture.ko.md) |
 | Converters | 6모드 컨버터 파이프라인, 필드 보호, sentinel | [converters.md](./docs/converters.md) | [converters.ko.md](./docs/converters.ko.md) |

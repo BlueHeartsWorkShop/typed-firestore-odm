@@ -1,0 +1,217 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="650" viewBox="0 0 960 650" role="img" aria-labelledby="cmp-ko-title cmp-ko-desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">
+  <title id="cmp-ko-title">비교 매트릭스</title>
+  <desc id="cmp-ko-desc">Raw Firebase SDK, Fireorm, Typesaurus, typed-firestore-odm을 다섯 가지 역량 기준으로 비교합니다.</desc>
+  <style>
+    .kicker{font-size:10.5px;font-weight:700;letter-spacing:1px;fill:#92400e}
+    .title{font-size:26px;font-weight:750;letter-spacing:-0.5px;fill:#0f172a}
+    .subtitle{font-size:13px;fill:#64748b}
+    .mono{font-family:ui-monospace, SFMono-Regular, Menlo, monospace}
+    .micro{font-size:9.2px;font-weight:700;letter-spacing:.6px;fill:#64748b}
+    .pill{font-family:ui-monospace, SFMono-Regular, Menlo, monospace;font-size:8.2px;font-weight:700;letter-spacing:.5px}
+    .col-title{font-size:14.2px;font-weight:700;fill:#0f172a}
+    .col-sub{font-size:10.8px;fill:#64748b}
+    .row-title{font-size:10.8px;font-weight:700;fill:#0f172a}
+    .row-sub{font-size:9.5px;fill:#64748b}
+    .cell-main{font-size:10.1px;font-weight:700}
+    .cell-sub{font-size:8.6px}
+    .legend{font-size:10.4px;fill:#334155}
+  </style>
+
+  <rect x="1" y="1" width="958" height="648" rx="24" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+
+  <!-- Header -->
+  <rect x="40" y="22" width="104" height="22" rx="11" fill="#fef3c7"/>
+  <text x="52" y="37" class="kicker" style="letter-spacing:.4px">비교 매트릭스</text>
+  <text x="40" y="64" class="title">typed-firestore-odm과 비교</text>
+  <text x="40" y="86" class="subtitle">일상적인 Firestore 개발을 좌우하는 다섯 가지 역량을 네 가지 접근 방식과 비교합니다.</text>
+
+  <!-- Column headers -->
+  <rect x="40" y="106" width="169" height="86" rx="13" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="54" y="143" class="micro">한눈에 비교</text>
+  <text x="54" y="168" style="font-size:14px;font-weight:700;fill:#0f172a">5가지 역량</text>
+
+  <rect x="219" y="106" width="167" height="86" rx="13" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <rect x="235" y="120" width="46" height="18" rx="9" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="258" y="132.3" class="pill" text-anchor="middle" style="fill:#64748b">기준</text>
+  <text x="235" y="155" class="col-title">Raw Firebase SDK</text>
+  <text x="235" y="174" class="col-sub">직접 SDK 호출</text>
+
+  <rect x="397" y="106" width="167" height="86" rx="13" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <rect x="413" y="120" width="72" height="18" rx="9" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="449" y="132.3" class="pill" text-anchor="middle" style="fill:#64748b;letter-spacing:.1px">데코레이터</text>
+  <text x="413" y="155" class="col-title">Fireorm</text>
+  <text x="413" y="174" class="col-sub">클래스 데코레이터</text>
+
+  <rect x="575" y="106" width="167" height="86" rx="13" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <rect x="591" y="120" width="74" height="18" rx="9" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="628" y="132.3" class="pill" text-anchor="middle" style="fill:#64748b;letter-spacing:.1px">스키마 우선</text>
+  <text x="591" y="155" class="col-title">Typesaurus</text>
+  <text x="591" y="174" class="col-sub">스키마 우선 ODM</text>
+
+  <rect x="753" y="106" width="167" height="86" rx="13" fill="#3b82f6" stroke="#1e40af" stroke-width="1.5"/>
+  <rect x="769" y="120" width="64" height="18" rx="9" fill="#ffffff" fill-opacity="0.2"/>
+  <text x="801" y="132.3" class="pill" text-anchor="middle" style="fill:#ffffff;letter-spacing:.1px">이 패키지</text>
+  <text x="769" y="155" class="mono" style="font-size:12.2px;font-weight:700;fill:#ffffff">typed-firestore-odm</text>
+  <text x="769" y="174" class="col-sub" style="fill:#dbeafe">이 라이브러리</text>
+
+  <!-- Row 1: Schema Validator Agnostic -->
+  <rect x="40" y="202" width="169" height="64" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="52" y="227" class="row-title">스키마 검증기 독립</text>
+  <text x="52" y="244" class="row-sub">(Standard Schema v1)</text>
+
+  <rect x="219" y="202" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="240" cy="234" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M236.6 230.6 L243.4 237.4 M243.4 230.6 L236.6 237.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="256" y="230" class="cell-main" style="fill:#334155">수동 검증만</text>
+  <text x="256" y="246" class="cell-sub" style="fill:#64748b">스키마 계층 없음</text>
+
+  <rect x="397" y="202" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="418" cy="234" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M414.6 230.6 L421.4 237.4 M421.4 230.6 L414.6 237.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="434" y="230" class="cell-main" style="fill:#334155">클래스 종속</text>
+  <text x="434" y="246" class="cell-sub" style="fill:#64748b">Standard Schema 아님</text>
+
+  <rect x="575" y="202" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="596" cy="234" r="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <path d="M596 229 A5 5 0 0 1 596 239 Z" fill="#f59e0b"/>
+  <text x="612" y="230" class="cell-main" style="fill:#92400e">자체 스키마</text>
+  <text x="612" y="246" class="cell-sub" style="fill:#92400e">Standard Schema 미지원</text>
+
+  <rect x="753" y="202" width="167" height="64" rx="12" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <circle cx="774" cy="234" r="10" fill="#d1fae5" stroke="#10b981" stroke-width="1.2"/>
+  <path d="M769.7 234 L772.8 237.1 L778.7 230.5" fill="none" stroke="#065f46" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="790" y="230" class="cell-main" style="fill:#065f46">모든 Standard Schema</text>
+  <text x="790" y="246" class="cell-sub" style="fill:#1e40af">Zod v4 · Valibot · ArkType</text>
+
+  <!-- Row 2: Unified Adapters -->
+  <rect x="40" y="274" width="169" height="64" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="52" y="299" class="row-title">Admin + Web + Memory 통합</text>
+  <text x="52" y="316" class="row-sub">하나의 통합 어댑터 계약</text>
+
+  <rect x="219" y="274" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="240" cy="306" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M236.6 302.6 L243.4 309.4 M243.4 302.6 L236.6 309.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="256" y="302" class="cell-main" style="fill:#334155">SDK별로 분리</text>
+  <text x="256" y="318" class="cell-sub" style="fill:#64748b">메모리 어댑터 없음</text>
+
+  <rect x="397" y="274" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="418" cy="306" r="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <path d="M418 301 A5 5 0 0 1 418 311 Z" fill="#f59e0b"/>
+  <text x="434" y="302" class="cell-main" style="fill:#92400e">Admin 중심</text>
+  <text x="434" y="318" class="cell-sub" style="fill:#92400e">통합 어댑터 없음</text>
+
+  <rect x="575" y="274" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="596" cy="306" r="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <path d="M596 301 A5 5 0 0 1 596 311 Z" fill="#f59e0b"/>
+  <text x="612" y="302" class="cell-main" style="fill:#92400e">SDK 종속</text>
+  <text x="612" y="318" class="cell-sub" style="fill:#92400e">메모리 어댑터 없음</text>
+
+  <rect x="753" y="274" width="167" height="64" rx="12" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <circle cx="774" cy="306" r="10" fill="#d1fae5" stroke="#10b981" stroke-width="1.2"/>
+  <path d="M769.7 306 L772.8 309.1 L778.7 302.5" fill="none" stroke="#065f46" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="790" y="302" class="cell-main" style="fill:#065f46">내장 동등 지원</text>
+  <text x="790" y="318" class="cell-sub" style="fill:#1e40af">Admin · Web · Memory</text>
+
+  <!-- Row 3: Strict Dot-Path Typing -->
+  <rect x="40" y="346" width="169" height="64" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="52" y="371" class="row-title">엄격한 닷 경로 타입</text>
+  <text x="52" y="388" class="row-sub">쿼리 · 업데이트</text>
+
+  <rect x="219" y="346" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="240" cy="378" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M236.6 374.6 L243.4 381.4 M243.4 374.6 L236.6 381.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="256" y="374" class="cell-main" style="fill:#334155">문자열 경로</text>
+  <text x="256" y="390" class="cell-sub" style="fill:#64748b">컴파일 타임 검사 없음</text>
+
+  <rect x="397" y="346" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="418" cy="378" r="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <path d="M418 373 A5 5 0 0 1 418 383 Z" fill="#f59e0b"/>
+  <text x="434" y="374" class="cell-main" style="fill:#92400e">기본 필드 타입</text>
+  <text x="434" y="390" class="cell-sub" style="fill:#92400e">경로 안전성 제한적</text>
+
+  <rect x="575" y="346" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="596" cy="378" r="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <path d="M596 373 A5 5 0 0 1 596 383 Z" fill="#f59e0b"/>
+  <text x="612" y="374" class="cell-main" style="fill:#92400e">타입 쿼리</text>
+  <text x="612" y="390" class="cell-sub" style="fill:#92400e">업데이트 경로 제한적</text>
+
+  <rect x="753" y="346" width="167" height="64" rx="12" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <circle cx="774" cy="378" r="10" fill="#d1fae5" stroke="#10b981" stroke-width="1.2"/>
+  <path d="M769.7 378 L772.8 381.1 L778.7 374.5" fill="none" stroke="#065f46" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="790" y="374" class="cell-main" style="fill:#065f46">엄격한 경로</text>
+  <text x="790" y="390" class="cell-sub mono" style="font-size:8.2px;fill:#1e40af">where('profile.age')</text>
+
+  <!-- Row 4: YAML-to-TS Codegen and CLI -->
+  <rect x="40" y="418" width="169" height="64" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="52" y="443" class="row-title">YAML → TS 코드 생성 · CLI</text>
+  <text x="52" y="460" class="row-sub">generate · watch · check</text>
+
+  <rect x="219" y="418" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="240" cy="450" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M236.6 446.6 L243.4 453.4 M243.4 446.6 L236.6 453.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="256" y="446" class="cell-main" style="fill:#334155">미포함</text>
+  <text x="256" y="462" class="cell-sub" style="fill:#64748b">수동 설정</text>
+
+  <rect x="397" y="418" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="418" cy="450" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M414.6 446.6 L421.4 453.4 M421.4 446.6 L414.6 453.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="434" y="446" class="cell-main" style="fill:#334155">미포함</text>
+  <text x="434" y="462" class="cell-sub" style="fill:#64748b">데코레이터만</text>
+
+  <rect x="575" y="418" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="596" cy="450" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M592.6 446.6 L599.4 453.4 M599.4 446.6 L592.6 453.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="612" y="446" class="cell-main" style="fill:#334155">미포함</text>
+  <text x="612" y="462" class="cell-sub" style="fill:#64748b">TS 우선 정의만</text>
+
+  <rect x="753" y="418" width="167" height="64" rx="12" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <circle cx="774" cy="450" r="10" fill="#d1fae5" stroke="#10b981" stroke-width="1.2"/>
+  <path d="M769.7 450 L772.8 453.1 L778.7 446.5" fill="none" stroke="#065f46" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="790" y="446" class="cell-main" style="fill:#065f46">CLI 코드 생성</text>
+  <text x="790" y="462" class="cell-sub" style="fill:#1e40af">generate · watch · check</text>
+
+  <!-- Row 5: 6-Mode Converter and Archive -->
+  <rect x="40" y="490" width="169" height="64" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="52" y="515" class="row-title">6모드 컨버터 · 아카이브</text>
+  <text x="52" y="532" class="row-sub">소프트 삭제 · 복원</text>
+
+  <rect x="219" y="490" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="240" cy="522" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M236.6 518.6 L243.4 525.4 M243.4 518.6 L236.6 525.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="256" y="518" class="cell-main" style="fill:#334155">수동 구현</text>
+  <text x="256" y="534" class="cell-sub" style="fill:#64748b">아카이브 흐름 없음</text>
+
+  <rect x="397" y="490" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="418" cy="522" r="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.2"/>
+  <path d="M418 517 A5 5 0 0 1 418 527 Z" fill="#f59e0b"/>
+  <text x="434" y="518" class="cell-main" style="fill:#92400e">소프트 삭제</text>
+  <text x="434" y="534" class="cell-sub" style="fill:#92400e">모드 파이프라인 없음</text>
+
+  <rect x="575" y="490" width="167" height="64" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+  <circle cx="596" cy="522" r="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <path d="M592.6 518.6 L599.4 525.4 M599.4 518.6 L592.6 525.4" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="612" y="518" class="cell-main" style="fill:#334155">수동 구현</text>
+  <text x="612" y="534" class="cell-sub" style="fill:#64748b">내장 아카이브 없음</text>
+
+  <rect x="753" y="490" width="167" height="64" rx="12" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+  <circle cx="774" cy="522" r="10" fill="#d1fae5" stroke="#10b981" stroke-width="1.2"/>
+  <path d="M769.7 522 L772.8 525.1 L778.7 518.5" fill="none" stroke="#065f46" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="790" y="518" class="cell-main" style="fill:#065f46">6모드 + 복원</text>
+  <text x="790" y="534" class="cell-sub" style="fill:#1e40af">raw → archive</text>
+
+  <!-- Legend -->
+  <rect x="40" y="572" width="880" height="40" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <circle cx="62" cy="592" r="8" fill="#d1fae5" stroke="#10b981" stroke-width="1.1"/>
+  <path d="M58.7 592 L60.8 594.2 L65.4 589" fill="none" stroke="#065f46" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="78" y="596" class="legend">기본 내장 지원</text>
+
+  <circle cx="204" cy="592" r="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.1"/>
+  <path d="M204 588 A4 4 0 0 1 204 596 Z" fill="#f59e0b"/>
+  <text x="220" y="596" class="legend">부분 지원 · 수동 구현</text>
+
+  <circle cx="352" cy="592" r="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.1"/>
+  <path d="M349.3 589.3 L354.7 594.7 M354.7 589.3 L349.3 594.7" stroke="#64748b" stroke-width="1.4" stroke-linecap="round"/>
+  <text x="368" y="596" class="legend">내장 기능 없음</text>
+
+  <text x="904" y="596" text-anchor="end" style="font-size:10px;fill:#64748b">내장 기능 기준 비교이며, 프로젝트 요구사항에 따라 선택하세요.</text>
+</svg>

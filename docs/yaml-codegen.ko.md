@@ -2,6 +2,10 @@
 
 # YAML 코드 생성
 
+![YAML에서 TypeScript 코드 생성 흐름](./images/yaml-codegen-flow-ko.svg)
+
+[브라우저 플레이그라운드](./playground.ko.md)에서 YAML을 편집하고 생성된 TypeScript를 미리 볼 수 있습니다.
+
 Firestore 모델을 YAML 파일에 한 번 정의하고, 거기서 타입 안전한 `defineModel` 코드를 생성합니다. 생성된 TypeScript는 일반 소스 코드입니다. 런타임에 YAML 파서가 없고, 점 경로(dot-path) 쿼리와 업데이트를 포함한 완전한 정적 타이핑을 제공합니다.
 
 ## 개요
