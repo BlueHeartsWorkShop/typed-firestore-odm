@@ -78,7 +78,7 @@ A reusable GitHub Actions workflow (`/.github/workflows/release.yml`) orchestrat
 - **`publish = false`** (dry run): validates the build, runs typecheck, build, and all tests, then performs a dry-run publish. No tag or GitHub Release is created.
 - **`publish = true`**: full release. After successful verification, the workflow publishes to npm with provenance, creates a Git tag `v$VERSION` (skipping if already exists), and creates a GitHub Release with generated notes.
 
-The workflow enforces `if: github.ref == 'refs/heads/main'` and requires `NPM_TOKEN` secret for publishing. See `.github/workflows/release.yml` for the full definition.
+The workflow enforces `if: github.ref == 'refs/heads/main'` and uses npm OIDC Trusted Publishing via the `npm` GitHub environment (no `NPM_TOKEN` secret required). See `.github/workflows/release.yml` for the full definition.
 
 ## Publish
 
