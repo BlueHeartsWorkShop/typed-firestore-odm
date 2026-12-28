@@ -119,7 +119,7 @@ The Web SDK has no native `create`, so the web adapter runs `create()` (and batc
 
 ### Write semantics
 
-- `create()` and `set()` validate with the `set` schema (falling back to `base`). `update()` and `set(data, { merge: true })` write partial data and are **not** schema-validated.
+- `create()` and `set()` validate with the `set` schema (falling back to `base`). `update()` and `set(data, { merge: true })` write partial data and are **not** schema-validated by default. Opt in to touched-path validation with `fieldSchemas` (plus `unknownUpdatePath`), or with YAML `validateOnUpdate` in codegen; see [Schemas & Migrations](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/schemas-and-migrations.md).
 - `createdAt` / `updatedAt` are added automatically; disable with `timestamps: false`.
 - A `set()` without merge replaces the document and does not keep `createdAt`. Use `update()` or merge to preserve it.
 

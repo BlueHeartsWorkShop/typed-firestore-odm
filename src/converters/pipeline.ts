@@ -2,7 +2,7 @@ import { safeValidateSchema, SchemaValidationError, validateSchema } from '../sc
 import { isFieldValueSentinel, isTimestampLike, serverTimestamp } from '../types/firestore';
 import type { FieldValueSentinel } from '../types/firestore';
 import { isPlainObject } from '../types/plain-object';
-import type { SchemaSet, StandardSchemaV1 } from '../types/schema';
+import type { AnyStandardSchema, SchemaSet, StandardSchemaV1 } from '../types/schema';
 
 type DocumentData = Record<string, unknown>;
 
@@ -47,6 +47,9 @@ export interface TimestampOptions {
   readonly archivedAtField?: string;
 }
 
+/** How `update()` and merge `set()` treat touched paths that no `fieldSchemas` entry matches. */
+export type UnknownUpdatePathMode = 'allow' | 'strip' | 'error';
+
 export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet> {
   readonly schemas?: TSchemas | undefined;
   readonly readFilters?: readonly ReadFilter[] | undefined;
@@ -62,6 +65,13 @@ export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet
   readonly parentalIdField?: string | false | undefined;
   readonly validateOnGet?: boolean | undefined;
   readonly validateOnWrite?: boolean | undefined;
+  /**
+   * Schemas for individual field paths (`'profile.visits'`, or `'scores.*'` where `*` matches one segment).
+   * They validate only the paths that `update()` and merge `set()` touch, since those writes are partial.
+   */
+  readonly fieldSchemas?: Readonly<Record<string, AnyStandardSchema>> | undefined;
+  /** Handling of touched paths without a matching `fieldSchemas` entry. Only active with `fieldSchemas`. Defaults to `'allow'`. */
+  readonly unknownUpdatePath?: UnknownUpdatePathMode | undefined;
 }
 
 type SentinelPath = readonly (string | number)[];
@@ -69,6 +79,15 @@ type WriteTransform = Exclude<FieldValueSentinel, { readonly __odmFieldValue: 'd
 type Sentinel = { readonly path: SentinelPath; readonly value: WriteTransform };
 
 const OMIT = /* @__PURE__ */ Symbol('omit');
+
+/** Assigns an own property, keeping `__proto__` a plain key instead of invoking the prototype setter. */
+function setOwnProperty(target: DocumentData, key: string, value: unknown): void {
+  if (key === '__proto__') {
+    Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+  } else {
+    target[key] = value;
+  }
+}
 // Keyed by JSON.stringify(path). OMIT removes the entry from its parent map.
 type Replacements = ReadonlyMap<string, unknown>;
 
@@ -138,24 +157,33 @@ function copyForValidation(value: unknown, sentinels?: Sentinel[], replacements?
       const [key, entry] = frame.values[index]!;
       const item = copy(entry, key, frame.trackSentinels);
       if (item === OMIT) continue;
-      if (key === '__proto__') {
-        Object.defineProperty(frame.target, key, { value: item, enumerable: true, writable: true, configurable: true });
-      } else {
-        frame.target[key] = item;
-      }
+      setOwnProperty(frame.target, key, item);
     }
   }
   return result;
+}
+
+const ARRAY_PAD_SIZES = [2, 3, 4, 8, 16, 32, 64, 128] as const;
+
+function paddedArray(elements: readonly unknown[], length: number): unknown[] {
+  return Array.from({ length }, (_, index) => elements[index % elements.length]);
+}
+
+/** The elements as given, then repetitions of them in growing sizes so that array `min` limits can be met. */
+function arrayCandidates(elements: readonly unknown[]): unknown[][] {
+  if (elements.length === 0) return [[]];
+  return [[...elements], ...ARRAY_PAD_SIZES.filter(size => size > elements.length).map(size => paddedArray(elements, size))];
 }
 
 /** Stand-ins to try, in order, for a sentinel that the schema rejects. */
 function placeholdersFor(sentinel: WriteTransform): readonly unknown[] {
   switch (sentinel.__odmFieldValue) {
     case 'increment':
-      return [sentinel.operand, 0];
+      // A non-finite operand is never storable, so it gets no stand-in.
+      return Number.isFinite(sentinel.operand) ? [sentinel.operand, 1, 0] : [];
     case 'arrayUnion':
     case 'arrayRemove':
-      return [copyForValidation(sentinel.elements)];
+      return arrayCandidates(sentinel.elements).map(candidate => copyForValidation(candidate));
     case 'serverTimestamp': {
       const now = Date.now();
       const timestamp = {
@@ -198,10 +226,14 @@ function isAtOrBelow({ path: issuePath }: StandardSchemaV1.Issue, path: Sentinel
   });
 }
 
-function restoreSentinels(output: unknown, sentinels: readonly Sentinel[]): DocumentData {
-  return applySchemaOutput(sentinels.reduce<unknown>(
+function restoreSentinels(
+  output: unknown,
+  sentinels: readonly Sentinel[],
+  coerce: (value: unknown) => unknown = applySchemaOutput,
+): any {
+  return coerce(sentinels.reduce<unknown>(
     (current, { path, value }) => restoreSentinel(current, path, value),
-    applySchemaOutput(output),
+    coerce(output),
   ));
 }
 
@@ -222,16 +254,18 @@ function containsSentinel(value: unknown): boolean {
   return false;
 }
 
-function validateWrite(schema: StandardSchemaV1, data: DocumentData): DocumentData {
+function validateWrite(schema: StandardSchemaV1, data: DocumentData): DocumentData;
+function validateWrite(schema: StandardSchemaV1, data: unknown, coerce: (value: unknown) => unknown): unknown;
+function validateWrite(schema: StandardSchemaV1, data: unknown, coerce: (value: unknown) => unknown = applySchemaOutput): any {
   if (!containsSentinel(data)) {
     const result = safeValidateSchema(schema, data);
     if (!result.success) throw new SchemaValidationError(result.issues);
-    return applySchemaOutput(result.value);
+    return coerce(result.value);
   }
 
   const sentinels: Sentinel[] = [];
   const result = safeValidateSchema(schema, copyForValidation(data, sentinels));
-  if (result.success) return restoreSentinels(result.value, sentinels);
+  if (result.success) return restoreSentinels(result.value, sentinels, coerce);
 
   const nonSentinelIssues = result.issues.filter(issue => !sentinels.some(({ path }) => isAtOrBelow(issue, path)));
   if (nonSentinelIssues.length > 0 || sentinels.length === 0) {
@@ -254,9 +288,112 @@ function validateWrite(schema: StandardSchemaV1, data: DocumentData): DocumentDa
     }
     if (!advanced) throw new SchemaValidationError(issues);
     const retry = safeValidateSchema(schema, copyForValidation(data, undefined, replacements));
-    if (retry.success) return restoreSentinels(retry.value, sentinels);
+    if (retry.success) return restoreSentinels(retry.value, sentinels, coerce);
     issues = retry.issues;
   }
+}
+
+const identity = (value: unknown): unknown => value;
+
+function splitPath(path: string): string[] {
+  return path.split('.');
+}
+
+function segmentsMatch(pattern: readonly string[], path: readonly string[]): boolean {
+  // An empty segment is never a field name, so `*` does not match it.
+  return path.every((segment, index) => pattern[index] === segment || (pattern[index] === '*' && segment !== ''));
+}
+
+function prefixIssues(issues: readonly StandardSchemaV1.Issue[], path: readonly string[]): StandardSchemaV1.Issue[] {
+  return issues.map(issue => ({ ...issue, path: [...path, ...(issue.path ?? [])] }));
+}
+
+function isValueObject(value: unknown): value is DocumentData {
+  return isPlainObject(value) && !isFieldValueSentinel(value) && !isTimestampLike(value);
+}
+
+function acceptsAny(schema: StandardSchemaV1, candidates: readonly unknown[]): StandardSchemaV1.Issue[] | undefined {
+  let firstIssues: readonly StandardSchemaV1.Issue[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const result = safeValidateSchema(schema, candidates[i]);
+    if (result.success) return undefined;
+    if (i === 0) firstIssues = result.issues;
+  }
+  return [...firstIssues];
+}
+
+const isRootIssue = (issue: StandardSchemaV1.Issue): boolean => issue.path === undefined || issue.path.length === 0;
+
+// Library-neutral: zod says "Too small: expected array to have >=3 items", valibot "Invalid length: Expected >=3 ...".
+const LENGTH_ISSUE = /too (?:small|big)|invalid length|at least|at most|[<>]=|\bitems?\b|\belements?\b/i;
+const TYPE_ISSUE = /received array|invalid type|invalid input/i;
+
+function isLengthIssue(issue: StandardSchemaV1.Issue): boolean {
+  return isRootIssue(issue) && LENGTH_ISSUE.test(issue.message) && !TYPE_ISSUE.test(issue.message);
+}
+
+function arrayIssues(
+  schema: StandardSchemaV1,
+  sentinel: Extract<FieldValueSentinel, { readonly __odmFieldValue: 'arrayUnion' | 'arrayRemove' }>,
+): StandardSchemaV1.Issue[] | undefined {
+  const { elements } = sentinel;
+  if (elements.length === 0) {
+    // An empty change is valid whenever the schema accepts arrays at all; only length limits may object.
+    const result = safeValidateSchema(schema, []);
+    if (result.success || result.issues.every(isLengthIssue)) return undefined;
+    return [...result.issues];
+  }
+  // Array-level limits concern the stored array, not the elements being added or removed.
+  const issues = acceptsAny(schema, arrayCandidates(elements));
+  if (issues === undefined) return undefined;
+  if (sentinel.__odmFieldValue === 'arrayRemove' && issues.every(isRootIssue)) {
+    // Removing cannot exceed a maximum length, so check each element on its own.
+    const eachValid = elements.every(element =>
+      acceptsAny(schema, arrayCandidates([element])) === undefined);
+    if (eachValid) return undefined;
+  }
+  return issues;
+}
+
+/** Returns the issues that make `sentinel` invalid for `schema`, or `undefined` when it is acceptable. */
+function sentinelIssues(schema: StandardSchemaV1, sentinel: FieldValueSentinel): StandardSchemaV1.Issue[] | undefined {
+  switch (sentinel.__odmFieldValue) {
+    case 'deleteField':
+      return undefined;
+    case 'increment':
+      if (!Number.isFinite(sentinel.operand)) return [{ message: 'increment() operand must be a finite number' }];
+      return acceptsAny(schema, placeholdersFor(sentinel));
+    case 'serverTimestamp':
+      return acceptsAny(schema, placeholdersFor(sentinel));
+    case 'arrayUnion':
+    case 'arrayRemove':
+      return arrayIssues(schema, sentinel);
+  }
+}
+
+function deletedPaths(value: unknown, prefix: SentinelPath = []): SentinelPath[] {
+  if (isFieldValueSentinel(value)) return value.__odmFieldValue === 'deleteField' ? [prefix] : [];
+  if (!isPlainObject(value) || isTimestampLike(value)) return [];
+  return Object.entries(value).flatMap(([key, entry]) => deletedPaths(entry, [...prefix, key]));
+}
+
+function readPath(data: unknown, path: readonly string[]): { exists: boolean; value?: unknown } {
+  let current = data;
+  for (const key of path) {
+    if (!isPlainObject(current) || !Object.hasOwn(current, key)) return { exists: false };
+    current = current[key];
+  }
+  return { exists: true, value: current };
+}
+
+function writePath(data: DocumentData, path: readonly string[], value: unknown): DocumentData {
+  const [key, ...rest] = path;
+  if (key === undefined) return data;
+  const next = rest.length === 0 ? value : writePath(data[key] as DocumentData, rest, value);
+  if (data[key] === next) return data;
+  const copy = { ...data };
+  setOwnProperty(copy, key, next);
+  return copy;
 }
 
 export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
@@ -267,6 +404,8 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   readonly updatedAtField: string;
   private readonly archivedAtField: string;
   private readonly timestampsEnabled: boolean;
+  private readonly fieldSchemaEntries: readonly (readonly [string, readonly string[], StandardSchemaV1])[];
+  private readonly wildcardCounts: ReadonlyMap<readonly string[], number>;
 
   get autoTimestamps(): boolean {
     return this.timestampsEnabled;
@@ -290,6 +429,8 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
         }
       }
     }
+    this.fieldSchemaEntries = Object.entries(options.fieldSchemas ?? {}).map(([path, schema]) => [path, splitPath(path), schema]);
+    this.wildcardCounts = new Map(this.fieldSchemaEntries.map(([, segments]) => [segments, segments.filter(segment => segment === '*').length]));
     this.excludedSet = excludedSet;
     this.hasNestedExclusions = hasNestedExclusions;
     this.nestedPrefixes = nestedPrefixes;
@@ -338,15 +479,22 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     };
   }
 
-  toFirestoreSet(data: DocumentData, context: WriteContext, options?: { merge?: boolean }): DocumentData {
+  toFirestoreSet(
+    data: DocumentData,
+    context: WriteContext,
+    options?: { merge?: boolean | undefined; mergeFields?: readonly string[] | undefined },
+  ): DocumentData {
     const filtered = this.applyWriteFilters(data, context);
     const input = this.stripUpdateFields(filtered);
-    return { ...(options?.merge ? input : this.stripUpdateFields(this.validateWrite(input))), ...this.updatedAt() };
+    if (options?.merge === true || options?.mergeFields !== undefined) {
+      return { ...this.validateTouched(input, 'merge', options.mergeFields), ...this.updatedAt() };
+    }
+    return { ...this.stripUpdateFields(this.validateWrite(input)), ...this.updatedAt() };
   }
 
   toFirestoreUpdate(data: DocumentData, context: WriteContext): DocumentData {
     const filtered = this.applyWriteFilters(data, context);
-    return { ...this.stripUpdateFields(filtered), ...this.updatedAt() };
+    return { ...this.validateTouched(this.stripUpdateFields(filtered), 'update'), ...this.updatedAt() };
   }
 
   toFirestoreArchive(data: DocumentData, _context: WriteContext): DocumentData {
@@ -419,6 +567,126 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     return schema && this.options.validateOnWrite !== false ? validateWrite(schema, data) : data;
   }
 
+  private findFieldSchema(path: readonly string[]): StandardSchemaV1 | undefined {
+    let best: StandardSchemaV1 | undefined;
+    let bestWildcards = Infinity;
+    let bestFirstWildcard = -1;
+    for (const [, segments, schema] of this.fieldSchemaEntries) {
+      if (segments.length !== path.length || !segmentsMatch(segments, path)) continue;
+      const wildcards = this.wildcardCounts.get(segments) ?? 0;
+      // Fewer wildcards win; on a tie, the pattern whose first wildcard comes later has more leading literals.
+      const first = segments.indexOf('*') === -1 ? Infinity : segments.indexOf('*');
+      if (wildcards < bestWildcards || (wildcards === bestWildcards && first > bestFirstWildcard)) {
+        best = schema;
+        bestWildcards = wildcards;
+        bestFirstWildcard = first;
+      }
+    }
+    return best;
+  }
+
+  private hasChildFieldSchema(path: readonly string[]): boolean {
+    return this.fieldSchemaEntries.some(([, segments]) => segments.length > path.length && segmentsMatch(segments, path));
+  }
+
+  /**
+   * Validates only the paths a partial write touches against `fieldSchemas`. Sentinels are kept as given,
+   * validated values replace the input, and unmatched paths follow `unknownUpdatePath`.
+   */
+  private validateTouched(data: DocumentData, mode: 'update' | 'merge', mergeFields?: readonly string[]): DocumentData {
+    if (this.options.fieldSchemas === undefined || this.options.validateOnWrite === false) return data;
+    // A masked path was requested explicitly, so it is reported when unknown but never silently dropped.
+    const unknownMode = mergeFields !== undefined && this.options.unknownUpdatePath === 'strip'
+      ? 'allow'
+      : this.options.unknownUpdatePath ?? 'allow';
+    const unknown: string[] = [];
+
+    const visit = (value: unknown, path: readonly string[], unknownOverride?: 'allow'): unknown => {
+      const mode_ = unknownOverride ?? unknownMode;
+      const schema = this.findFieldSchema(path);
+      if (isFieldValueSentinel(value)) {
+        if (schema === undefined) return this.unknownPath(path, value, mode_, unknown);
+        const issues = sentinelIssues(schema, value);
+        if (issues !== undefined) throw new SchemaValidationError(prefixIssues(issues, path));
+        return value;
+      }
+      if (isValueObject(value)) {
+        const hasChildren = this.hasChildFieldSchema(path);
+        // An empty map has no touched children, so it is validated as a whole or treated as an unknown path.
+        const recurse = hasChildren && Object.keys(value).length > 0 &&
+          (mode === 'merge' || schema === undefined);
+        if (recurse) return visitEntries(value, path, unknownOverride);
+        if (schema === undefined) return this.unknownPath(path, value, mode_, unknown);
+      } else if (schema === undefined) {
+        return this.unknownPath(path, value, mode_, unknown);
+      }
+      try {
+        return validateWrite(schema!, value, identity);
+      } catch (error) {
+        if (error instanceof SchemaValidationError) {
+          // Deleted keys are absent from the validated copy, so their missing-field issues do not count.
+          const deleted = isValueObject(value) ? deletedPaths(value) : [];
+          if (deleted.length > 0 && error.issues.every(issue => deleted.some(deletedPath => isAtOrBelow(issue, deletedPath)))) {
+            // Still validate/transform the surviving siblings when child schemas exist.
+            return this.hasChildFieldSchema(path) && Object.keys(value as object).length > 0
+              ? visitEntries(value as DocumentData, path, 'allow')
+              : value;
+          }
+          throw new SchemaValidationError(prefixIssues(error.issues, path), error.schemaName);
+        }
+        throw error;
+      }
+    };
+
+    const visitEntries = (entries: DocumentData, prefix: readonly string[], unknownOverride?: 'allow'): DocumentData => {
+      const result: DocumentData = {};
+      let stripped = false;
+      for (const [key, value] of Object.entries(entries)) {
+        // Only `update()` treats a top-level dotted key as a field path; `set()` field names are literal.
+        const output = visit(value, [...prefix, ...(prefix.length === 0 && mode === 'update' ? splitPath(key) : [key])], unknownOverride);
+        if (output === OMIT) {
+          stripped = true;
+          continue;
+        }
+        setOwnProperty(result, key, output);
+      }
+      // Writing {} would overwrite the stored map, so drop a parent that stripping emptied.
+      if (stripped && Object.keys(result).length === 0 && prefix.length > 0) return OMIT as unknown as DocumentData;
+      return result;
+    };
+
+    let output: DocumentData;
+    if (mergeFields === undefined) {
+      output = visitEntries(data, []);
+    } else {
+      // Firestore ignores unmasked keys, so only the masked paths are validated.
+      output = data;
+      const unique = [...new Set(mergeFields)];
+      for (const field of unique) {
+        // A descendant of another masked path is validated with that ancestor.
+        if (unique.some(other => other !== field && field.startsWith(`${other}.`))) continue;
+        const path = splitPath(field);
+        const found = readPath(output, path);
+        if (!found.exists) continue;
+        const validated = visit(found.value, path);
+        output = writePath(output, path, validated === OMIT ? found.value : validated);
+      }
+    }
+    if (unknown.length > 0) {
+      throw new SchemaValidationError(unknown.map(path => ({
+        message: `Unknown update path: ${path}`,
+        path: splitPath(path),
+      })));
+    }
+    return output;
+  }
+
+  private unknownPath(path: readonly string[], value: unknown, mode: UnknownUpdatePathMode, unknown: string[]): unknown {
+    if (mode === 'strip') return OMIT;
+    if (mode === 'error') unknown.push(path.join('.'));
+    return value;
+  }
+
   private isExcludedPath(path: string): boolean {
     if (this.excludedSet.has(path)) return true;
     let dot = path.indexOf('.');
@@ -440,13 +708,13 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
             result = {};
             for (let j = 0; j < i; j++) {
               const prevKey = keys[j]!;
-              result[prevKey] = data[prevKey];
+              setOwnProperty(result, prevKey, data[prevKey]);
             }
           }
           continue;
         }
         if (result !== undefined) {
-          result[key] = data[key];
+          setOwnProperty(result, key, data[key]);
         }
       }
       return result ?? data;
@@ -461,13 +729,13 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
       const value = data[key];
       // Sentinels and timestamps can be plain objects, but they are values rather than maps.
       if (!isPlainObject(value) || isFieldValueSentinel(value) || isTimestampLike(value) || !this.nestedPrefixes.has(path)) {
-        result[key] = value;
+        setOwnProperty(result, key, value);
         continue;
       }
       const nested = this.stripUpdateFields(value, `${path}.`);
       // Writing {} would overwrite the stored map, so drop a parent that stripping emptied.
       if (Object.keys(value).length > 0 && Object.keys(nested).length === 0) continue;
-      result[key] = nested;
+      setOwnProperty(result, key, nested);
     }
     return result;
   }

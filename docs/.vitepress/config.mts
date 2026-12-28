@@ -104,7 +104,7 @@ export default withMermaid(
           'Type-safe Firestore ODM with Standard Schema v1, converter pipelines, and Admin/Web/Memory adapters.',
         themeConfig: {
           nav: [
-            { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|recipes|comparison)' },
+            { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|comparison)' },
             {
               text: 'Production Manuals',
               link: '/schemas-and-migrations',
@@ -163,7 +163,7 @@ export default withMermaid(
           'Standard Schema v1, 컨버터 파이프라인, Admin/Web/Memory 어댑터를 지원하는 타입 안전 Firestore ODM.',
         themeConfig: {
           nav: [
-            { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|recipes|comparison)' },
+            { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|comparison)' },
             {
               text: '프로덕션 매뉴얼',
               link: '/ko/schemas-and-migrations',

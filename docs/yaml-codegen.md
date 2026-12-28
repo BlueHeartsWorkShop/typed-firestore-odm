@@ -345,6 +345,34 @@ fields:
       type: string
 ```
 
+### `validateOnUpdate`
+
+Opt in to touched-path validation for `update()` and merge `set()`. The generator emits `fieldSchemas` (Zod or Valibot, matching `--lib`) for the model.
+
+```yaml
+users:
+  validateOnUpdate: strict      # true | 'strict'
+  fields:
+    email: string.email
+    profile:
+      visits: { type: int, min: 0 }
+      draft: { type: string, validateOnUpdate: false }   # opt out
+    scores: record<number>
+```
+
+| Level | Value | Effect |
+| --- | --- | --- |
+| Model | `true` | Emits `fieldSchemas` for every validated field path. |
+| Model | `'strict'` | Same, plus `unknownUpdatePath: 'error'`: updates touching a path with no entry throw `SchemaValidationError`. |
+| Field | `false` | Excludes that field and its subtree from `fieldSchemas` (like `immutable` / `ignoreOnUpdate` fields, which are excluded automatically). Under `'strict'`, that path is then rejected as unknown, so also opt it out of updates in your code. |
+| Field | `true` | Re-includes a field under a model that does not set `validateOnUpdate`. |
+
+Notes:
+
+- Nested objects emit dot paths (`profile.visits`); record fields emit wildcard paths (`scores.*`); discriminated unions are kept whole.
+- Subcollections are separate models: each subcollection's own `validateOnUpdate` is emitted for its generated model.
+- The generated model gets `unknownUpdatePath: 'error'` only for `'strict'`; with `true` the default (`'allow'`) applies.
+
 ### Subcollections
 
 `subcollections` declares models stored under each parent document. Each subcollection accepts the full model syntax:

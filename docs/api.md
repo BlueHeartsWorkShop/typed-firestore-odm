@@ -694,8 +694,8 @@ const pipeline: ConverterPipeline; // default options, no schemas
 | `fromFirestoreGet` | — | — | `get ?? base` (if enabled) | Injects `id` (`injectId !== false`), runs `readFilters` |
 | `toFirestoreCreate` | `id` only (`injectId !== false`) | `createdAt`, `updatedAt` | `create ?? set ?? base` (if enabled) | Runs `writeFilters` after `id` strip and before validation; adds `parentalId` if nested & absent |
 | `toFirestoreSet` (`merge: false`) | Before & after validate | `updatedAt` | `set ?? base` (if enabled) | Runs `writeFilters` before `stripUpdateFields`; does **not** add `createdAt` |
-| `toFirestoreSet` (`merge: true`) | Yes | `updatedAt` | — | Runs `writeFilters` before `stripUpdateFields`; skips schema validation |
-| `toFirestoreUpdate` | Yes | `updatedAt` | — | Runs `writeFilters` before `stripUpdateFields`; zero-copy fast path when no nested exclusions |
+| `toFirestoreSet` (`merge: true`) | Yes | `updatedAt` | `fieldSchemas` (if set) | Runs `writeFilters` before `stripUpdateFields`; skips schema validation |
+| `toFirestoreUpdate` | Yes | `updatedAt` | `fieldSchemas` (if set) | Runs `writeFilters` before `stripUpdateFields`; zero-copy fast path when no nested exclusions |
 | `toFirestoreArchive` | `id` only (`injectId !== false`) | `archivedAt`, `updatedAt` | — | Preserves remaining fields verbatim |
 | `toFirestoreRestore` | `id` (`injectId !== false`), `archivedAtField` | `updatedAt` | — | Preserves remaining fields (incl. `createdAt`) |
 
@@ -718,6 +718,22 @@ const pipeline: ConverterPipeline; // default options, no schemas
 Types: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `WriteFilter`, `ConverterPipelineOptions`, `FieldTransform`, `LifecycleHooks`, `TimestampOptions`. See [Converters](./converters.md).
 
 ---
+
+#### Partial update validation options
+
+```ts
+type UnknownUpdatePathMode = 'allow' | 'strip' | 'error';
+
+interface ConverterPipelineOptions {
+  // ...existing options
+  fieldSchemas?: Readonly<Record<string, StandardSchema>>; // dot paths; `*` matches any record key
+  unknownUpdatePath?: UnknownUpdatePathMode;               // default 'allow'; needs fieldSchemas
+}
+```
+
+- `fieldSchemas` opts `update()` and merge `set()` into touched-path validation (also accepted by `defineModel`, merged across `extend`). Sentinels are kept and checked against the target schema; throws `SchemaValidationError`.
+- `UnknownUpdatePathMode`: `'allow'` passes unmatched touched paths through, `'strip'` drops them, `'error'` throws `Unknown update path: <path>`.
+- `validateOnWrite: false` disables it. See [Schemas & Migrations](./schemas-and-migrations.md).
 
 ### Standard Schema helpers
 
@@ -812,7 +828,7 @@ Other exported types: `AnyModel`, `ModelOptions`, `ModelShorthandOptions`, `Mode
 
 ```ts
 // import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';  // or from '@blueheartsworkshop/typed-firestore-odm'
-function createMemoryAdapter(): MemoryAdapter;
+function createMemoryAdapter(options?: MemoryAdapterOptions): MemoryAdapter;
 
 interface MemoryAdapter extends FirestoreAdapter {
   readonly kind: 'memory';
@@ -826,6 +842,23 @@ class MemoryTimestamp implements TimestampLike {
   toDate(): Date;
   toMillis(): number;
   isEqual(other: TimestampLike): boolean;
+}
+```
+
+#### `MemoryAdapterOptions` & `NonNumericIncrementInfo`
+
+```ts
+interface MemoryAdapterOptions {
+  // Called when increment() meets an existing non-numeric value. The write still follows Firestore
+  // semantics (operand replaces the value); not called for missing fields.
+  onNonNumericIncrement?: (info: NonNumericIncrementInfo) => void;
+}
+
+interface NonNumericIncrementInfo {
+  readonly path: string;     // document path
+  readonly field: string;    // dot path of the field
+  readonly previous: unknown; // stored non-numeric value
+  readonly operand: number;
 }
 ```
 
@@ -843,6 +876,15 @@ class MemoryTimestamp implements TimestampLike {
 | Non-finite numbers in `sum` / `average` | Ignored | Server aggregation rules |
 
 ---
+
+### Codegen types
+
+```ts
+// YAML `validateOnUpdate` (model level: true | 'strict'; field level: boolean)
+type ValidateOnUpdateSpec = boolean | 'strict';
+```
+
+`true` emits `fieldSchemas`; `'strict'` also emits `unknownUpdatePath: 'error'`. A field-level `false` opts that field out. See [YAML Codegen](./yaml-codegen.md).
 
 ### Adapter types
 

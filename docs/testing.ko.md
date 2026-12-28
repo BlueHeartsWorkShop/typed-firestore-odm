@@ -214,6 +214,35 @@ it('enforces read-before-write inside transactions', async () => {
 });
 ```
 
+### 회귀 테스트 레시피: 레거시 문서 + `increment()`
+
+Firestore는 숫자가 아닌 기존 값에 `increment()`를 쓰면 실패하는 대신 피연산자로 덮어씁니다. 레거시 형태를 시드하고 검증되지 않은 경로와 검증된 경로의 차이를 확인하세요.
+
+```ts
+import { createMemoryAdapter, increment, SchemaValidationError } from '@blueheartsworkshop/typed-firestore-odm';
+
+it('레거시 문자열 카운터의 조용한 초기화를 감지한다', async () => {
+  const resets: NonNumericIncrementInfo[] = [];
+  const adapter = createMemoryAdapter({ onNonNumericIncrement: info => resets.push(info) });
+  const users = User.collection(adapter);
+
+  // 스키마가 거부할 원시 레거시 데이터를 시드합니다.
+  await adapter.setDocument('users/ada', { profile: { visits: '42' } });
+
+  // 읽기: validate:false는 손상을 숨기고 validate:true는 드러냅니다.
+  await expect(users.doc('ada').get({ validate: false })).resolves.toMatchObject({ profile: { visits: '42' } });
+  await expect(users.doc('ada').get({ validate: true })).rejects.toBeInstanceOf(SchemaValidationError);
+
+  // fieldSchemas가 없으면 성공하며, Firestore 의미론에 따라 '42'가 1로 대체됩니다.
+  await users.doc('ada').update({ 'profile.visits': increment(1) });
+  expect(adapter.dump().get('users/ada')).toMatchObject({ profile: { visits: 1 } });
+  expect(resets).toEqual([{ path: 'users/ada', field: 'profile.visits', previous: '42', operand: 1 }]);
+});
+```
+
+- `onNonNumericIncrement`는 `{ path, field, previous, operand }`를 받습니다. 쓰기는 여전히 Firestore 의미론(피연산자가 값을 대체)을 따르며 훅은 이를 드러낼 뿐입니다. 필드가 없을 때는 호출되지 않습니다.
+- `fieldSchemas: { 'profile.visits': z.number() }`가 있어도 저장된 값을 읽지 않으므로 같은 `update()`는 통과합니다(센티널이 숫자 필드에 유효). 테스트에서는 훅으로 레거시 데이터를 잡고, 마이그레이션 기간에는 읽기 측 검증을 켜 두세요.
+
 ### `MemoryAdapter` 쿼리 동작 세부사항
 
 단위 테스트 디버깅 시 `src/adapters/memory.ts`의 다음 구현을 참고한다.

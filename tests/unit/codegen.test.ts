@@ -704,3 +704,198 @@ describe('runCli --indexes', () => {
     expect(() => readFileSync(out)).toThrow();
   });
 });
+
+describe('YAML validateOnUpdate', () => {
+  const MODEL = (head: string) => [
+    'models:',
+    '  users:',
+    ...(head ? [`    ${head}`] : []),
+    '    fields:',
+    '      name: string',
+    '      secret: { type: string, validateOnUpdate: false }',
+    '      profile:',
+    '        type: object',
+    '        fields:',
+    '          visits: int',
+    '          note: { type: string, validateOnUpdate: false }',
+    '      scores: { type: record, value: int }',
+    '      tags: { type: record, value: { type: object, fields: { a: int } } }',
+    '      pay: { type: union, discriminator: k, variants: { x: { n: int } } }',
+  ].join('\n');
+
+  it.each(['zod', 'valibot'] as SchemaLibrary[])('model-level true with %s', schema => {
+    const code = generateFromYaml(MODEL('validateOnUpdate: true'), { schema });
+    const int = schema === 'zod' ? 'z.number().int()' : 'v.pipe(v.number(), v.integer())';
+    expect(code).toContain('fieldSchemas: {');
+    expect(code).toContain(`'profile.visits': ${int},`);
+    expect(code).toContain(`'scores.*': ${int},`);
+    expect(code).toContain("'tags.*':");
+    expect(code).toContain(`'tags.*.a': ${int},`);
+    expect(code).toMatch(/\n {2}pay: /);
+    expect(code).not.toContain("'pay.");
+    expect(code.slice(code.indexOf('fieldSchemas:'))).not.toMatch(/\n {2}secret:/);
+    expect(code).not.toContain("'profile.note'");
+    expect(code).not.toContain('unknownUpdatePath');
+  });
+
+  it('strict emits unknownUpdatePath, even with no fields', () => {
+    const code = generateFromYaml(MODEL('validateOnUpdate: strict'));
+    expect(code).toContain("unknownUpdatePath: 'error'");
+    expect(code).toContain('fieldSchemas: {');
+    expect(generateFromYaml('models:\n  m:\n    validateOnUpdate: strict\n    fields: {}'))
+      .toMatch(/fieldSchemas: \{\},\n\s+unknownUpdatePath: 'error'/);
+  });
+
+  it('field-level true without a model flag emits only opted-in paths', () => {
+    const yaml = [
+      'models:',
+      '  m:',
+      '    fields:',
+      '      a: string',
+      '      o: { type: object, fields: { x: { type: int, validateOnUpdate: true }, y: int } }',
+      '      r: { type: record, value: { type: int, validateOnUpdate: true } }',
+      '      s: { type: object, validateOnUpdate: true, fields: { p: int, q: { type: int, validateOnUpdate: false } } }',
+    ].join('\n');
+    const code = generateFromYaml(yaml);
+    expect(code).toContain("'o.x':");
+    expect(code).toContain("'r.*':");
+    expect(code).toContain("'s.p':");
+    expect(code).not.toContain("'o.y'");
+    expect(code).not.toContain("'s.q'");
+    expect(code).not.toContain('unknownUpdatePath');
+    expect(generateFromYaml('models:\n  m:\n    validateOnUpdate: false\n    fields: { a: string }'))
+      .not.toContain('fieldSchemas');
+  });
+
+  it('applies to subcollections', () => {
+    const yaml = [
+      'models:',
+      '  a:',
+      '    fields: { n: string }',
+      '    subcollections:',
+      '      b:',
+      '        validateOnUpdate: true',
+      '        fields: { m: int }',
+      '      c:',
+      '        validateOnUpdate: strict',
+      '        fields: { k: int }',
+    ].join('\n');
+    const config = parseModelsYaml(yaml);
+    expect(config.models.a!.subcollections!.b!.validateOnUpdate).toBe(true);
+    expect(config.models.a!.subcollections!.c!.validateOnUpdate).toBe('strict');
+    const code = generateFromYaml(yaml);
+    expect(code.match(/fieldSchemas: \{/g)).toHaveLength(2);
+    expect(code.match(/unknownUpdatePath: 'error'/g)).toHaveLength(1);
+  });
+
+  it('rejects invalid values', () => {
+    expect(errorOf('models:\n  m:\n    validateOnUpdate: loose\n    fields: {}').path).toBe('models.m.validateOnUpdate');
+    expect(errorOf('models:\n  m:\n    validateOnUpdate: 1\n    fields: {}').path).toBe('models.m.validateOnUpdate');
+    expect(errorOf('models:\n  m:\n    fields: { f: { type: int, validateOnUpdate: strict } }').path)
+      .toBe('models.m.fields.f.validateOnUpdate');
+    expect(errorOf(
+      'models:\n  m:\n    subcollections:\n      s:\n        validateOnUpdate: nope\n        fields: {}',
+    ).path).toBe('models.m.subcollections.s.validateOnUpdate');
+  });
+
+  it.each(['zod', 'valibot'] as SchemaLibrary[])('type-checks with %s', schema => {
+    const dir = mkdtempSync(join(root, 'tests/.codegen-'));
+    try {
+      const source = join(root, 'src');
+      const file = join(dir, `${schema}.gen.ts`);
+      writeFileSync(file, generateFromYaml(MODEL('validateOnUpdate: strict'), { schema, packageName: source })
+        .replaceAll(`'${source}/zod'`, `'${source}/zod/index'`)
+        .replaceAll(`'${source}'`, `'${source}/index'`));
+      const tsconfig = join(dir, 'tsconfig.json');
+      writeFileSync(tsconfig, JSON.stringify({
+        extends: join(root, 'tsconfig.json'), compilerOptions: { noEmit: true }, include: [], files: [file],
+      }));
+      try {
+        execFileSync(join(root, 'node_modules/.bin/tsc'), ['-p', tsconfig], { encoding: 'utf8' });
+      } catch (error) {
+        throw new Error((error as { stdout: string }).stdout);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+describe('YAML validateOnUpdate fieldSchemas pruning', () => {
+  const yaml = [
+    'models:',
+    '  users:',
+    '    validateOnUpdate: true',
+    '    fields:',
+    '      profile:',
+    '        type: object',
+    '        fields:',
+    '          handle: { type: string, immutable: true }',
+    '          ignored: { type: string, ignoreOnUpdate: true }',
+    '          raw: { type: string, validateOnUpdate: false }',
+    '          visits: { type: int, default: 0 }',
+    '          note: { type: string, optional: true }',
+    '      role: { type: string, default: "user" }',
+  ].join('\n');
+
+  it.each(['zod', 'valibot'] as SchemaLibrary[])('omits excluded children and defaults with %s', schema => {
+    const code = generateFromYaml(yaml, { schema });
+    const fieldSchemas = code.slice(code.indexOf('fieldSchemas:'), code.indexOf('}),\n', code.indexOf('fieldSchemas:')));
+    for (const key of ['handle', 'ignored', 'raw']) expect(fieldSchemas).not.toContain(key);
+    expect(fieldSchemas).toContain('visits');
+    expect(fieldSchemas).toContain('note');
+    expect(fieldSchemas).not.toMatch(/default\(|v\.optional\([^\n]*, (0|'user')\)/);
+    // The create schema keeps its defaults and required keys.
+    expect(code).toMatch(schema === 'zod' ? /usersSchema = z\.object[\s\S]*handle: z\.string\(\)/ : /usersSchema = v\.object[\s\S]*handle: v\.string\(\)/);
+    if (schema === 'zod') expect(code).toContain('.default(0)');
+  });
+
+  it('keeps defaults out of runtime updates and does not require excluded children', () => {
+    const code = generateFromYaml(yaml);
+    expect(code.slice(code.indexOf('fieldSchemas:'))).toMatch(/fieldSchemas: \{\n {4}profile: /);
+    expect(code).toMatch(/\n {4}role: z\.string\(\),\n {2}\},/);
+  });
+
+  it('emits defaulted fields without default/optional and rejects update undefined', () => {
+    const code = generateFromYaml([
+      'models:', '  c:', '    validateOnUpdate: true', '    fields:',
+      '      count: { type: int, default: 0 }',
+    ].join('\n'));
+    const fs = code.slice(code.indexOf('fieldSchemas:'));
+    expect(fs).toMatch(/count: z\.number\(\)\.int\(\),/);
+    expect(fs.slice(0, fs.indexOf('});'))).not.toMatch(/default\(|optional\(/);
+  });
+
+  it('prunes defaults and excluded fields from union variants', () => {
+    const code = generateFromYaml([
+      'models:', '  c:', '    validateOnUpdate: true', '    fields:',
+      '      shape:', '        type: union', '        discriminator: kind', '        variants:',
+      '          circle:', '            r: { type: int, default: 1 }', '            id: { type: string, immutable: true }',
+    ].join('\n'));
+    const fs = code.slice(code.indexOf('fieldSchemas:'));
+    expect(fs).toContain('r: z.number().int()');
+    expect(fs).not.toMatch(/default\(|id: z/);
+  });
+
+  it('prunes model-level immutableFields children from parent object schemas', () => {
+    const code = generateFromYaml([
+      'models:', '  c:', '    validateOnUpdate: true', '    immutableFields: [profile.handle]', '    fields:',
+      '      profile:', '        type: object', '        fields:',
+      '          handle: { type: string }', '          city: { type: string }',
+    ].join('\n'));
+    const fs = code.slice(code.indexOf('fieldSchemas:'));
+    expect(fs).toContain('city: z.string()');
+    expect(fs).not.toContain('handle: z');
+    expect(fs).not.toContain("'profile.handle': z");
+  });
+
+  it('emits a closing brace indented like subcollections', () => {
+    const code = generateFromYaml(yaml);
+    expect(code).toMatch(/\n {2}fieldSchemas: \{\n {4}[^\n]+\n(?: {4}[^\n]+\n)* {2}\},\n/);
+  });
+
+  it('parses CRLF-free source: parser module has no stray carriage returns', () => {
+    const source = readFileSync(fileURLToPath(new URL('../../src/codegen/parser.ts', import.meta.url)), 'utf8');
+    expect(source).not.toMatch(/\r(?!\n)/);
+  });
+});

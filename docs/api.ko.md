@@ -719,6 +719,22 @@ const pipeline: ConverterPipeline; // default options, no schemas
 
 ---
 
+#### 부분 업데이트 검증 옵션
+
+```ts
+type UnknownUpdatePathMode = 'allow' | 'strip' | 'error';
+
+interface ConverterPipelineOptions {
+  // ...기존 옵션
+  fieldSchemas?: Readonly<Record<string, StandardSchema>>; // 점 경로, `*`는 레코드의 임의 키
+  unknownUpdatePath?: UnknownUpdatePathMode;               // 기본 'allow', fieldSchemas 필요
+}
+```
+
+- `fieldSchemas`는 `update()`와 merge `set()`을 변경 경로 검증에 옵트인시킵니다(`defineModel`에서도 받으며 `extend` 시 병합). 센티널은 유지되고 대상 스키마와 대조되며 실패 시 `SchemaValidationError`가 발생합니다.
+- `UnknownUpdatePathMode`: `'allow'`는 일치하지 않는 변경 경로를 통과, `'strip'`은 제거, `'error'`는 `Unknown update path: <path>`를 던집니다.
+- `validateOnWrite: false`면 비활성화됩니다. [스키마 및 마이그레이션](./schemas-and-migrations.md)을 참고하세요.
+
 ### Standard Schema 헬퍼
 
 | Export | 동작 | 예외 |
@@ -812,7 +828,7 @@ const pipeline: ConverterPipeline; // default options, no schemas
 
 ```ts
 // import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';  // 또는 '@blueheartsworkshop/typed-firestore-odm'
-function createMemoryAdapter(): MemoryAdapter;
+function createMemoryAdapter(options?: MemoryAdapterOptions): MemoryAdapter;
 
 interface MemoryAdapter extends FirestoreAdapter {
   readonly kind: 'memory';
@@ -826,6 +842,23 @@ class MemoryTimestamp implements TimestampLike {
   toDate(): Date;
   toMillis(): number;
   isEqual(other: TimestampLike): boolean;
+}
+```
+
+#### `MemoryAdapterOptions` 및 `NonNumericIncrementInfo`
+
+```ts
+interface MemoryAdapterOptions {
+  // increment()가 숫자가 아닌 기존 값을 만났을 때 호출됩니다. 쓰기는 Firestore 의미론
+  // (피연산자가 값을 대체)을 그대로 따르며, 필드가 없을 때는 호출되지 않습니다.
+  onNonNumericIncrement?: (info: NonNumericIncrementInfo) => void;
+}
+
+interface NonNumericIncrementInfo {
+  readonly path: string;     // 문서 경로
+  readonly field: string;    // 필드의 점 경로
+  readonly previous: unknown; // 저장돼 있던 숫자가 아닌 값
+  readonly operand: number;
 }
 ```
 
@@ -843,6 +876,15 @@ class MemoryTimestamp implements TimestampLike {
 | `sum` / `average`의 비유한 수 | 무시 | 서버 집계 규칙 |
 
 ---
+
+### 코드젠 타입
+
+```ts
+// YAML `validateOnUpdate` (모델 수준: true | 'strict', 필드 수준: boolean)
+type ValidateOnUpdateSpec = boolean | 'strict';
+```
+
+`true`는 `fieldSchemas`를, `'strict'`는 `unknownUpdatePath: 'error'`까지 출력합니다. 필드 수준 `false`는 해당 필드를 제외합니다. [YAML 코드젠](./yaml-codegen.md)을 참고하세요.
 
 ### Adapter 타입
 

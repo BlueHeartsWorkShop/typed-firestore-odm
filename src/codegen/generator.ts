@@ -153,6 +153,51 @@ function pascalName(path: readonly string[]): string {
 
 const camelName = (pascal: string): string => pascal.charAt(0).toLowerCase() + pascal.slice(1);
 
+/** Dot-path entries for `fieldSchemas`; records use `*` and unions are kept whole. */
+function collectFieldSchemas(model: ModelSpec, excluded: ReadonlySet<string>): Array<[string, FieldSpec]> {
+  const out: Array<[string, FieldSpec]> = [];
+  const walk = (fields: Fields, prefix: string, active: boolean): void => {
+    for (const [key, spec] of Object.entries(fields)) {
+      const path = prefix === '' ? key : `${prefix}.${key}`;
+      if (spec.validateOnUpdate === false || excluded.has(path)) continue;
+      const on = active || spec.validateOnUpdate === true;
+      if (on) out.push([path, spec]);
+      if (spec.kind === 'object') walk(spec.fields, path, on);
+      else if (spec.kind === 'record') walk({ '*': spec.value }, path, on);
+    }
+  };
+  walk(model.fields, '', model.validateOnUpdate === true || model.validateOnUpdate === 'strict');
+  return out;
+}
+
+const excludedFromUpdate = (spec: FieldSpec): boolean =>
+  spec.immutable === true || spec.ignoreOnUpdate === true || spec.validateOnUpdate === false;
+
+/**
+ * Spec for a `fieldSchemas` entry: children that `update()` never validates (immutable, ignored or opted out)
+ * are removed, and defaults are dropped so that an `undefined` value cannot be rewritten into the default.
+ */
+function pruneForUpdate(spec: FieldSpec, path: string, excluded: ReadonlySet<string>): FieldSpec {
+  const pruned = (spec.default === undefined ? spec : { ...spec, default: undefined }) as FieldSpec;
+  const prune = (fields: Fields, prefix: string): Fields => Object.fromEntries(
+    Object.entries(fields)
+      .filter(([key, child]) => !excludedFromUpdate(child) && !excluded.has(`${prefix}.${key}`))
+      .map(([key, child]) => [key, pruneForUpdate(child, `${prefix}.${key}`, excluded)]),
+  );
+  switch (pruned.kind) {
+    case 'object': return { ...pruned, fields: prune(pruned.fields, path) };
+    case 'record': return { ...pruned, value: pruneForUpdate(pruned.value, `${path}.*`, excluded) };
+    case 'array': return { ...pruned, item: pruneForUpdate(pruned.item, `${path}.*`, excluded) };
+    case 'union': {
+      const variants = Object.fromEntries(
+        Object.entries(pruned.variants).map(([tag, fields]) => [tag, prune(fields, path)]),
+      );
+      return { ...pruned, variants };
+    }
+    default: return pruned;
+  }
+}
+
 function emitModel(model: ModelSpec, path: readonly string[], library: SchemaLibrary): string {
   const type = pascalName(path);
   const id = camelName(type);
@@ -166,6 +211,13 @@ function emitModel(model: ModelSpec, path: readonly string[], library: SchemaLib
     : `v.object({ id: v.string(), ...${id}Schema.entries })`;
   const schemas = model.injectId === false ? '' : `, get: ${getSchema}`;
   const options = [`name: ${quote(model.name)}`, `schemas: { base: ${id}Schema${schemas} }`];
+  const excludedPaths = new Set([...(model.immutableFields ?? []), ...(model.ignoreAttributesAtUpdate ?? [])]);
+  const fieldSchemas = collectFieldSchemas(model, excludedPaths);
+  if (fieldSchemas.length > 0 || model.validateOnUpdate === 'strict') {
+    const emit = library === 'zod' ? zodField : valibotField;
+    options.push(`fieldSchemas: ${block(fieldSchemas.map(([key, spec]) => `${propertyKey(key)}: ${emit(pruneForUpdate(spec, key, excludedPaths), '    ')}`), '  ')}`);
+  }
+  if (model.validateOnUpdate === 'strict') options.push("unknownUpdatePath: 'error'");
   for (const key of MODEL_OPTIONS) {
     if (model[key] !== undefined) options.push(`${key}: ${literal(model[key])}`);
   }

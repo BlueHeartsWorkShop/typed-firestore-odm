@@ -61,6 +61,31 @@ function setOwnValue(data: DocumentData, key: string, value: unknown): void {
   Object.defineProperty(data, key, { value, enumerable: true, writable: true, configurable: true });
 }
 
+export interface NonNumericIncrementInfo {
+  readonly path: string;
+  readonly field: string;
+  readonly previous: unknown;
+  readonly operand: number;
+}
+
+export interface MemoryAdapterOptions {
+  /**
+   * Called when `increment()` meets an existing non-numeric value. The write still follows Firestore
+   * semantics (the operand replaces the value); this only surfaces legacy data. Not called for missing fields.
+   */
+  readonly onNonNumericIncrement?: ((info: NonNumericIncrementInfo) => void) | undefined;
+}
+
+type IncrementDiagnostics = {
+  readonly path: string;
+  readonly field: string;
+  readonly notify: (info: NonNumericIncrementInfo) => void;
+};
+
+function childDiagnostics(diagnostics: IncrementDiagnostics | undefined, key: string): IncrementDiagnostics | undefined {
+  return diagnostics && { ...diagnostics, field: diagnostics.field === '' ? key : `${diagnostics.field}.${key}` };
+}
+
 const deleted = Symbol('deleted field');
 
 function setField(data: DocumentData, field: string, value: unknown): void {
@@ -83,12 +108,22 @@ function setField(data: DocumentData, field: string, value: unknown): void {
   else setOwnValue(parent, last, value);
 }
 
-function resolveValue(value: unknown, previous: unknown, now: MemoryTimestamp, merge = false): unknown {
+function resolveValue(
+  value: unknown,
+  previous: unknown,
+  now: MemoryTimestamp,
+  merge = false,
+  diagnostics?: IncrementDiagnostics,
+): unknown {
   if (isFieldValueSentinel(value)) {
     const array: readonly unknown[] = Array.isArray(previous) ? previous : [];
     switch (value.__odmFieldValue) {
       case 'serverTimestamp': return cloneValue(now);
-      case 'increment': return typeof previous === 'number' ? previous + value.operand : value.operand;
+      case 'increment':
+        if (previous !== undefined && typeof previous !== 'number') {
+          diagnostics?.notify({ path: diagnostics.path, field: diagnostics.field, previous: cloneValue(previous), operand: value.operand });
+        }
+        return typeof previous === 'number' ? previous + value.operand : value.operand;
       case 'arrayUnion': {
         const result = array.map(cloneValue);
         for (const element of value.elements) {
@@ -101,36 +136,57 @@ function resolveValue(value: unknown, previous: unknown, now: MemoryTimestamp, m
     }
   }
   if (!isPlainObject(value) || isTimestampLike(value)) return cloneValue(value);
-  return resolveMap(value, previous, now, merge);
+  return resolveMap(value, previous, now, merge, diagnostics);
 }
 
-function resolveMap(value: DocumentData, previous: unknown, now: MemoryTimestamp, merge = false): DocumentData {
+function resolveMap(
+  value: DocumentData,
+  previous: unknown,
+  now: MemoryTimestamp,
+  merge = false,
+  diagnostics?: IncrementDiagnostics,
+): DocumentData {
   const entries = Object.entries(value);
   const output = merge && entries.length > 0 && isPlainObject(previous) && !isTimestampLike(previous)
     ? cloneData(previous)
     : {};
   for (const [key, entry] of entries) {
-    const resolved = resolveValue(entry, ownValue(previous, key), now, merge);
+    const resolved = resolveValue(entry, ownValue(previous, key), now, merge, childDiagnostics(diagnostics, key));
     if (resolved === deleted) delete output[key];
     else setOwnValue(output, key, resolved);
   }
   return output;
 }
 
-function applyWrite(store: Store, write: Write, now: MemoryTimestamp): void {
+function applyWrite(
+  store: Store,
+  write: Write,
+  now: MemoryTimestamp,
+  report?: (info: NonNumericIncrementInfo) => void,
+): void {
   const { path } = write;
+  // Overlapping mergeFields can reach the same field twice; report it once per write.
+  const seen = new Set<string>();
+  const notify = report && ((info: NonNumericIncrementInfo): void => {
+    const key = `${info.path}\0${info.field}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    report(info);
+  });
+  const root = notify && { path, field: '', notify };
+  const at = (field: string) => root && { ...root, field };
   const previous = store.get(path);
   switch (write.type) {
     case 'create':
       if (previous !== undefined) throw new Error(`Document already exists: ${path}`);
-      store.set(path, resolveMap(write.data, undefined, now));
+      store.set(path, resolveMap(write.data, undefined, now, false, root));
       return;
     case 'set': {
       const fields = write.options?.mergeFields;
       if (fields === undefined) {
         const data = Object.keys(write.data).length === 0 && write.options?.merge && previous !== undefined
           ? previous
-          : resolveMap(write.data, previous, now, write.options?.merge);
+          : resolveMap(write.data, write.options?.merge === true ? previous : undefined, now, write.options?.merge, root);
         store.set(path, data);
         return;
       }
@@ -138,7 +194,7 @@ function applyWrite(store: Store, write: Write, now: MemoryTimestamp): void {
       for (const field of fields) {
         const value = getFieldByPath(write.data, field);
         if (value === undefined) throw new Error(`Missing merge field: ${field}`);
-        setField(merged, field, resolveValue(value, getFieldByPath(previous ?? {}, field), now));
+        setField(merged, field, resolveValue(value, getFieldByPath(previous ?? {}, field), now, false, at(field)));
       }
       store.set(path, merged);
       return;
@@ -147,7 +203,7 @@ function applyWrite(store: Store, write: Write, now: MemoryTimestamp): void {
       if (previous === undefined) throw new Error(`Document does not exist: ${path}`);
       const updated = cloneData(previous);
       for (const [field, value] of Object.entries(write.data)) {
-        setField(updated, field, resolveValue(value, getFieldByPath(previous, field), now));
+        setField(updated, field, resolveValue(value, getFieldByPath(previous, field), now, false, at(field)));
       }
       store.set(path, updated);
       return;
@@ -357,13 +413,17 @@ export interface MemoryAdapter extends FirestoreAdapter {
   dump(): Map<string, DocumentData>;
 }
 
-export function createMemoryAdapter(): MemoryAdapter {
+export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter {
+  const notify = options.onNonNumericIncrement;
   let store: Store = new Map();
   function commit(writes: readonly Write[]): void {
     const next = new Map(store);
     const now = MemoryTimestamp.now();
-    for (const write of writes) applyWrite(next, write, now);
+    const events: NonNumericIncrementInfo[] = [];
+    for (const write of writes) applyWrite(next, write, now, notify && (info => { events.push(info); }));
     store = next;
+    // Only a committed write may notify; a rolled-back batch or transaction never reaches this point.
+    if (notify) for (const info of events) notify(info);
   }
 
   return {

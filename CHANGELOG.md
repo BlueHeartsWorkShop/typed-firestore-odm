@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- Runtime touched-path partial update validation via `fieldSchemas` and `unknownUpdatePath` (`'allow' | 'strip' | 'error'`, `UnknownUpdatePathMode`) on `ModelOptions` and `ConverterPipelineOptions`, covering `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()`, and merge `set()` with `merge: true` or `mergeFields`. Includes single-segment wildcard matching (`'scores.*'`), `FieldValue` sentinel validation (`increment`, `deleteField`, `serverTimestamp`, `arrayUnion`, `arrayRemove`), and `Model.extend()` merging of `fieldSchemas`.
+- YAML `validateOnUpdate` (`boolean | 'strict'` at model/subcollection level, `boolean` at field level, `ValidateOnUpdateSpec`) in `@blueheartsworkshop/typed-firestore-odm/codegen`, emitting `fieldSchemas` (Zod and Valibot; prunes `immutable` / `ignoreOnUpdate` / `validateOnUpdate: false` children and `.default()` values) and `unknownUpdatePath: 'error'` for `'strict'`.
+- `MemoryAdapter` `onNonNumericIncrement` diagnostic callback (`MemoryAdapterOptions`, `NonNumericIncrementInfo`), fired after commit with cloned `previous` values whenever `increment()` overwrites a non-numeric existing field.
+
+### Fixed
+
+- Forward `mergeFields` through `writeData` to `toFirestoreSet` with deduplication and consistent handling of empty `mergeFields: []`.
+- Reject non-finite `increment(NaN | ±Infinity)` operands across sentinel validation and full-write placeholders.
+- Guard `__proto__` keys via `setOwnProperty` in `stripUpdateFields`, and prevent non-merge `MemoryAdapter.setDocument` from reading replaced document values on `increment()`.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
@@ -66,6 +80,7 @@ Initial clean-room release.
 - Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases/tag/v0.1.0

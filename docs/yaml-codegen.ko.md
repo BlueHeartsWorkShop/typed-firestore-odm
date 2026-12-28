@@ -345,6 +345,34 @@ fields:
       type: string
 ```
 
+### `validateOnUpdate`
+
+`update()`와 merge `set()`의 변경 경로 검증을 옵트인합니다. 생성기는 모델에 대해 `fieldSchemas`(`--lib`에 맞춰 Zod 또는 Valibot)를 출력합니다.
+
+```yaml
+users:
+  validateOnUpdate: strict      # true | 'strict'
+  fields:
+    email: string.email
+    profile:
+      visits: { type: int, min: 0 }
+      draft: { type: string, validateOnUpdate: false }   # 제외
+    scores: record<number>
+```
+
+| 수준 | 값 | 효과 |
+| --- | --- | --- |
+| 모델 | `true` | 검증 대상 모든 필드 경로의 `fieldSchemas`를 출력합니다. |
+| 모델 | `'strict'` | 위와 같고 `unknownUpdatePath: 'error'`도 출력합니다. 항목이 없는 경로를 건드리는 업데이트는 `SchemaValidationError`를 던집니다. |
+| 필드 | `false` | 해당 필드와 하위 전체를 `fieldSchemas`에서 제외합니다(`immutable` / `ignoreOnUpdate` 필드는 자동 제외). `'strict'`에서는 그 경로가 알 수 없는 경로로 거부됩니다. |
+| 필드 | `true` | 모델에 `validateOnUpdate`가 없을 때 해당 필드만 포함합니다. |
+
+참고:
+
+- 중첩 객체는 점 경로(`profile.visits`), 레코드 필드는 와일드카드 경로(`scores.*`)로 출력되며 판별 유니온은 통째로 유지됩니다.
+- 서브컬렉션은 별도 모델이므로 각 서브컬렉션의 `validateOnUpdate`가 해당 생성 모델에 출력됩니다.
+- `unknownUpdatePath: 'error'`는 `'strict'`일 때만 출력되며, `true`에서는 기본값(`'allow'`)이 적용됩니다.
+
 ### 서브컬렉션
 
 `subcollections`는 각 부모 문서 아래에 저장되는 모델을 선언합니다. 각 서브컬렉션은 전체 모델 문법을 그대로 받습니다.

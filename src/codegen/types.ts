@@ -10,6 +10,8 @@ interface FieldModifiers {
   readonly immutable?: boolean;
   /** Collected into the model's `ignoreAttributesAtUpdate`. */
   readonly ignoreOnUpdate?: boolean;
+  /** Opts this field (and its subtree) in or out of partial-update validation via `fieldSchemas`. */
+  readonly validateOnUpdate?: boolean;
 }
 
 interface Bounds {
@@ -77,6 +79,9 @@ export type TimestampsSpec =
       readonly archivedAtField?: string;
     };
 
+/** `true` validates touched paths on update; `'strict'` also rejects unknown update paths. */
+export type ValidateOnUpdateSpec = boolean | 'strict';
+
 export interface ModelSpec {
   /** Firestore collection ID. Defaults to the model's key in YAML. */
   readonly name: string;
@@ -88,6 +93,7 @@ export interface ModelSpec {
   readonly parentalIdField?: string | false;
   readonly validateOnGet?: boolean;
   readonly validateOnWrite?: boolean;
+  readonly validateOnUpdate?: ValidateOnUpdateSpec;
   readonly timestamps?: TimestampsSpec;
   readonly subcollections?: Readonly<Record<string, ModelSpec>>;
   readonly indexes?: readonly IndexSpec[];

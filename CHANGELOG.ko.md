@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+### 추가
+
+- `ModelOptions`와 `ConverterPipelineOptions`에 `fieldSchemas`, `unknownUpdatePath`(`'allow' | 'strip' | 'error'`, `UnknownUpdatePathMode`)를 통한 런타임 touched-path 부분 업데이트 검증 추가 (`update()`, `bulkUpdate()`, `tx.update()`, `batch.update()`, `merge: true` 또는 `mergeFields`를 사용하는 merge `set()` 적용). 단일 세그먼트 와일드카드 매칭(`'scores.*'`), `FieldValue` 센티널 검증(`increment`, `deleteField`, `serverTimestamp`, `arrayUnion`, `arrayRemove`), `Model.extend()`의 `fieldSchemas` 병합 포함.
+- `@blueheartsworkshop/typed-firestore-odm/codegen`에 YAML `validateOnUpdate`(모델/서브컬렉션 수준 `boolean | 'strict'`, 필드 수준 `boolean`, `ValidateOnUpdateSpec`) 추가: `fieldSchemas`를 생성하며(Zod·Valibot 지원, `immutable` / `ignoreOnUpdate` / `validateOnUpdate: false` 하위 필드와 `.default()` 값 제외), `'strict'`는 `unknownUpdatePath: 'error'`를 생성.
+- `MemoryAdapter`에 `onNonNumericIncrement` 진단 콜백(`MemoryAdapterOptions`, `NonNumericIncrementInfo`) 추가: `increment()`가 숫자가 아닌 기존 필드를 덮어쓸 때마다 커밋 후 복제된 `previous` 값과 함께 호출.
+
+### 수정
+
+- `mergeFields`를 `writeData`에서 `toFirestoreSet`으로 전달하고, 중복 제거 및 빈 `mergeFields: []` 처리를 일관되게 수정.
+- 센티널 검증과 전체 쓰기 플레이스홀더 전반에서 유한하지 않은 `increment(NaN | ±Infinity)` 피연산자를 거부하도록 수정.
+- `stripUpdateFields`에서 `setOwnProperty`로 `__proto__` 키를 방어하고, merge가 아닌 `MemoryAdapter.setDocument`가 `increment()` 시 교체된 문서 값을 읽지 않도록 수정.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
@@ -66,6 +80,7 @@
 - Zod 헬퍼(`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases/tag/v0.1.0

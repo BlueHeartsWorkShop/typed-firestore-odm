@@ -74,7 +74,8 @@ export function writeData(
   switch (mode) {
     case 'create': return model.pipeline.toFirestoreCreate(input, context);
     case 'set': return model.pipeline.toFirestoreSet(input, context, {
-      merge: options?.merge === true || options?.mergeFields !== undefined,
+      merge: options?.merge,
+      mergeFields: options?.mergeFields,
     });
     case 'update': return model.pipeline.toFirestoreUpdate(input, context);
     case 'archive': return model.pipeline.toFirestoreArchive(input, context);

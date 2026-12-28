@@ -119,7 +119,7 @@ Web SDK에는 네이티브 `create`가 없으므로, 웹 어댑터는 `create()`
 
 ### 쓰기 동작
 
-- `create()`와 `set()`은 `set` 스키마(없으면 `base`)로 검증합니다. `update()`와 `set(data, { merge: true })`는 부분 데이터를 쓰며 스키마 검증을 **하지 않습니다**.
+- `create()`와 `set()`은 `set` 스키마(없으면 `base`)로 검증합니다. `update()`와 `set(data, { merge: true })`는 부분 데이터를 쓰며 기본적으로 스키마 검증을 **하지 않습니다**. `fieldSchemas`(및 `unknownUpdatePath`) 또는 코드젠의 YAML `validateOnUpdate`로 변경 경로 검증을 옵트인할 수 있습니다. 자세한 내용은 [스키마 및 마이그레이션](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/schemas-and-migrations.ko.md)을 참고하세요.
 - `createdAt` / `updatedAt`은 자동으로 추가됩니다. `timestamps: false`로 끌 수 있습니다.
 - merge 없는 `set()`은 문서를 덮어쓰며 `createdAt`을 유지하지 않습니다. 유지하려면 `update()`나 merge를 사용하세요.
 

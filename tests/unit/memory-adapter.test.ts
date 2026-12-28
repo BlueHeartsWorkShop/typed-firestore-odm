@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod/v4';
 import {
-  arrayRemove, arrayUnion, createMemoryAdapter, deleteField, increment, MemoryTimestamp, serverTimestamp,
+  arrayRemove, arrayUnion, createMemoryAdapter, defineModel, deleteField, increment, MemoryTimestamp,
+  SchemaValidationError, serverTimestamp,
 } from '../../src/index';
 
 describe('memory adapter', () => {
@@ -68,5 +70,103 @@ describe('memory adapter', () => {
     });
     await Promise.all([incrementCount(), incrementCount()]);
     expect((await adapter.getDocument(path)).data()?.count).toBe(2);
+  });
+});
+
+describe('memory adapter legacy increment() diagnostics', () => {
+  const setup = () => {
+    const onNonNumericIncrement = vi.fn();
+    const adapter = createMemoryAdapter({ onNonNumericIncrement });
+    const model = defineModel({
+      name: 'legacy',
+      schema: z.object({ profile: z.object({ visits: z.number() }) }),
+      timestamps: false,
+    });
+    return { adapter, onNonNumericIncrement, doc: model.bind(adapter).collection.doc('a') };
+  };
+
+  it('overwrites a legacy string like Firestore and reports it', async () => {
+    const { adapter, onNonNumericIncrement, doc } = setup();
+    await adapter.setDocument('legacy/a', { profile: { visits: '42' } });
+    expect(await doc.get({ validate: false })).toMatchObject({ profile: { visits: '42' } });
+    await expect(doc.get()).rejects.toThrow(SchemaValidationError);
+
+    await adapter.updateDocument('legacy/a', { 'profile.visits': increment(1) });
+    expect((await adapter.getDocument('legacy/a')).data()).toEqual({ profile: { visits: 1 } });
+    expect(onNonNumericIncrement).toHaveBeenCalledTimes(1);
+    expect(onNonNumericIncrement).toHaveBeenCalledWith({
+      path: 'legacy/a', field: 'profile.visits', previous: '42', operand: 1,
+    });
+  });
+
+  it('reports null, object, boolean and nested merge values but not missing or numeric ones', async () => {
+    const { adapter, onNonNumericIncrement } = setup();
+    await adapter.setDocument('legacy/a', { a: null, b: { x: 1 }, c: true, n: 1, m: { deep: 'x' } });
+    await adapter.updateDocument('legacy/a', {
+      a: increment(1), b: increment(2), c: increment(3), n: increment(4), missing: increment(5),
+    });
+    expect(onNonNumericIncrement.mock.calls.map(([info]) => [info.field, info.previous, info.operand])).toEqual([
+      ['a', null, 1], ['b', { x: 1 }, 2], ['c', true, 3],
+    ]);
+    expect((await adapter.getDocument('legacy/a')).data()).toMatchObject({ a: 1, b: 2, c: 3, n: 5, missing: 5 });
+
+    onNonNumericIncrement.mockClear();
+    await adapter.setDocument('legacy/a', { m: { deep: increment(7) } }, { merge: true });
+    expect(onNonNumericIncrement).toHaveBeenCalledWith({ path: 'legacy/a', field: 'm.deep', previous: 'x', operand: 7 });
+  });
+
+  it('works without a callback', async () => {
+    const adapter = createMemoryAdapter();
+    await adapter.setDocument('legacy/a', { v: 'x' });
+    await adapter.updateDocument('legacy/a', { v: increment(1) });
+    expect((await adapter.getDocument('legacy/a')).data()).toEqual({ v: 1 });
+  });
+});
+
+describe('memory adapter onNonNumericIncrement audit regressions', () => {
+  it('does not report or reuse previous values for a full overwrite', async () => {
+    const onNonNumericIncrement = vi.fn();
+    const adapter = createMemoryAdapter({ onNonNumericIncrement });
+    await adapter.setDocument('d/a', { n: 'x', m: 5 });
+    await adapter.setDocument('d/a', { n: increment(1), m: increment(2) });
+    expect((await adapter.getDocument('d/a')).data()).toEqual({ n: 1, m: 2 });
+    expect(onNonNumericIncrement).not.toHaveBeenCalled();
+    await adapter.setDocument('d/a', { n: increment(1) }, { merge: true });
+    expect((await adapter.getDocument('d/a')).data()).toEqual({ n: 2, m: 2 });
+  });
+
+  it('notifies only after a successful commit', async () => {
+    const onNonNumericIncrement = vi.fn();
+    const adapter = createMemoryAdapter({ onNonNumericIncrement });
+    await adapter.setDocument('d/a', { n: 'x' });
+    const batch = adapter.createBatch();
+    batch.update('d/a', { n: increment(1) });
+    batch.update('d/missing', { n: 1 });
+    await expect(batch.commit()).rejects.toThrow();
+    expect(onNonNumericIncrement).not.toHaveBeenCalled();
+    expect((await adapter.getDocument('d/a')).data()).toEqual({ n: 'x' });
+    await adapter.runTransaction(async tx => { tx.update('d/a', { n: increment(1) }); });
+    expect(onNonNumericIncrement).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes a clone of the previous value', async () => {
+    let seen: { x: number } | undefined;
+    const adapter = createMemoryAdapter({
+      onNonNumericIncrement: info => { seen = info.previous as { x: number }; seen.x = 99; },
+    });
+    await adapter.setDocument('d/a', { n: { x: 1 } });
+    await adapter.updateDocument('d/a', { n: increment(1) });
+    expect(seen).toEqual({ x: 99 });
+    expect((await adapter.getDocument('d/a')).data()).toEqual({ n: 1 });
+    await adapter.setDocument('d/b', { n: { x: 1 } });
+    await adapter.updateDocument('d/b', { n: increment(1) });
+  });
+
+  it('deduplicates overlapping mergeFields notifications per write', async () => {
+    const onNonNumericIncrement = vi.fn();
+    const adapter = createMemoryAdapter({ onNonNumericIncrement });
+    await adapter.setDocument('d/a', { n: 'x' });
+    await adapter.setDocument('d/a', { n: increment(1) }, { mergeFields: ['n', 'n'] });
+    expect(onNonNumericIncrement).toHaveBeenCalledTimes(1);
   });
 });

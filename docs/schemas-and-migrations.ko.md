@@ -34,8 +34,8 @@ export interface SchemaSet<
 | `getRaw()`, `query().getRaw()`, `archive.get()`, `archive.getAll()` | 없음 | 검증 안 함 | 저장된 데이터 그대로 반환 |
 | `create()`, `bulkCreate()`, `tx.create()`, `batch.create()` | `schemas.create ?? schemas.set ?? schemas.base` | `validateOnWrite !== false` | `SchemaValidationError` 발생 (출력이 일반 객체가 아니면 `TypeError`) |
 | `set(data)` (merge 아님) | `schemas.set ?? schemas.base` | `validateOnWrite !== false` | `SchemaValidationError` 발생 |
-| `set(data, { merge: true })` / `set(data, { mergeFields })` | 없음 | 생략 | `writeFilters` 실행, 보호 필드 제거 후 `updatedAt` 추가 |
-| `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | 없음 | 생략 | `writeFilters` 실행, 보호 필드 제거 후 `updatedAt` 추가 |
+| `set(data, { merge: true })` / `set(data, { mergeFields })` | `fieldSchemas`(변경 경로만) | `fieldSchemas`가 없으면 생략(`validateOnWrite !== false`일 때 동작) | `writeFilters` 실행, 보호 필드 제거 후 `updatedAt` 추가 |
+| `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | `fieldSchemas`(변경 경로만) | `fieldSchemas`가 없으면 생략(`validateOnWrite !== false`일 때 동작) | `writeFilters` 실행, 보호 필드 제거 후 `updatedAt` 추가 |
 | `archive()`, `restore()` | 없음 | 생략 | `id`(restore 시 `archivedAt` 포함) 제거 후 타임스탬프 갱신 |
 
 ### 왜 분리해야 하는가
@@ -338,6 +338,43 @@ flowchart TD
 | `create()` 내부의 `deleteField()` | 스키마가 있으면 검증 출력에서 해당 키가 빠진다. `create()`와 비-merge `set`에서 `deleteField()`는 의미가 없다. | `deleteField()`는 `update()` 또는 `set(..., { merge: true })`에서만 사용한다. |
 
 ---
+
+## 6a. 변경 경로 부분 업데이트 검증 (`fieldSchemas`)
+
+`update()`와 `set(data, { merge: true })` / `set(data, { mergeFields })`는 부분 데이터를 쓰므로 문서 전체 스키마를 실행할 수 없습니다. 점(dot) 경로를 Standard Schema 검증기에 매핑하는 `fieldSchemas`로 옵트인하면, 쓰기가 실제로 건드린 경로만 검증하며 건드리지 않은 필드는 읽지 않습니다.
+
+```ts
+const User = defineModel({
+  name: 'users',
+  schemas: { base: UserSchema },
+  fieldSchemas: {
+    email: z.string().email(),
+    'profile.visits': z.number().int().min(0),
+    'scores.*': z.number(),          // 와일드카드: 레코드/맵의 모든 키
+  },
+  unknownUpdatePath: 'error',        // 'allow'(기본) | 'strip' | 'error'
+});
+
+await users.doc('ada').update({ 'profile.visits': increment(1) }); // 센티널을 z.number()와 대조
+await users.doc('ada').update({ 'profile.visits': 'x' });           // SchemaValidationError 발생
+```
+
+| 옵션 | 값 | 동작 |
+| --- | --- | --- |
+| `fieldSchemas` | `Record<string, StandardSchema>` | 옵트인. 키는 점 경로이며 `*`는 레코드의 임의 키 하나와 일치합니다. 부모 항목(`profile`)은 쓰기가 값 전체를 교체할 때 전체를 검증하고, 자식 항목(`profile.city`)은 쓰기가 병합될 때 개별 키를 검증·변환합니다. |
+| `unknownUpdatePath` | `'allow'`(기본) \| `'strip'` \| `'error'` | 어느 항목과도 일치하지 않는 경로 처리: 그대로 통과, 조용히 제거, `SchemaValidationError`(`Unknown update path: ...`) 발생. `fieldSchemas`가 있을 때만 동작합니다(명시적 빈 `{}`도 활성화). `mergeFields`로 명시한 알 수 없는 경로는 `'strip'`에서도 제거되지 않고 보고됩니다. |
+
+세부 규칙:
+
+- **`FieldValue` 센티널**(`increment`, `serverTimestamp`, `arrayUnion`, `arrayRemove`, `deleteField`)은 `update()`와 merge `set()` 모두에서 그대로 유지되며, 대상 스키마와의 호환성만 검사합니다(예: `z.string()` 필드의 `increment()`는 거부). 일치하는 항목이 없는 경로의 센티널은 `unknownUpdatePath`를 따릅니다.
+- **`deleteField()`**는 키를 제거하므로 삭제된 키의 "필수" 이슈는 무시됩니다. 남은 형제 키는 자식 스키마로 계속 검증·변환되며, 부모 스키마가 이미 검증한 형제 키가 알 수 없는 경로로 거부되는 일은 없습니다.
+- `fieldSchemas`의 **변환**(`trim()`, 기본값, 강제 변환)은 입력 값을 대체합니다.
+- **빈 맵**(`{ profile: {} }`)은 건드린 자식이 없으므로 전체 값으로 검증하거나 `unknownUpdatePath`를 따릅니다.
+- `validateOnWrite: false`면 이 검증도 꺼집니다.
+- `timestamps`, `immutableFields`, `ignoreAttributesAtUpdate` 필드는 이 단계 전에 제거되어 알 수 없는 경로로 취급되지 않습니다.
+
+> [!WARNING]
+> **검증 없는 `update()`와 읽기 측 `{ validate: false }`를 함께 쓰면 손상이 숨겨질 수 있습니다.** `fieldSchemas`가 없으면 `update({ 'profile.visits': increment(1) })`는 검증되지 않으며, Firestore는 기존 값이 숫자가 아니면(레거시 `'42'`) 오류 없이 피연산자 `1`로 덮어씁니다. 이후 `get({ validate: false })`(또는 기본적으로 검증하지 않는 `select()`)로 읽으면 손상된 문서가 아무 오류 없이 통과합니다. `fieldSchemas`(또는 YAML `validateOnUpdate`)를 설정해 잘못된 쓰기를 경계에서 거부하세요. 초기화를 감지하는 회귀 테스트는 [테스트](./testing.md)를 참고하세요.
 
 ## 7. 무중단 스키마 진화 및 마이그레이션
 

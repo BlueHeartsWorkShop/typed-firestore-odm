@@ -7,6 +7,7 @@ import type {
   ModelSpec,
   ModelsConfig,
   TimestampsSpec,
+  ValidateOnUpdateSpec,
 } from './types';
 
 type YamlMap = Record<string, unknown>;
@@ -19,9 +20,9 @@ const FORMATS = ['email', 'url', 'uuid'] as const;
 const MODEL_KEYS = [
   'name', 'fields', 'archive', 'archiveCollectionName', 'injectId', 'immutableFields',
   'ignoreAttributesAtUpdate', 'parentalIdField', 'validateOnGet', 'validateOnWrite',
-  'timestamps', 'subcollections', 'indexes',
+  'validateOnUpdate', 'timestamps', 'subcollections', 'indexes',
 ];
-const FIELD_KEYS = ['type', 'optional', 'nullable', 'default', 'immutable', 'ignoreOnUpdate'];
+const FIELD_KEYS = ['type', 'optional', 'nullable', 'default', 'immutable', 'ignoreOnUpdate', 'validateOnUpdate'];
 const TYPE_KEYS: Record<string, readonly string[]> = {
   string: ['format', 'min', 'max', 'trim', 'lowercase', 'uppercase', 'pattern'],
   number: ['min', 'max'], int: ['min', 'max'],
@@ -238,11 +239,13 @@ function parseField(value: unknown, path: string, resolve: Resolve): FieldSpec {
     nullable?: boolean;
     immutable?: boolean;
     ignoreOnUpdate?: boolean;
+    validateOnUpdate?: boolean;
   }>({
     optional: optional(map, 'optional', 'boolean', path),
     nullable: optional(map, 'nullable', 'boolean', path),
     immutable: optional(map, 'immutable', 'boolean', path),
     ignoreOnUpdate: optional(map, 'ignoreOnUpdate', 'boolean', path),
+    validateOnUpdate: optional(map, 'validateOnUpdate', 'boolean', path),
   });
   if (named) return withDefault({ ...named, ...modifiers }, map.default, `${path}.default`);
 
@@ -378,6 +381,11 @@ function parseTimestamps(value: unknown, path: string): TimestampsSpec | undefin
   return map as TimestampsSpec;
 }
 
+function parseValidateOnUpdate(value: unknown, path: string): ValidateOnUpdateSpec | undefined {
+  if (value === undefined || typeof value === 'boolean' || value === 'strict') return value;
+  return fail("expected a boolean or 'strict'", path);
+}
+
 function parseModel(key: string, value: unknown, path: string, resolve: Resolve): ModelSpec {
   const map = asMap(value, path);
   assertKeys(map, MODEL_KEYS, path);
@@ -418,6 +426,7 @@ function parseModel(key: string, value: unknown, path: string, resolve: Resolve)
     parentalIdField,
     validateOnGet: optional(map, 'validateOnGet', 'boolean', path),
     validateOnWrite: optional(map, 'validateOnWrite', 'boolean', path),
+    validateOnUpdate: parseValidateOnUpdate(map.validateOnUpdate, `${path}.validateOnUpdate`),
     timestamps,
     subcollections: map.subcollections === undefined
       ? undefined

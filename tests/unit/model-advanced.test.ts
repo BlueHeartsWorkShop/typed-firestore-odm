@@ -372,3 +372,22 @@ describe('Model.bind and createDatabase', () => {
     expect(await db.archives.users.get('u1')).toMatchObject({ name: 'Ada', score: 15 });
   });
 });
+
+describe('Model.extend fieldSchemas', () => {
+  it('merges fieldSchemas from the base and the overrides', () => {
+    const Base = defineModel({
+      name: 'items',
+      schemas: { base: z.object({ a: z.number(), b: z.number() }) },
+      timestamps: false,
+      fieldSchemas: { a: z.number(), b: z.number() },
+    });
+    const Extended = Base.extend({ fieldSchemas: { b: z.string(), c: z.boolean() } });
+    const context = { mode: 'update' } as const;
+    expect(() => Extended.pipeline.toFirestoreUpdate({ a: 'x' }, context)).toThrow(SchemaValidationError);
+    expect(Extended.pipeline.toFirestoreUpdate({ b: 's', c: true }, context)).toEqual({ b: 's', c: true });
+    expect(() => Extended.pipeline.toFirestoreUpdate({ b: 1 }, context)).toThrow(SchemaValidationError);
+    expect(() => Base.pipeline.toFirestoreUpdate({ b: 's' }, context)).toThrow(SchemaValidationError);
+    expect(Base.extend({ name: 'other' }).pipeline.toFirestoreUpdate({ a: 1 }, context)).toEqual({ a: 1 });
+    expect(() => Base.extend({ name: 'other' }).pipeline.toFirestoreUpdate({ a: 's' }, context)).toThrow(SchemaValidationError);
+  });
+});

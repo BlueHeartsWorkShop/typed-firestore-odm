@@ -34,8 +34,8 @@ export interface SchemaSet<
 | `getRaw()`, `query().getRaw()`, `archive.get()`, `archive.getAll()` | None | Never validated | Returns stored data unchanged |
 | `create()`, `bulkCreate()`, `tx.create()`, `batch.create()` | `schemas.create ?? schemas.set ?? schemas.base` | `validateOnWrite !== false` | Throws `SchemaValidationError` (or `TypeError` if output is not a plain object) |
 | `set(data)` (non-merge) | `schemas.set ?? schemas.base` | `validateOnWrite !== false` | Throws `SchemaValidationError` |
-| `set(data, { merge: true })` / `set(data, { mergeFields })` | None | Skipped | `writeFilters` run; protected fields stripped; `updatedAt` added |
-| `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | None | Skipped | `writeFilters` run; protected fields stripped; `updatedAt` added |
+| `set(data, { merge: true })` / `set(data, { mergeFields })` | `fieldSchemas` (touched paths only) | Skipped unless `fieldSchemas` is set (and `validateOnWrite !== false`) | `writeFilters` run; protected fields stripped; `updatedAt` added |
+| `update()`, `bulkUpdate()`, `tx.update()`, `batch.update()` | `fieldSchemas` (touched paths only) | Skipped unless `fieldSchemas` is set (and `validateOnWrite !== false`) | `writeFilters` run; protected fields stripped; `updatedAt` added |
 | `archive()`, `restore()` | None | Skipped | `id` (and `archivedAt` on restore) stripped; timestamps updated |
 
 ### Why splitting matters
@@ -338,6 +338,43 @@ When validating writes (`create` and non-merge `set`), `ConverterPipeline` suppo
 | `deleteField()` inside `create()` | With a schema, the key is left out of the validated output; `deleteField()` has no meaning in `create()` or non-merge `set`. | Only pass `deleteField()` in `update()` or `set(..., { merge: true })`. |
 
 ---
+
+## 6a. Touched-path partial update validation (`fieldSchemas`)
+
+`update()` and `set(data, { merge: true })` / `set(data, { mergeFields })` write partial data, so the whole-document schemas cannot run. Opt in with `fieldSchemas`, a map from dot paths to Standard Schema validators. Only the paths a write actually touches are validated; untouched fields are never read.
+
+```ts
+const User = defineModel({
+  name: 'users',
+  schemas: { base: UserSchema },
+  fieldSchemas: {
+    email: z.string().email(),
+    'profile.visits': z.number().int().min(0),
+    'scores.*': z.number(),          // wildcard: every key of a record/map
+  },
+  unknownUpdatePath: 'error',        // 'allow' (default) | 'strip' | 'error'
+});
+
+await users.doc('ada').update({ 'profile.visits': increment(1) }); // sentinel checked against z.number()
+await users.doc('ada').update({ 'profile.visits': 'x' });           // throws SchemaValidationError
+```
+
+| Option | Values | Behavior |
+| --- | --- | --- |
+| `fieldSchemas` | `Record<string, StandardSchema>` | Opt-in. Keys are dot paths; `*` matches any single key of a record. A parent entry (`profile`) validates the whole value when a write replaces it; child entries (`profile.city`) validate and transform individual keys when a write merges into it. |
+| `unknownUpdatePath` | `'allow'` (default) \| `'strip'` \| `'error'` | What to do with touched paths that no entry matches: pass through, silently drop, or throw `SchemaValidationError` (`Unknown update path: ...`). Only active when `fieldSchemas` is set (an explicit empty `{}` also activates it). With `mergeFields`, an explicitly requested unknown path is still reported under `'strip'` rather than dropped. |
+
+Details:
+
+- **`FieldValue` sentinels** (`increment`, `serverTimestamp`, `arrayUnion`, `arrayRemove`, `deleteField`) are kept as given on both `update()` and merge `set()`. They are checked for compatibility with the target schema (for example `increment()` on a `z.string()` field is rejected), and a sentinel on an unmatched path follows `unknownUpdatePath`.
+- **`deleteField()`** removes a key, so "required" issues for the deleted key are ignored. Surviving sibling keys are still validated/transformed by their child schemas, and are never rejected as unknown when the parent schema already validated them.
+- **Transforms** (`trim()`, defaults, coercion) from `fieldSchemas` replace the input value.
+- **Empty maps** (`{ profile: {} }`) have no touched children, so they are validated as a whole value or follow `unknownUpdatePath`.
+- `validateOnWrite: false` disables this validation as well.
+- `timestamps`, `immutableFields` and `ignoreAttributesAtUpdate` fields are stripped before this step and never count as unknown paths.
+
+> [!WARNING]
+> **Unvalidated `update()` + read-side `{ validate: false }` can hide corruption.** Without `fieldSchemas`, `update({ 'profile.visits': increment(1) })` is not validated, and Firestore overwrites a non-numeric existing value (a legacy `'42'`) with the operand `1` without error. If reads then use `get({ validate: false })` (or `select()`, which defaults to no validation), the damaged document passes through without any error. Configure `fieldSchemas` (or YAML `validateOnUpdate`) so the bad write is rejected at the boundary, and keep full validation on at least the paths that mutate data. See [Testing](./testing.md) for a regression recipe that detects such resets.
 
 ## 7. Zero-downtime schema evolution & migrations
 

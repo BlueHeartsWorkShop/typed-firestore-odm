@@ -185,8 +185,8 @@ export class Model<
   ): Model<
     TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId, MergeScopes<TScopes, TExtraScopes>
   > {
-    const { transforms: baseTransforms, hooks: baseHooks, scopes: baseScopes, ...base } = this.options;
-    const { transforms: nextTransforms, hooks: nextHooks, scopes: nextScopes, ...next } = overrides;
+    const { transforms: baseTransforms, hooks: baseHooks, scopes: baseScopes, fieldSchemas: baseFieldSchemas, ...base } = this.options;
+    const { transforms: nextTransforms, hooks: nextHooks, scopes: nextScopes, fieldSchemas: nextFieldSchemas, ...next } = overrides;
     const readFilters = mergeArrays(base.readFilters, next.readFilters);
     const writeFilters = mergeArrays(base.writeFilters, next.writeFilters);
     const immutableFields = next.immutableFields === undefined
@@ -201,6 +201,7 @@ export class Model<
     const hooks = mergeRecords<LifecycleHooks>(baseHooks, nextHooks);
     const scopes = mergeRecords<ModelScopes>(baseScopes, nextScopes) as
       MergeScopes<TScopes, TExtraScopes> | undefined;
+    const fieldSchemas = mergeRecords(baseFieldSchemas, nextFieldSchemas);
     const subcollections = {
       ...this.subcollections,
       ...next.subcollections,
@@ -223,6 +224,7 @@ export class Model<
       ...(transforms === undefined ? {} : { transforms }),
       ...(hooks === undefined ? {} : { hooks }),
       ...(scopes === undefined ? {} : { scopes }),
+      ...(fieldSchemas === undefined ? {} : { fieldSchemas }),
     });
   }
 

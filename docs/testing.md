@@ -214,6 +214,35 @@ it('enforces read-before-write inside transactions', async () => {
 });
 ```
 
+### Regression Recipe: Legacy Document + `increment()`
+
+Firestore overwrites a non-numeric existing value with the `increment()` operand instead of failing. Seed the legacy shape and prove the difference between unvalidated and validated paths:
+
+```ts
+import { createMemoryAdapter, increment, SchemaValidationError } from '@blueheartsworkshop/typed-firestore-odm';
+
+it('detects a silent reset of a legacy string counter', async () => {
+  const resets: NonNumericIncrementInfo[] = [];
+  const adapter = createMemoryAdapter({ onNonNumericIncrement: info => resets.push(info) });
+  const users = User.collection(adapter);
+
+  // Seed raw legacy data that the schema would reject.
+  await adapter.setDocument('users/ada', { profile: { visits: '42' } });
+
+  // Reads: validate:false hides the corruption, validate:true surfaces it.
+  await expect(users.doc('ada').get({ validate: false })).resolves.toMatchObject({ profile: { visits: '42' } });
+  await expect(users.doc('ada').get({ validate: true })).rejects.toBeInstanceOf(SchemaValidationError);
+
+  // Without fieldSchemas this succeeds and Firestore semantics replace '42' with 1.
+  await users.doc('ada').update({ 'profile.visits': increment(1) });
+  expect(adapter.dump().get('users/ada')).toMatchObject({ profile: { visits: 1 } });
+  expect(resets).toEqual([{ path: 'users/ada', field: 'profile.visits', previous: '42', operand: 1 }]);
+});
+```
+
+- `onNonNumericIncrement` receives `{ path, field, previous, operand }`. The write still follows Firestore semantics (the operand replaces the value); the hook only surfaces it. It is not called for missing fields.
+- With `fieldSchemas: { 'profile.visits': z.number() }` the same `update()` still passes (the sentinel is valid for a number field), because the stored value is not read. Keep the hook in tests to catch legacy data, and keep read-side validation on for the migration window.
+
 ### Subtleties of `MemoryAdapter` Query Semantics
 
 Keep these implementation details (`src/adapters/memory.ts`) in mind when debugging unit tests:
