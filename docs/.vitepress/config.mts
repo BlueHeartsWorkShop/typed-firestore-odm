@@ -104,7 +104,7 @@ export default withMermaid(
           'Type-safe Firestore ODM with Standard Schema v1, converter pipelines, and Admin/Web/Memory adapters.',
         themeConfig: {
           nav: [
-            { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|comparison)' },
+            { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|recipes|comparison)' },
             {
               text: 'Production Manuals',
               link: '/schemas-and-migrations',
@@ -122,6 +122,7 @@ export default withMermaid(
                 { text: 'Converters', link: '/converters' },
                 { text: 'Adapters', link: '/adapters' },
                 { text: 'YAML Codegen', link: '/yaml-codegen' },
+                { text: 'Recipes', link: '/recipes' },
                 { text: 'Playground', link: '/playground' },
                 { text: 'Comparison', link: '/comparison' },
               ],
@@ -162,7 +163,7 @@ export default withMermaid(
           'Standard Schema v1, 컨버터 파이프라인, Admin/Web/Memory 어댑터를 지원하는 타입 안전 Firestore ODM.',
         themeConfig: {
           nav: [
-            { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|comparison)' },
+            { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|recipes|comparison)' },
             {
               text: '프로덕션 매뉴얼',
               link: '/ko/schemas-and-migrations',
@@ -180,6 +181,7 @@ export default withMermaid(
                 { text: '컨버터', link: '/ko/converters' },
                 { text: '어댑터', link: '/ko/adapters' },
                 { text: 'YAML 코드 생성', link: '/ko/yaml-codegen' },
+                { text: '레시피', link: '/ko/recipes' },
                 { text: '플레이그라운드', link: '/ko/playground' },
                 { text: '비교', link: '/ko/comparison' },
               ],

@@ -4,6 +4,8 @@
 
 How to prepare and publish a version of `typed-firestore-odm`. Related: [Architecture](./architecture.md) · [API reference](./api.md)
 
+![Release pipeline](./images/releasing-pipeline-en.svg)
+
 ## Release checklist
 
 - [ ] The working tree is clean and on `main`.

@@ -398,8 +398,13 @@ for await (const user of users.orderBy('score', 'desc').stream({ pageSize: 100 }
 | Transactions & Errors | 트랜잭션, 원자성, 에러 카탈로그, 소프트 삭제 복구 | [transactions-and-errors.md](./docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](./docs/transactions-and-errors.ko.md) |
 | Testing | Memory vs Emulator 검증 매트릭스, 테스트 격리, 벤치마킹 | [testing.md](./docs/testing.md) | [testing.ko.md](./docs/testing.ko.md) |
 | YAML Codegen | YAML 모델 문법, `generate`/`init` CLI, CI `--check`, 프로그래밍 API | [yaml-codegen.md](./docs/yaml-codegen.md) | [yaml-codegen.ko.md](./docs/yaml-codegen.ko.md) |
+| 레시피 | Firestore 작업에 적용할 수 있는 실전 패턴 | [recipes.md](./docs/recipes.md) | [recipes.ko.md](./docs/recipes.ko.md) |
 | Releasing | 릴리스 체크리스트, 검증, 이중 언어 문서 정책 | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
 | Changelog | 버전 변경 이력과 릴리스 노트 | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
+
+## 기여 및 보안
+
+환경 설정과 검증은 [CONTRIBUTING.md](./CONTRIBUTING.md), 취약점 제보와 Firestore 보안 경계는 [SECURITY.md](./SECURITY.md)를 참고하세요.
 
 ## 개발과 테스트
 

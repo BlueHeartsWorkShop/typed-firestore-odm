@@ -4,6 +4,8 @@
 
 `typed-firestore-odm` 버전을 준비하고 배포하는 방법이다. 관련 문서: [아키텍처](./architecture.ko.md) · [API 레퍼런스](./api.ko.md)
 
+![릴리스 파이프라인](./images/releasing-pipeline-ko.svg)
+
 ## 릴리스 체크리스트
 
 - [ ] working tree가 깨끗하고 `main`에 있다.

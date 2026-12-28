@@ -28,6 +28,8 @@
 - [Converters](https://blueheartsworkshop.github.io/typed-firestore-odm/converters)
 - [Adapters](https://blueheartsworkshop.github.io/typed-firestore-odm/adapters)
 - [YAML Codegen](https://blueheartsworkshop.github.io/typed-firestore-odm/yaml-codegen)
+- [Recipes (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/recipes)
+- [Recipes (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/recipes)
 - [Comparison (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/comparison)
 - [Comparison (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/comparison)
 - [Playground (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/playground)

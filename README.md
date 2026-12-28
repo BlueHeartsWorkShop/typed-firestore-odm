@@ -397,8 +397,13 @@ Measured with `pnpm bench` (Vitest v5.1.2, Node.js `v26.15.0`, Apple M6 `arm64`)
 | Transactions & Errors | Transactions, atomicity, error catalog, and soft-delete recovery | [transactions-and-errors.md](./docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](./docs/transactions-and-errors.ko.md) |
 | Testing | Memory vs Emulator verification matrix, test isolation, and benchmarking | [testing.md](./docs/testing.md) | [testing.ko.md](./docs/testing.ko.md) |
 | YAML Codegen | YAML model syntax, `generate`/`init` CLI, CI `--check`, and programmatic API | [yaml-codegen.md](./docs/yaml-codegen.md) | [yaml-codegen.ko.md](./docs/yaml-codegen.ko.md) |
+| Recipes | Practical patterns for common Firestore workflows | [recipes.md](./docs/recipes.md) | [recipes.ko.md](./docs/recipes.ko.md) |
 | Releasing | Release checklist, verification, and bilingual doc policy | [releasing.md](./docs/releasing.md) | [releasing.ko.md](./docs/releasing.ko.md) |
 | Changelog | Version history and release notes | [CHANGELOG.md](./CHANGELOG.md) | [CHANGELOG.ko.md](./CHANGELOG.ko.md) |
+
+## Contributing & Security
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for setup and verification, and [SECURITY.md](./SECURITY.md) to report vulnerabilities and understand the Firestore security boundary.
 
 ## Development and Testing
 
