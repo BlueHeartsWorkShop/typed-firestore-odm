@@ -6,6 +6,10 @@ interface FieldModifiers {
   readonly optional?: boolean;
   readonly nullable?: boolean;
   readonly default?: unknown;
+  /** Collected into the model's `immutableFields`. */
+  readonly immutable?: boolean;
+  /** Collected into the model's `ignoreAttributesAtUpdate`. */
+  readonly ignoreOnUpdate?: boolean;
 }
 
 interface Bounds {
@@ -15,14 +19,54 @@ interface Bounds {
 
 export type FieldSpec = FieldModifiers &
   (
-    | ({ readonly kind: 'string'; readonly format?: StringFormat } & Bounds)
+    | ({
+        readonly kind: 'string';
+        readonly format?: StringFormat;
+        readonly trim?: boolean;
+        readonly lowercase?: boolean;
+        readonly uppercase?: boolean;
+        /** `RegExp` source, without slashes or flags. */
+        readonly pattern?: string;
+      } & Bounds)
     | ({ readonly kind: 'number' | 'int' } & Bounds)
     | { readonly kind: 'boolean' | 'date' | 'timestamp' | 'unknown' }
     | { readonly kind: 'enum'; readonly values: readonly string[] }
     | ({ readonly kind: 'array'; readonly item: FieldSpec } & Bounds)
     | { readonly kind: 'record'; readonly value: FieldSpec }
     | { readonly kind: 'object'; readonly fields: Readonly<Record<string, FieldSpec>> }
+    | {
+        readonly kind: 'union';
+        readonly discriminator: string;
+        /** Discriminator value to the fields of that variant. */
+        readonly variants: Readonly<Record<string, Readonly<Record<string, FieldSpec>>>>;
+      }
   );
+
+export type IndexQueryScope = 'COLLECTION' | 'COLLECTION_GROUP';
+
+/** `"<fieldPath>"`, optionally followed by `asc` (default), `desc` or `array`. */
+export type IndexFieldSpec = string;
+
+export type IndexSpec =
+  | readonly IndexFieldSpec[]
+  | { readonly fields: readonly IndexFieldSpec[]; readonly queryScope?: IndexQueryScope };
+
+export interface FirestoreIndexField {
+  readonly fieldPath: string;
+  readonly order?: 'ASCENDING' | 'DESCENDING';
+  readonly arrayConfig?: 'CONTAINS';
+}
+
+export interface FirestoreIndex {
+  readonly collectionGroup: string;
+  readonly queryScope: IndexQueryScope;
+  readonly fields: readonly FirestoreIndexField[];
+}
+
+/** Shape of `firestore.indexes.json`. */
+export interface FirestoreIndexesConfig {
+  readonly indexes: readonly FirestoreIndex[];
+}
 
 export type TimestampsSpec =
   | boolean
@@ -46,6 +90,7 @@ export interface ModelSpec {
   readonly validateOnWrite?: boolean;
   readonly timestamps?: TimestampsSpec;
   readonly subcollections?: Readonly<Record<string, ModelSpec>>;
+  readonly indexes?: readonly IndexSpec[];
 }
 
 export interface ModelsConfig {

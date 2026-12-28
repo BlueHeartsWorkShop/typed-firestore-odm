@@ -226,6 +226,7 @@ describe('Model.extend and Model.withSubcollections', () => {
       parentRef: 'p1',
     });
     expect(await doc.get()).toEqual({
+      id: 'i1',
       title: 'Item',
       extra: 'r1+r2',
       owner: 'alice',
@@ -308,7 +309,7 @@ describe('Model.bind and createDatabase', () => {
     const doc = bound.doc('ada');
     await doc.create({ name: 'Ada', score: 10 });
     expect(await bound.collectionGroup().where('score', '==', 10).get()).toEqual([
-      { name: 'Ada', score: 10 },
+      { id: 'ada', name: 'Ada', score: 10 },
     ]);
 
     const scoped = User.bind(adapter, 'orgs/acme/users');

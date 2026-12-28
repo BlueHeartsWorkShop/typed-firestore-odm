@@ -78,10 +78,28 @@ const org = await db.collections.orgs.create({ name: 'Acme' }, 'acme');
 const project = await org.subcollection('projects').create({ name: 'Launch' }, 'launch');
 await project.subcollection('tasks').create({ title: 'Ship docs', done: false }, 'ship-docs');
 
-const tasksAcrossOrgs = await db.groups.tasks.where('done', '==', false).getAll();
+const tasksAcrossOrgs = await db.groups.tasks.where('done', '==', false).get();
 ```
 
-Register every model used through `db.groups` in the model map passed to `createDatabase`.
+`db.groups` also collects nested subcollections, so passing only `{ orgs: Org }` is enough for `db.groups.tasks`. List a model in the map when you also need it in `db.collections`.
+
+The same tree can be declared top-down with `defineSchema`, using `doc.sub` to walk it:
+
+```ts
+const models = defineSchema({
+  orgs: {
+    schema: orgSchema,
+    subcollections: {
+      projects: { schema: projectSchema, subcollections: { tasks: { schema: taskSchema } } },
+    },
+  },
+});
+
+const db = createDatabase(adapter, models);
+await db.collections.orgs.doc('acme').sub.projects.doc('launch').sub.tasks
+  .create({ title: 'Ship docs', done: false }, 'ship-docs');
+const open = await db.groups.tasks.find({ where: { done: false } });
+```
 
 ## 4. Cursor-paginated list endpoint
 
@@ -146,3 +164,74 @@ await webDb.collections.users.doc('ada').update({ score: increment(1) });
 ```
 
 Configure Web SDK offline persistence on the same Firestore instance when needed. Raw SDK calls bypass ODM conversion, filters, and validation. Use the raw SDK's Vector Search query APIs where supported by your Firestore environment; this package does not expose Vector Search methods.
+
+## 7. Declarative queries and scopes
+
+Name the filters you repeat as scopes, and pass request filters as a [`QuerySpec`](./api.md#queryspec).
+
+```ts
+const Task = defineModel({
+  name: 'tasks',
+  schema: z.object({ title: z.string(), done: z.boolean(), priority: z.number(), owner: z.string() }),
+  scopes: {
+    open: query => query.where('done', '==', false),
+    ownedBy: (query, owner: string) => query.where('owner', '==', owner),
+  },
+});
+const tasks = Task.collection(adapter);
+
+async function listTasks(filter: { owner?: string; minPriority?: number }) {
+  return tasks.find({
+    where: { owner: filter.owner, priority: { gte: filter.minPriority } },
+    orderBy: { priority: 'desc' },
+    limit: 20,
+  });
+}
+
+const next = await tasks.scopes.open().orderBy('priority', 'desc').first();
+const mine = await tasks.scopes.ownedBy('ada').count();
+const urgent = await tasks.findOne({ where: { priority: { gte: 9 } } });
+```
+
+`undefined` conditions are skipped, which suits optional filters. Never rely on that for authorization or tenant filters: check those values before querying.
+
+## 8. Atomic writes with `db.batch`, `tx.getOrThrow`, and `tx.getMany`
+
+Use a batch when no reads are needed, and a transaction when writes depend on current data.
+
+```ts
+await db.batch(batch => {
+  batch.update(db.collections.tasks.doc('t1'), { done: true });
+  batch.delete(db.collections.tasks.doc('t2'));
+});
+
+await db.transaction(async tx => {
+  const account = await tx.getOrThrow(db.collections.accounts.doc('ada'));
+  const items = await tx.getMany([db.collections.items.doc('a'), db.collections.items.doc('b')]);
+  const total = items.reduce((sum, item) => sum + (item?.price ?? 0), 0);
+  if (account.balance < total) throw new Error('Insufficient balance');
+  tx.update(db.collections.accounts.doc('ada'), { balance: increment(-total) });
+});
+```
+
+`db.batch` commits when the callback resolves and commits nothing when it throws. A batch holds at most 500 writes. In a transaction, finish every read before the first write.
+
+## 9. Normalize fields with `transforms` and `hooks`
+
+`transforms` convert a single field in each direction; `hooks` work on the whole document for one lifecycle step.
+
+```ts
+const Product = defineModel({
+  name: 'products',
+  schema: z.object({ name: z.string(), price: z.number(), searchName: z.string().optional() }),
+  transforms: {
+    // Stored as integer cents, read back as a decimal amount.
+    price: { write: value => Math.round(value * 100), read: value => value / 100 },
+  },
+  hooks: {
+    beforeCreate: data => ({ ...data, searchName: String(data.name).toLowerCase() }),
+  },
+});
+```
+
+Query values are not transformed, so filter on the stored form (`where('price', '>=', 1000)` for 10.00). `increment()` and other sentinels bypass transforms: pass cents there too. A dot-path key or a partial payload that omits `name` does not recompute `searchName`; add `beforeSet` / `beforeUpdate` hooks if it must follow later writes.

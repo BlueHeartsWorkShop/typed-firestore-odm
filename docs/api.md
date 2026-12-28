@@ -9,11 +9,12 @@ Related manuals: [Architecture](./architecture.md) · [Converters](./converters.
 ## Quick navigation
 
 - [`typed-firestore-odm`](#typed-firestore-odm)
-  - [`defineModel`](#definemodel) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
+  - [`defineModel`](#definemodel) · [`defineSchema`](#defineschema) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
   - [Transactions and batches](#transactions-and-batches) · [Converter pipeline](#converter-pipeline) · [Standard Schema helpers](#standard-schema-helpers) · [FieldValue sentinels](#fieldvalue-sentinels) · [Type utilities](#type-utilities) · [Path utilities](#path-utilities) · [Memory adapter](#memory-adapter) · [Adapter types](#adapter-types)
 - [`@blueheartsworkshop/typed-firestore-odm/admin`](#typed-firestore-odmadmin)
 - [`@blueheartsworkshop/typed-firestore-odm/web`](#typed-firestore-odmweb)
 - [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod)
+- [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen)
 - [Troubleshooting FAQ](#troubleshooting-faq)
 
 Signatures are abbreviated for readability. In them, `M` is a model type and `Data` is `Record<string, unknown>`.
@@ -25,14 +26,13 @@ Signatures are abbreviated for readability. In them, `M` is a model type and `Da
 ### `defineModel`
 
 ```ts
-function defineModel<
-  const TName extends string,
-  TSchemas extends SchemaSet,
-  const TSubcollections extends Record<string, AnyModel> = Record<string, never>,
-  TInjectId extends boolean = true,
->(
-  options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId>,
-): Model<TName, TSchemas, TSubcollections, TInjectId>;
+// Shorthand: `schema: X` means `schemas: { base: X }`
+function defineModel(options: ModelShorthandOptions<TName, TBase, TSubcollections, TInjectId, TScopes>):
+  Model<TName, { readonly base: TBase }, TSubcollections, TInjectId, TScopes>;
+
+// Full form
+function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes>):
+  Model<TName, TSchemas, TSubcollections, TInjectId, TScopes>;
 ```
 
 #### Parameter constraints & defaults
@@ -40,20 +40,25 @@ function defineModel<
 | Option | Type | Default | Constraint / Notes |
 | --- | --- | --- | --- |
 | `name` | `string` | required | Non-empty single path segment; must not contain `/` |
-| `schemas` | `SchemaSet` | required | `{ base, get?, set?, create? }` Standard Schema v1 objects; validation **must be synchronous** |
+| `schemas` | `SchemaSet` | required unless `schema` is given | `{ base, get?, set?, create? }` Standard Schema v1 objects; validation **must be synchronous** |
+| `schema` | Standard Schema v1 | — | Shorthand for `schemas: { base: schema }`; cannot be combined with `schemas` |
 | `archiveCollectionName` | `string` | `` `archived_${name}` `` | Non-empty single path segment; must not contain `/` |
+| `archive` | `string` | — | Alias of `archiveCollectionName`, which takes precedence when both are given |
 | `subcollections` | `Record<string, AnyModel>` | `{}` | Child models addressed by key; collection ID is child `model.name` |
 | `readFilters` | `readonly ReadFilter[]` | `undefined` | Applied in order on `fromFirestoreGet` after `id` injection and before validation |
 | `writeFilters` | `readonly WriteFilter[]` | `undefined` | Applied in order on `create` (after `id` strip, before validation), `set`, and `update` (before `stripUpdateFields`) |
-| `immutableFields` | `readonly string[]` | `['id', 'createdAt']` | Stripped from `set` / `update` (supports dot paths for nested stripping) |
+| `immutableFields` | `readonly string[]` | `['createdAt']` | Stripped from `set` / `update` (supports dot paths for nested stripping). `id` is also stripped when `injectId !== false` |
 | `ignoreAttributesAtUpdate` | `readonly string[]` | `[]` | Additional fields stripped from `set` / `update` (supports dot paths) |
 | `injectId` | `boolean` | `true` | Injects document ID as `id` during `fromFirestoreGet`; when `injectId !== false`, `ModelGetData<M>` automatically intersects `{ readonly id: string }` if not already present |
-| `timestamps` | `{ enabled?, createdAtField?, updatedAtField?, archivedAtField? }` | enabled | Field defaults: `'createdAt'`, `'updatedAt'`, `'archivedAt'`. See [Converters](./converters.md#timestamps) |
+| `timestamps` | `boolean \| { enabled?, createdAtField?, updatedAtField?, archivedAtField? }` | enabled | `true` / `false` are shorthands for `{ enabled: true }` / `{ enabled: false }`. Field defaults: `'createdAt'`, `'updatedAt'`, `'archivedAt'`. See [Converters](./converters.md#timestamps) |
 | `parentalIdField` | `string \| false` | `'parentalId'` | Written on `create` only when `parentId !== undefined` and absent from both input & validated output |
 | `validateOnGet` | `boolean` | `true` | Default read validation flag (overridden per call by `{ validate }` or `select()`) |
 | `validateOnWrite` | `boolean` | `true` | Validates `create` (`create ?? set ?? base`) and non-merge `set` (`set ?? base`); never validates `update` or merge `set` |
+| `transforms` | `{ [field]?: { read?, write? } }` | `undefined` | Per-field conversion of **top-level** fields. See [Transforms and hooks](#transforms-and-hooks) |
+| `hooks` | `{ beforeCreate?, beforeSet?, beforeUpdate?, afterRead? }` | `undefined` | Lifecycle hooks. See [Transforms and hooks](#transforms-and-hooks) |
+| `scopes` | `Record<string, (query, ...args) => TypedQuery>` | `{}` | Named query fragments exposed as `collection.scopes` / `group.scopes`. See [Scopes](#scopes) |
 
-> **Note:** `'id'` is always excluded from `set` / `update` even if you override `immutableFields` to `[]`.
+> **Note:** While `injectId !== false`, `'id'` is excluded from `set` / `update` even if you override `immutableFields` to `[]`.
 
 #### Throws / Error matrix
 
@@ -68,7 +73,7 @@ Pure in-memory construction. **0 Firestore RPCs.**
 
 #### Edge cases
 
-- With Zod `z.object(...)` schemas, any injected `id`, `createdAt`, `updatedAt`, or `parentalId` field not declared in `schemas.get` (or `schemas.base`) is silently stripped on read.
+- With Zod `z.object(...)` schemas, `createdAt`, `updatedAt`, and `parentalId` are silently stripped on read unless declared in `schemas.get` (or `schemas.base`). The injected `id` is restored after validation when the schema output does not contain it. With the `schema` shorthand, declare those fields as optional in that one schema.
 - `archiveCollectionName` defaults are evaluated at model creation time; changing `name` later is not supported because `Model` fields are `readonly`.
 
 ```ts
@@ -95,6 +100,97 @@ await users.create({ name: 'Ada', age: 36 }, 'ada');
 const ada = await users.doc('ada').get();
 ```
 
+#### Transforms and hooks
+
+```ts
+interface FieldTransform<TValue> {
+  read?(value: any, context: ReadContext): any;
+  write?(value: TValue, context: WriteContext): any;
+}
+
+interface LifecycleHooks {
+  beforeCreate?: WriteFilter;
+  beforeSet?: WriteFilter;    // also merge `set` / `merge()`
+  beforeUpdate?: WriteFilter;
+  afterRead?: ReadFilter;
+}
+```
+
+| Direction | Order |
+| --- | --- |
+| Write (`create`, `set`, `update`) | `writeFilters` → `transforms.write` → `beforeCreate` / `beforeSet` / `beforeUpdate` → excluded-field stripping and validation |
+| Read | `id` injection → `readFilters` → `transforms.read` → `afterRead` → validation |
+
+- On `create`, `id` is stripped before the write steps run.
+- `transforms` apply to top-level keys only. A dot-path key in `update()` (`'profile.name'`) is not transformed.
+- `write` is skipped for `undefined` values and FieldValue sentinels; `read` is skipped for absent or `undefined` values.
+- Validation runs on the transformed value, so it must satisfy the schema used for that direction (use separate `get` / `set` schemas when a transform changes the type).
+- Query values (`where`, cursors) are **not** transformed; pass the stored representation.
+- `getRaw()`, `archive`, and `restore` run neither transforms nor hooks.
+- Filters and hooks are synchronous and return the data object to use.
+
+#### Scopes
+
+Each scope receives a fresh query as its first argument and returns a query. Extra arguments are exposed to the caller.
+
+```ts
+const Member = defineModel({
+  name: 'members',
+  schema: z.object({ email: z.string(), age: z.number(), createdAt: timestampSchema().optional() }),
+  timestamps: true,
+  archive: 'members_trash',
+  transforms: { email: { write: email => email.trim().toLowerCase() } },
+  hooks: { beforeCreate: data => ({ ...data, age: data.age ?? 0 }) },
+  scopes: {
+    adults: query => query.where('age', '>=', 18),
+    olderThan: (query, age: number) => query.where('age', '>', age),
+  },
+});
+
+const members = Member.collection(createMemoryAdapter());
+await members.scopes.adults().orderBy('age').get();
+await members.scopes.olderThan(30).count();
+```
+
+A scope returns an ordinary `TypedQuery`, so you can keep chaining builders and terminals. Scopes cannot be chained onto one another, and `ArchiveCollection` has no `scopes`.
+
+---
+
+### `defineSchema`
+
+Declares a collection hierarchy top-down. Every node becomes a `Model`, and `subcollections` are built before their parent.
+
+```ts
+function defineSchema<const TTree extends SchemaTree>(tree: TTree): SchemaModels<TTree>;
+
+interface SchemaTree { readonly [key: string]: SchemaNode }
+type SchemaNode = AnyModel | SchemaNodeConfig;
+```
+
+- `SchemaNodeConfig` takes `schema` **or** `schemas`, plus the other `defineModel` options. `name` is optional and defaults to the node key; `subcollections` is a nested `SchemaTree`.
+- An existing `Model` used as a node is taken as is.
+- `SchemaModels<TTree>` maps each key to its model type, so the result can be passed to `createDatabase`.
+- Inside `defineSchema`, the `transforms` values and the `query` argument of `scopes` are not contextually typed (`any`), so `scopes` calls lose result typing. When you need typed scopes or transforms, build that node with `defineModel` and put the model in the tree.
+- Pure in-memory construction; **0 Firestore RPCs.** It throws the same errors as `defineModel`.
+
+```ts
+const models = defineSchema({
+  orgs: {
+    schema: z.object({ name: z.string() }),
+    subcollections: {
+      projects: {
+        schema: z.object({ title: z.string() }),
+        subcollections: { tasks: { schema: z.object({ title: z.string(), done: z.boolean() }) } },
+      },
+    },
+  },
+});
+
+const db = createDatabase(createMemoryAdapter(), models);
+await db.collections.orgs.doc('acme').sub.projects.doc('p1').sub.tasks.create({ title: 'Ship', done: false });
+const open = await db.groups.tasks.find({ where: { done: false } });
+```
+
 ---
 
 ### `Model`
@@ -107,12 +203,13 @@ const ada = await users.doc('ada').get();
 | `archiveCollectionName` | `string` | Read-only archive collection ID |
 | `subcollections` | `TSubcollections` | Read-only child model map |
 | `injectId` | `TInjectId` | Read-only flag controlling `id` injection (default `true`) |
+| `scopes` | `TScopes` | Read-only named scope definitions (default `{}`) |
 | `isBase(value)` | `value is InferSchemaInput<TSchemas['base']>` | Synchronous type guard for `base` schema input |
 | `isGet(value)` | `value is InferGetInput<TSchemas>` | Synchronous type guard for `get ?? base` schema input |
 | `isSet(value)` | `value is InferSetInput<TSchemas>` | Synchronous type guard for `set ?? base` schema input |
 | `isCreate(value)` | `value is InferCreateInput<TSchemas>` | Synchronous type guard for `create ?? set ?? base` schema input |
 | `withSubcollections(subcollections)` | `Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId>` | Returns a new `Model` with additional/overridden subcollections |
-| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId>` | Returns a new `Model` merging `readFilters`/`writeFilters` (appended), `immutableFields` (deduplicated; preserves `['id', 'createdAt']` default when base omits it), `ignoreAttributesAtUpdate` (deduplicated), and `subcollections` |
+| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<…>, TNextInjectId, MergeScopes<…>>` | Returns a new `Model` merging `readFilters`/`writeFilters` (appended), `immutableFields` (deduplicated; preserves the `['createdAt']` default when the base omits it), `ignoreAttributesAtUpdate` (deduplicated), `subcollections`, `transforms` (per field), `hooks` (per hook), and `scopes` (per name). Takes `schemas`, not the `schema` shorthand |
 | `collection(adapter, path = name)` | `Collection<this>` | Normalizes `path` with `joinPath` |
 | `collectionGroup(adapter)` | `CollectionGroup<this>` | Scoped to `collectionId = name` |
 | `archiveCollection(adapter, path = archiveCollectionName)` | `ArchiveCollection<this>` | Points at the **top-level** archive by default |
@@ -132,7 +229,7 @@ All `Model` members and factory methods are synchronous and execute **0 Firestor
 
 - `model.archiveCollection(adapter)` points at the **top-level** archive collection (`archived_<name>`). For subcollection documents, use `collection.archiveCollection()` or `document.archiveCollection()` so the archive stays a sibling under the same parent.
 - `isBase`, `isGet`, `isSet`, and `isCreate` validate synchronously and return `false` on validation failure rather than throwing `SchemaValidationError`.
-- `model.extend(overrides)` never mutates the original model; it constructs a new `Model` instance with merged options. Passing `overrides.immutableFields` merges with the base model's `immutableFields` (or `['id', 'createdAt']` if the base model left it unset) rather than discarding existing protections.
+- `model.extend(overrides)` never mutates the original model; it constructs a new `Model` instance with merged options. Passing `overrides.immutableFields` merges with the base model's `immutableFields` (or `['createdAt']` if the base model left it unset) rather than discarding existing protections.
 
 ---
 
@@ -172,6 +269,7 @@ interface Database<TModels extends Record<string, AnyModel>> {
   readonly collections: DatabaseCollections<TModels>;
   readonly groups: DatabaseGroups<TModels>;
   readonly archives: DatabaseArchives<TModels>;
+  batch(callback: (batch: TypedBatch) => void | Promise<void>): Promise<void>;
   batch(): TypedBatch;
   transaction<T>(callback: (tx: TypedTransaction) => T | Promise<T>): Promise<T>;
 }
@@ -182,12 +280,19 @@ interface Database<TModels extends Record<string, AnyModel>> {
 | `adapter` | `FirestoreAdapter` | Shared adapter instance |
 | `models` | `TModels` | Original model map passed to `createDatabase` |
 | `collections` | `{ readonly [K in keyof TModels]: Collection<TModels[K]> }` | Pre-instantiated `Collection` for each model key |
-| `groups` | `{ readonly [K in keyof TModels]: CollectionGroup<TModels[K]> }` | Pre-instantiated `CollectionGroup` for each model key |
+| `groups` | `DatabaseGroups<TModels>` | `CollectionGroup` for each model key **and every nested subcollection key** (`CollectAllModels<TModels>`) |
 | `archives` | `{ readonly [K in keyof TModels]: ArchiveCollection<TModels[K]> }` | Pre-instantiated top-level `ArchiveCollection` for each model key |
-| `batch()` | `TypedBatch` | Shortcut for `createTypedBatch(adapter)` |
+| `batch()` | `TypedBatch` | Shortcut for `createTypedBatch(adapter)`; you call `commit()` |
+| `batch(callback)` | `Promise<void>` | Runs the (sync or async) callback, then commits. If the callback throws or rejects, nothing is committed |
 | `transaction(callback)` | `Promise<T>` | Shortcut for `runTypedTransaction(adapter, callback)` |
 
 Pure in-memory construction. **0 Firestore RPCs.**
+
+`collections` and `archives` contain only the keys you pass. `groups` also collects nested `subcollections`:
+
+- Shallower keys win on collision, so a top-level key overrides a subcollection with the same key.
+- `CollectAllModels` types at most 5 levels of subcollections; at runtime every level is registered.
+- A model whose subcollections are typed only as `Record<string, AnyModel>` contributes no typed keys.
 
 ```ts
 import { createDatabase, createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
@@ -195,6 +300,7 @@ import { createDatabase, createMemoryAdapter } from '@blueheartsworkshop/typed-f
 const db = createDatabase(createMemoryAdapter(), { users: User, posts: Post });
 await db.collections.users.create({ name: 'Ada', age: 36 }, 'ada');
 const allPosts = await db.groups.posts.getAll();
+await db.batch(batch => batch.delete(db.collections.posts.doc('old')));
 await db.transaction(async tx => {
   const user = await tx.get(db.collections.users.doc('ada'));
   if (user) tx.update(db.collections.users.doc('ada'), { age: user.age + 1 });
@@ -213,7 +319,10 @@ Properties: `path` (normalized via `joinPath`), `parentId` (`string | undefined`
 | `create(data, id?)` | `Promise<Document<M>>` | Admin: 1 write · Web: 1 transaction (1 read + 1 write) |
 | `getMany(ids, options?)` | `Promise<readonly (ModelGetData<M> \| undefined)[]>` | `[]` → **0 RPCs**. Admin: 1 `db.getAll` RPC · Web: `ceil(uniqueIds / 30)` `in` queries |
 | `getAll(options?)` | `Promise<readonly ModelGetData<M>[]>` | 1 query RPC; bills 1 read per document (min 1 on empty collection in Firestore) |
-| `query()` | `TypedQuery<M>` | **0 RPCs** until terminal method |
+| `query(spec?)` | `TypedQuery<M>` | **0 RPCs** until terminal method; `spec` is a [`QuerySpec`](#queryspec) |
+| `find(spec?, options?)` | `Promise<readonly T[]>` | `query(spec).get(options)`; 1 query RPC |
+| `findOne(spec?, options?)` | `Promise<T \| undefined>` | `query(spec).first(options)`; 1 query RPC |
+| `scopes` | `BoundScopes<M['scopes']>` | **0 RPCs.** Each call starts from a fresh query on this collection. See [Scopes](#scopes) |
 | `where<P, Op>(field, op, value)` | `TypedQuery<M>` | **0 RPCs** until terminal method; `field` typed as `QueryField<ModelGetData<M>>`, `value` as `WhereValue<..., Op>` |
 | `orderBy(field, direction?)` | `TypedQuery<M>` | **0 RPCs** until terminal method; `field` typed as `QueryField<ModelGetData<M>>` |
 | `select<const Fields>(...fields)` | `TypedQuery<M, SelectResult<ModelGetData<M>, Fields[number]>>` | **0 RPCs** until terminal method; narrows result type and defaults `validate` to `false` |
@@ -267,6 +376,8 @@ class TypedQuery<
   TModel extends AnyModel,
   TResult = ModelGetData<TModel>,
   TQuery = ModelGetData<TModel>,
+  TRaw = Record<string, unknown>,
+  TProjection = TQuery,
 >
 ```
 
@@ -276,6 +387,7 @@ Immutable: every builder returns a new `TypedQuery` with the appended constraint
 
 | Builder | Signature / Values | Constraint / Notes |
 | --- | --- | --- |
+| `apply(spec)` | `spec: QuerySpec<TQuery, TSelect>` | Appends every clause of a [`QuerySpec`](#queryspec); narrows the result when `spec.select` is given |
 | `where<P extends QueryField<TQuery>, Op extends WhereFilterOp>(field, op, value)` | `op`: `< <= == != >= > array-contains in array-contains-any not-in` | Strict field-path typing against `TQuery`; `value` is `WhereValue<P extends '__name__' ? string : PathValue<TQuery, P>, Op>` |
 | `orderBy(field, direction?)` | `field: QueryField<TQuery>`, `direction?: 'asc' \| 'desc'` (SDK default `'asc'`) | Firestore requires an index for multi-field or filtered ordering |
 | `select<const Fields extends readonly FieldPath<TQuery>[]>(...fields)` | Returns `TypedQuery<TModel, SelectResult<TQuery, Fields[number]>, TQuery>` | Auto-sets `validate` to `false` unless caller explicitly passes `{ validate }` |
@@ -283,6 +395,39 @@ Immutable: every builder returns a new `TypedQuery` with the appended constraint
 | `limitToLast(count)` | `count: number` | Requires at least one `orderBy` |
 | `startAt(...values)` / `startAfter(...values)` | Cursor **values** (not snapshots) | Must match `orderBy` count/order; Memory throws `Error('Too many cursor values')` if exceeded |
 | `endAt(...values)` / `endBefore(...values)` | Cursor **values** (not snapshots) | Same rules as `startAt` / `startAfter` |
+
+#### `QuerySpec`
+
+The declarative form of the builders, accepted by `query(spec)`, `find`, `findOne`, and `apply`.
+
+```ts
+interface QuerySpec<T, TSelect> {
+  where?: WhereSpec<T>;
+  orderBy?: OrderBySpec<T>;      // { age: 'desc' } or [{ field: 'age', direction: 'desc' }]
+  select?: TSelect;              // readonly FieldPath<T>[]
+  limit?: number;
+  limitToLast?: number;
+  startAt?: readonly unknown[];
+  startAfter?: readonly unknown[];
+  endAt?: readonly unknown[];
+  endBefore?: readonly unknown[];
+}
+```
+
+```ts
+await users.find({
+  where: { name: { in: ['Ada', 'Grace'] }, age: { gte: 18, lt: 65 } },
+  orderBy: { age: 'desc' },
+  select: ['name', 'age'],
+  limit: 10,
+});
+const ada = await users.findOne({ where: { name: 'Ada' } });
+```
+
+- A plain `where` value means `==`. A plain object whose keys are **all** operators is an operator map: the Firestore operators (`'=='`, `'>='`, `'in'`, …) or the aliases `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `notIn`, `arrayContains`, `arrayContainsAny`. To compare a map field whose keys all look like operators, write `{ '==': value }`.
+- A field or operator whose value is `undefined` is **skipped**, not compared. This is convenient for optional filters, but an `undefined` ID or tenant value widens the query.
+- In the object form of `orderBy`, sort priority follows key order, and a key with `undefined` direction is skipped. The array form uses the SDK default when `direction` is omitted.
+- Clauses are appended as the equivalent chained calls would be, so the same Firestore constraints and index requirements apply.
 
 #### Terminals
 
@@ -337,7 +482,7 @@ Immutable: every builder returns a new `TypedQuery` with the appended constraint
 
 Properties: `collectionId` (equals `model.name`), `model`, `adapter`.
 
-Methods: `query()`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
+Methods: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
 
 Uses the same strict field-path typing (`QueryField`, `WhereValue`, `SelectResult`, `TypedAggregateSpec`, `NumericFieldPath`) as `Collection` and `TypedQuery`.
 
@@ -370,10 +515,12 @@ Properties: `id`, `path` (normalized via `joinPath`), `parentId` (`string | unde
 | `set(data)` | Overwrites entire document; validates with `set ?? base`; double-strips excluded fields; sets `updatedAt` | 1 write RPC |
 | `set(data, { merge: true })` | Partial merge; **not** schema-validated; strips excluded fields; sets `updatedAt` | 1 write RPC |
 | `set(data, { mergeFields })` | Field-scoped merge; **not** schema-validated; strips excluded fields; sets `updatedAt` | 1 write RPC |
+| `merge(data)` | Shorthand for `set(data, { merge: true })` | 1 write RPC |
 | `update(data)` | Partial update; **not** schema-validated; strips excluded fields; sets `updatedAt`; fails if missing | 1 write RPC |
 | `delete()` | Removes document (idempotent if missing) | 1 write RPC |
 | `archive(archiveCollection?)` | Delegates to `archiveCollection.archiveDocument(this)` | 1 transaction (1 read + 1 create + 1 delete) |
 | `subcollection(key)` | Child `Collection<ModelSubcollections<M>[K]>` | **0 RPCs** |
+| `sub` | `DocumentSubcollections<M>`: property-style access, e.g. `doc.sub.tasks` is `doc.subcollection('tasks')` | **0 RPCs** |
 | `archiveCollection()` | Sibling `ArchiveCollection<M>` under the same parent | **0 RPCs** |
 
 #### Parameter constraints & defaults
@@ -400,6 +547,7 @@ Properties: `id`, `path` (normalized via `joinPath`), `parentId` (`string | unde
 #### Edge cases
 
 - **Non-merge `set()` drops `createdAt`:** Because it replaces the whole document and only stamps `updatedAt`, use `update()` or `set(data, { merge: true })` to preserve `createdAt`.
+- **`sub` with an unknown key:** `doc.sub.unknown` is `undefined` (and a type error), whereas `subcollection('unknown')` throws `TypeError`.
 - **Memory `mergeFields` check:** If a field listed in `mergeFields` resolves to `undefined` in `data`, `MemoryAdapter` throws `Error('Missing merge field: ...')`.
 - **`exists()` cost:** Firestore does not expose a free existence check in client/admin SDKs; `exists()` reads the whole document.
 
@@ -417,20 +565,23 @@ class DocumentNotFoundError extends Error {
 
 - `name` is `'DocumentNotFoundError'`.
 - Message is `` `Document not found: ${path}` ``.
-- Thrown by `Document.getOrThrow()`, `ArchiveCollection.restore()`, and `TypedTransaction.archive()` (used by `Document.archive()` and `ArchiveCollection.archiveDocument()`).
+- Thrown by `Document.getOrThrow()`, `ArchiveCollection.restore()`, `TypedTransaction.getOrThrow()`, and `TypedTransaction.archive()` (used by `Document.archive()` and `ArchiveCollection.archiveDocument()`).
 
 ---
 
 ### `ArchiveCollection`
 
-Properties: `path` (normalized via `joinPath`), `model`, `adapter`.
+Properties: `path` (normalized via `joinPath`), `parentId` (`string | undefined`), `model`, `adapter`.
 
 | Method | Behavior | I/O & Cost |
 | --- | --- | --- |
 | `doc(id)` | `Document<M>` inside the archive | **0 RPCs** |
 | `get(id)` / `getRaw(id)` | **Raw** stored data or `undefined` | 1 read RPC |
 | `getAll()` | All archived records, **raw** | 1 query RPC |
-| `query()` | Queries archive fields such as `archivedAt`. `get()`, `first()` and `paginate()` apply model conversion. `getRaw()` returns typed stored fields and respects projections. | **0 RPCs** until terminal |
+| `query(spec?)` | Queries archive fields such as `archivedAt`. `get()`, `first()` and `paginate()` apply model conversion. `getRaw()` returns typed stored fields and respects projections. | **0 RPCs** until terminal |
+| `find(spec?, options?)` / `findOne(spec?, options?)` | `query(spec).get(options)` / `.first(options)`, with model conversion. `spec` is typed on `ModelArchivedData<M>` | 1 query RPC |
+| `where`, `orderBy`, `select`, `limit` | Shortcuts for the same builder on `query()` | **0 RPCs** until terminal |
+| `aggregate`, `count`, `sum`, `average`, `paginate`, `stream` | Same behavior as on `TypedQuery` | As `TypedQuery` |
 | `archiveDocument(sourceDoc)` | Runs `runTypedTransaction(this.adapter, tx => tx.archive(sourceDoc, this))` | 1 transaction (1 read + 1 create + 1 delete) |
 | `restore(id, targetCollection)` | Moves back via transaction; returns restored `Document<M>` | 1 transaction (1 read + 1 create + 1 delete) |
 | `purge(id)` | Permanently deletes archived record (idempotent) | 1 write RPC |
@@ -450,6 +601,7 @@ Properties: `path` (normalized via `joinPath`), `model`, `adapter`.
 
 - **`get()` / `getAll()` skip conversion:** Even though they are typed as `ModelArchivedData<M>`, they call `getRaw()` and do **not** validate, run `readFilters`, or inject `id`.
 - **`query().get()` does convert:** Unlike `archive.get(id)`, `archive.query().get()` runs `fromFirestoreGet` and validates against `get ?? base`. Pass `{ validate: false }` if archived docs omit required fields or add `archivedAt` not present in your schema.
+- **`select` in a spec:** `query(spec)`, `find`, and `findOne` narrow the result type to the selected fields (keeping `id` when present) and auto-disable validation, the same as `.select()`.
 - **`restore()` skips `set` validation:** Uses `pipeline.toFirestoreRestore`, which strips `archivedAtField` (and `id`, unless `injectId: false`) and stamps `updatedAt` while preserving the original `createdAt` and stored fields.
 
 ---
@@ -474,6 +626,8 @@ const transaction: { run: typeof runTypedTransaction; batch: typeof createTypedB
 | `update(doc, data)` | ✓ | ✓ | Sync (queued) |
 | `delete(doc)` | ✓ | ✓ | Sync (queued) |
 | `get(doc, options?)` / `getRaw(doc)` | ✓ | | Async (Promise) |
+| `getOrThrow(doc, options?)` | ✓ | | Async (Promise; rejects with `DocumentNotFoundError`) |
+| `getMany(docs, options?)` | ✓ | | Async (Promise; one transaction read per document, input order, `undefined` when missing) |
 | `archive(doc, archiveCollection?)` | ✓ | | Async (Promise: reads then queues writes) |
 | `commit()` | | ✓ | Async (Promise) |
 
@@ -489,9 +643,9 @@ const transaction: { run: typeof runTypedTransaction; batch: typeof createTypedB
 | --- | --- |
 | `TypeError` | `doc.adapter !== txAdapter` or `archiveCollection.adapter !== txAdapter` |
 | `TypeError` | `tx.archive(doc, archive)` where `archive.doc(doc.id).path === doc.path` |
-| `DocumentNotFoundError` | `tx.archive(doc)` when `doc` does not exist |
+| `DocumentNotFoundError` | `tx.archive(doc)` or `tx.getOrThrow(doc)` when `doc` does not exist |
 | `SchemaValidationError` | `create` / non-merge `set` fails `set ?? base`, or `tx.get` fails `get ?? base` |
-| `Error` | Calling `tx.get` / `tx.getRaw` / `tx.archive` after any write was queued (`Transaction reads must precede writes`) |
+| `Error` | Calling `tx.get` / `tx.getOrThrow` / `tx.getMany` / `tx.getRaw` / `tx.archive` after any write was queued (`Transaction reads must precede writes`) |
 | `Error` | Calling write methods or `commit()` on an already-committed `TypedBatch` (`Batch has already been committed`) |
 | `Error` | `MemoryAdapter`: transaction exceeded 5 conflict retries (`Transaction conflicted with concurrent writes`) |
 
@@ -559,7 +713,9 @@ const pipeline: ConverterPipeline; // default options, no schemas
 - **Nested exclusion cleanup:** When dot-path exclusions remove every key inside a nested map, the emptied parent map is dropped so an update does not overwrite the stored map with `{}`. Sentinels and `TimestampLike` objects are treated as atomic leaf values, never traversed as maps.
 - **I/O & cost:** Pure CPU; **0 Firestore RPCs**.
 
-Types: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `WriteFilter`, `ConverterPipelineOptions`. See [Converters](./converters.md).
+`ConverterPipelineOptions` also accepts `transforms`, `hooks`, and boolean `timestamps`. In the table above, "runs `writeFilters`" means `writeFilters`, then `transforms.write`, then the matching write hook; reads run `readFilters`, `transforms.read`, then `hooks.afterRead`. See [Transforms and hooks](#transforms-and-hooks).
+
+Types: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `WriteFilter`, `ConverterPipelineOptions`, `FieldTransform`, `LifecycleHooks`, `TimestampOptions`. See [Converters](./converters.md).
 
 ---
 
@@ -629,8 +785,13 @@ Use these sentinels instead of SDK-specific `FieldValue` objects so model code r
 | `ModelUpdateInput<M>` | Input of `update` (`UpdateData<InferSetInput<M['schemas']>>`, dot paths allowed) |
 | `ModelArchivedData<M>` | `InferBaseData<M['schemas']> & { archivedAt?: TimestampLike }`; `id` is omitted unless `injectId: false` |
 | `ModelSubcollections<M>` | Declared child models |
+| `DocumentSubcollections<M>` | Type of `document.sub` |
+| `CollectAllModels<TModels>` | Given models plus nested subcollection models (up to 5 levels), keyed as declared |
+| `SchemaModels<TTree>` / `SchemaNodeModel<TNode, TKey>` | Model types produced by `defineSchema` |
+| `QuerySpec<T, TSelect>` / `WhereSpec<T>` / `OrderBySpec<T>` | Declarative query types |
+| `BoundScopes<TScopes>` | Scope functions with the leading query argument applied |
 
-Other exported types: `AnyModel`, `ModelOptions`, `ModelExtendOptions`, `BoundModel`, `Database`, `DatabaseCollections`, `DatabaseGroups`, `DatabaseArchives`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `CreateSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`, `IsLeafValue<T>`.
+Other exported types: `AnyModel`, `ModelOptions`, `ModelShorthandOptions`, `ModelExtendOptions`, `ModelFieldTransforms`, `ModelScope`, `ModelScopes`, `ScopeDefinitions`, `ScopeQuery`, `SchemaTree`, `SchemaNode`, `SchemaNodeConfig`, `WhereFieldValue`, `WhereOperatorMap`, `QuerySpecResult`, `QuerySpecRaw`, `BoundModel`, `Database`, `DatabaseCollections`, `DatabaseGroups`, `DatabaseArchives`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `CreateSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`, `IsLeafValue<T>`.
 
 ---
 
@@ -747,6 +908,23 @@ const schemas = createModelSchemas({
 ```
 
 Sentinels are already handled by `ConverterPipeline` during write validation, so `withFieldValueSchema` is usually **not** required just to write sentinels through a model. It is required when no placeholder can satisfy a constraint (for example `.min()` on a number or array), otherwise the write throws `SchemaValidationError`.
+
+---
+
+## `@blueheartsworkshop/typed-firestore-odm/codegen`
+
+Build-time YAML → TypeScript generation. See [YAML Codegen](./yaml-codegen.md).
+
+| Export | Signature | Notes |
+| --- | --- | --- |
+| `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | Validates and normalizes. Throws `YamlModelError` |
+| `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | TypeScript source |
+| `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | Parse, then generate |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | `{ indexes }` from every model's `indexes`, including subcollections; identical entries are deduplicated |
+| `generateIndexesFromYaml` | `(yamlText: string) => string` | The same as formatted `firestore.indexes.json` text |
+| `YamlModelError` | `class extends Error` | Optional `path`; the message is prefixed with it |
+
+Types: `SchemaLibrary`, `StringFormat`, `FieldSpec`, `TimestampsSpec`, `ModelSpec`, `ModelsConfig`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreIndexesConfig`.
 
 ---
 

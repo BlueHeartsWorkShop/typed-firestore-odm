@@ -78,10 +78,28 @@ const org = await db.collections.orgs.create({ name: 'Acme' }, 'acme');
 const project = await org.subcollection('projects').create({ name: 'Launch' }, 'launch');
 await project.subcollection('tasks').create({ title: 'Ship docs', done: false }, 'ship-docs');
 
-const tasksAcrossOrgs = await db.groups.tasks.where('done', '==', false).getAll();
+const tasksAcrossOrgs = await db.groups.tasks.where('done', '==', false).get();
 ```
 
-`db.groups`에서 사용할 모든 모델을 `createDatabase`에 전달하는 모델 맵에 등록하세요.
+`db.groups`는 중첩 서브컬렉션도 수집하므로, `{ orgs: Org }`만 전달해도 `db.groups.tasks`를 쓸 수 있습니다. `db.collections`에서도 필요한 모델은 맵에 등록하세요.
+
+같은 트리를 `defineSchema`로 위에서 아래로 선언하고 `doc.sub`로 따라갈 수 있습니다.
+
+```ts
+const models = defineSchema({
+  orgs: {
+    schema: orgSchema,
+    subcollections: {
+      projects: { schema: projectSchema, subcollections: { tasks: { schema: taskSchema } } },
+    },
+  },
+});
+
+const db = createDatabase(adapter, models);
+await db.collections.orgs.doc('acme').sub.projects.doc('launch').sub.tasks
+  .create({ title: 'Ship docs', done: false }, 'ship-docs');
+const open = await db.groups.tasks.find({ where: { done: false } });
+```
 
 ## 4. 커서 페이지네이션 목록 엔드포인트
 
@@ -146,3 +164,74 @@ await webDb.collections.users.doc('ada').update({ score: increment(1) });
 ```
 
 필요하면 같은 Firestore 인스턴스에 Web SDK 오프라인 영속성을 설정하세요. Raw SDK 호출은 ODM 변환, 필터, 검증을 우회합니다. Firestore 환경에서 지원하는 Raw SDK Vector Search 쿼리 API를 사용하세요. 이 패키지는 Vector Search 메서드를 제공하지 않습니다.
+
+## 7. 선언형 쿼리와 scope
+
+반복하는 필터는 scope로 이름을 붙이고, 요청 필터는 [`QuerySpec`](./api.ko.md#queryspec)으로 전달합니다.
+
+```ts
+const Task = defineModel({
+  name: 'tasks',
+  schema: z.object({ title: z.string(), done: z.boolean(), priority: z.number(), owner: z.string() }),
+  scopes: {
+    open: query => query.where('done', '==', false),
+    ownedBy: (query, owner: string) => query.where('owner', '==', owner),
+  },
+});
+const tasks = Task.collection(adapter);
+
+async function listTasks(filter: { owner?: string; minPriority?: number }) {
+  return tasks.find({
+    where: { owner: filter.owner, priority: { gte: filter.minPriority } },
+    orderBy: { priority: 'desc' },
+    limit: 20,
+  });
+}
+
+const next = await tasks.scopes.open().orderBy('priority', 'desc').first();
+const mine = await tasks.scopes.ownedBy('ada').count();
+const urgent = await tasks.findOne({ where: { priority: { gte: 9 } } });
+```
+
+`undefined` 조건은 건너뛰므로 선택 필터에 알맞습니다. 인가나 테넌트 필터에는 이 동작에 기대지 말고 쿼리 전에 값을 확인하세요.
+
+## 8. `db.batch`, `tx.getOrThrow`, `tx.getMany`로 원자적 쓰기
+
+읽기가 필요 없으면 배치를, 현재 데이터에 따라 쓰기가 달라지면 트랜잭션을 사용합니다.
+
+```ts
+await db.batch(batch => {
+  batch.update(db.collections.tasks.doc('t1'), { done: true });
+  batch.delete(db.collections.tasks.doc('t2'));
+});
+
+await db.transaction(async tx => {
+  const account = await tx.getOrThrow(db.collections.accounts.doc('ada'));
+  const items = await tx.getMany([db.collections.items.doc('a'), db.collections.items.doc('b')]);
+  const total = items.reduce((sum, item) => sum + (item?.price ?? 0), 0);
+  if (account.balance < total) throw new Error('Insufficient balance');
+  tx.update(db.collections.accounts.doc('ada'), { balance: increment(-total) });
+});
+```
+
+`db.batch`는 콜백이 완료되면 커밋하고, throw하면 아무것도 커밋하지 않습니다. 배치 하나는 최대 500건입니다. 트랜잭션에서는 첫 쓰기 전에 모든 읽기를 마치세요.
+
+## 9. `transforms`와 `hooks`로 필드 정규화
+
+`transforms`는 필드 하나를 방향별로 변환하고, `hooks`는 라이프사이클 단계에서 문서 전체를 다룹니다.
+
+```ts
+const Product = defineModel({
+  name: 'products',
+  schema: z.object({ name: z.string(), price: z.number(), searchName: z.string().optional() }),
+  transforms: {
+    // 정수 센트로 저장하고 소수 금액으로 읽는다.
+    price: { write: value => Math.round(value * 100), read: value => value / 100 },
+  },
+  hooks: {
+    beforeCreate: data => ({ ...data, searchName: String(data.name).toLowerCase() }),
+  },
+});
+```
+
+쿼리 값은 변환되지 않으므로 저장 형태로 필터하세요(10.00은 `where('price', '>=', 1000)`). `increment()` 같은 sentinel은 transform을 거치지 않으므로 센트 단위로 전달합니다. 이후 쓰기에서도 `searchName`이 따라가야 하면 `beforeSet` / `beforeUpdate` hook을 추가하세요.

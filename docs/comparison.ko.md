@@ -24,8 +24,9 @@
 | Admin, Web, 테스트에서 모델 공유 | **매우 적합** | 하나의 `defineModel`이 `createAdminAdapter`, `createWebAdapter`, `createMemoryAdapter`에서 동작하며 어댑터만 바꾸면 됩니다. [어댑터](./adapters.ko.md)를 참고하세요. |
 | 특정 검증기 종속 없이 런타임 읽기/쓰기 검증 | **매우 적합** | Standard Schema v1은 Zod v4, Valibot, ArkType 및 이를 따르는 스키마를 지원합니다. `create`와 비-merge `set`은 쓰기 시 검증되고 읽기는 기본으로 검증됩니다. |
 | 쿼리, 프로젝션, 업데이트의 엄격한 중첩 필드 경로 | **매우 적합** | `where`, `orderBy`, `select`, `update`가 `'profile.visits'` 같은 타입 지정 점 경로를 받으며 하위 컬렉션과 컬렉션 그룹도 지원합니다. |
-| 일관된 쓰기 수명주기(타임스탬프, 불변 필드, 필터, 소프트 삭제) | **매우 적합** | 6모드 컨버터 파이프라인(`raw`, `get`, `create`, `set`, `update`, `archive`)과 restore, `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`가 문서 규칙을 한곳에 모읍니다. [컨버터](./converters.ko.md)를 참고하세요. |
-| TypeScript를 생성하는 선언적 모델 카탈로그 | **매우 적합** | `typed-firestore-odm init` / `generate`가 YAML을 일반 `defineModel` 코드로 변환합니다. `--watch`는 로컬 편집을 지원하고 `--check`는 CI에서 최신 상태를 강제합니다. [YAML 코드 생성](./yaml-codegen.ko.md)을 참고하세요. |
+| 일관된 쓰기 수명주기(타임스탬프, 변환, 훅, 불변 필드, 소프트 삭제) | **매우 적합** | 6모드 컨버터 파이프라인(`raw`, `get`, `create`, `set`, `update`, `archive`)과 `restore`, `transforms`, `hooks`, `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`가 문서 규칙을 한곳에 모읍니다. [컨버터](./converters.ko.md)를 참고하세요. |
+| Top-down 선언형 스키마, 쿼리, 배치/트랜잭션 편의성 | **매우 적합** | `defineSchema`로 중첩 계층을 한 번에 선언하고, `doc.sub.*`로 하위 컬렉션을 탐색하며, `db.groups.*`가 중첩 컬렉션 그룹을 재귀 수집합니다. `find`/`findOne`/`query(spec)`와 `scopes`가 기존 체이닝 쿼리 빌더를 보완합니다. |
+| TypeScript와 Firestore 인덱스를 생성하는 선언적 모델 카탈로그 | **매우 적합** | `typed-firestore-odm init` / `generate`가 YAML(`types:`, `union`, 문자열 제약, 인라인 `immutable`/`ignoreOnUpdate`, `indexes`)을 일반 `defineModel` 코드와 `firestore.indexes.json`(`--indexes`)으로 변환합니다. `--watch`는 로컬 편집을 지원하고 `--check`는 CI에서 최신 상태를 강제합니다. [YAML 코드 생성](./yaml-codegen.ko.md)을 참고하세요. |
 | 모델과 쿼리를 위한 빠른 네트워크 없는 단위 테스트 | **매우 적합** | `createMemoryAdapter()`는 에뮬레이터 없이 프로세스 안에서 모델을 실행합니다. 쿼리 의미가 근사된 test double이므로 실제 SDK 동작은 에뮬레이터 테스트로 검증하세요. |
 | 실시간 `onSnapshot` 리스너 | **Raw Web/Admin SDK와 함께 사용** | `typed-firestore-odm`은 리스너나 스냅샷 API를 제공하지 않습니다. 같은 `Firestore` 인스턴스에서 Raw `onSnapshot` 호출을 유지하고 타입 지정 쓰기/쿼리에 ODM을 사용하세요. 둘은 같은 문서에서 공존할 수 있습니다. |
 | 오프라인 IndexedDB 영속성 및 오프라인 우선 클라이언트 쓰기 | **Raw Web SDK와 함께 사용** | ODM은 오프라인 캐시 제어를 제공하지 않으며 Web `create()`는 서버 연결이 필요한 트랜잭션에서 실행됩니다. 오프라인 영속성, 로컬 캐시 동작, 리스너 기반 UI는 Web SDK의 책임으로 남습니다. |
@@ -45,9 +46,21 @@
 | 런타임 검증 | Standard Schema v1: Zod/Valibot/ArkType 또는 이를 따르는 모든 스키마; `create`, 비-merge `set`, 읽기를 검증합니다(`update`는 검증하지 않습니다). | 컨버터나 쓰기 헬퍼 내부의 수동 검증; `withConverter`는 직접 연결했을 때만 `toFirestore`/`fromFirestore`를 실행합니다. | 클래스에 종속된 검증(class-validator 방식); Standard Schema v1이 아닙니다. | 스키마 우선 TypeScript 타입; 내장 Standard Schema 런타임 검증 계층이 없습니다. |
 | SDK 이식성 | 하나의 `FirestoreAdapter` 계약 뒤에 Admin + Web + Memory 어댑터 통합; 모델을 런타임 간 그대로 사용합니다. | Admin과 Web SDK는 별도 API이며 내장 인메모리 어댑터가 없습니다. | Admin 중심(Firebase Admin SDK); 통합 Web/Memory 어댑터 계약이 없습니다. | SDK별 바인딩; 통합 어댑터 계약과 내장 메모리 어댑터가 없습니다. |
 | 엄격한 점 경로 타이핑 (`where`, `orderBy`, `select`, `update`) | 중첩 점 경로와 하위 컬렉션/컬렉션 그룹을 포함해 엄격하게 타입이 지정된 경로. | 필드 경로는 일반 문자열(`'profile.visits'`)이며 문서 형태에 대한 컴파일 타임 검사가 없습니다. | 엔티티/쿼리에 대한 기본 필드 타이핑; 중첩 업데이트와 프로젝션의 경로 안전성이 제한적입니다. | 쿼리와 컬렉션 타이핑; 업데이트/프로젝션의 점 경로 지원이 부분적입니다. |
-| 컨버터 파이프라인 및 수명주기 | 6개 모드(`raw`, `get`, `create`, `set`, `update`, `archive`)와 `restore`; `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`, `archive`/`restore` 워크플로. | `FirestoreDataConverter`의 두 메서드(`toFirestore`, `fromFirestore`); 아카이브, 필드 보호, 수명주기 규칙은 수동입니다. | 엔티티 수명주기 훅과 선택적 소프트 삭제 지원; 6모드 컨버터 파이프라인이 없습니다. | 스키마/타입 계층에서 컨버터식 매핑; 아카이브, 필드 보호, 복원은 수동입니다. |
-| YAML → TS 코드 생성 및 CLI | `typed-firestore-odm` CLI: `init`, `generate`, `--watch`, `--check` 및 `codegen` 엔트리포인트; 생성된 코드에는 런타임 YAML 파서가 없습니다. | 미포함; 모델과 컨버터를 직접 작성합니다. | 미포함; 데코레이터/클래스가 기준입니다. | 미포함; TypeScript 스키마가 기준입니다. |
+| 선언형 스키마 및 하위 컬렉션 계층 | `defineSchema` top-down 트리, `defineModel` 축약형(`schema`, `timestamps: boolean`, `archive`), 읽기 시 `id` 자동 보강, 프로퍼티 스타일 `doc.sub.*`, 중첩 하위 컬렉션까지 재귀 수집하는 `db.groups`. | 하위 컬렉션마다 `collection()`/`doc()` 경로 조합과 컨버터 연결을 수동 작성. | 데코레이터 기반 엔티티(`@Collection`, `@SubCollection`); 클래스 계층 필수. | 타입이 지정된 하위 컬렉션을 포함한 선언형 스키마 트리(`schema(...)`); Standard Schema 런타임 검증 계층 없음. |
+| 선언형 쿼리 및 이름 붙은 스코프 | 체이닝 빌더와 함께 객체 스타일 `find`/`findOne`/`query(spec)` 지원, 재사용 가능한 모델 `scopes`, `ArchiveCollection` 쿼리 단축 메서드 제공. | 명령형 체이닝(`query()`/`where()`/`orderBy()`)만 제공; 재사용 필터는 수동 헬퍼로 작성. | 리포지토리 기반 체이닝 쿼리 빌더; 선언형 객체 쿼리 스펙 없음. | 함수형 쿼리 빌더(`query`, `where`, `order`); 재사용 가능한 모델 `scopes` 없음. |
+| 컨버터 파이프라인, 변환·훅 및 쓰기 편의성 | 6개 모드(`raw`, `get`, `create`, `set`, `update`, `archive`)와 `restore`; `transforms`, `hooks`, `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`, `db.batch(fn)` 자동 커밋, `tx.getOrThrow`/`tx.getMany`, `doc.merge`. | `FirestoreDataConverter`의 두 메서드(`toFirestore`, `fromFirestore`); 아카이브, 필드 보호, 변환, 배치 자동 커밋은 수동입니다. | 엔티티 수명주기 훅과 선택적 소프트 삭제 지원; 6모드 컨버터 파이프라인이 없습니다. | 스키마/타입 계층에서 컨버터식 매핑; 아카이브, 필드 보호, 복원은 수동입니다. |
+| YAML → TS 및 `firestore.indexes.json` 코드 생성 | `typed-firestore-odm` CLI: `init`, `generate`, `--watch`, `--check`, `--indexes`(`firestore.indexes.json` 생성), `types:`·`union`·문자열 제약·인라인 `immutable`/`ignoreOnUpdate` 지원; 생성된 코드에는 런타임 YAML 파서가 없습니다. | 미포함; 모델, 컨버터, `firestore.indexes.json`을 직접 작성합니다. | 미포함; 데코레이터/클래스가 기준입니다. | 미포함; TypeScript 스키마가 기준입니다. |
 | 런타임 의존성 및 번들 크기 | 런타임에는 `@standard-schema/spec`만 사용; peer SDK(`firebase-admin`, `firebase`, `zod`)는 선택 사항입니다. 측정된 v0.1.0 ESM 엔트리 크기는 아래와 같습니다. | 추가 ODM 런타임 없음; Firebase SDK와 선택한 검증 라이브러리를 번들합니다. | Firebase Admin SDK와 클래스 기반 검증 스택이 필요합니다(현재 버전의 의존성을 확인하세요). | 자체 core/schema 패키지와 Firebase SDK가 필요합니다(현재 버전의 의존성을 확인하세요). 크기는 여기서 측정하지 않았습니다. |
+
+### 그 밖의 Firestore 생태계 도구
+
+Fireorm과 Typesaurus 외에도 서로 다른 관점에서 타입 안전한 Firebase 데이터 접근을 해결하는 프로젝트들이 있습니다.
+
+| 프로젝트 | 주요 접근 방식 | `typed-firestore-odm`과의 차이점 |
+| --- | --- | --- |
+| **Fireschema** | 커스텀 스키마 DSL로 TypeScript 타입과 `firestore.rules`를 생성. | TS 타입과 함께 Security Rules 생성에 초점을 둡니다. Standard Schema v1 런타임 검증 계층, 6모드 컨버터 파이프라인, Admin/Web/Memory 통합 어댑터는 제공하지 않습니다. |
+| **FirelordJS / Firelord** | Firebase Admin·Web SDK 위에서 엄격한 타입 레벨 래퍼 제공. | 런타임 오버헤드 없는 컴파일 타임 경로·연산자 타이핑에 집중합니다. 런타임 스키마 검증, 컨버터 수명주기(`transforms`/`hooks`/`archive`), 인메모리 어댑터는 포함하지 않습니다. |
+| **Firebase Data Connect** | 관리형 PostgreSQL + GraphQL 백엔드 및 타입 안전 SDK 자동 생성. | Firestore NoSQL이 아닌 관계형 SQL 워크로드를 대상으로 합니다. 관계형 스키마와 SQL 쿼리가 필요하면 Data Connect를, Firestore를 유지하면서 타입 안전성과 검증을 얻으려면 `typed-firestore-odm`을 선택하세요. |
 
 ### 측정된 빌드 크기 (v0.1.0)
 
@@ -55,11 +68,11 @@
 
 | 엔트리포인트 | ESM 출력 | Raw | Gzip |
 | --- | --- | ---: | ---: |
-| 코어 (`typed-firestore-odm`) | `dist/index.mjs` | 41.2 kB | 9.6 kB |
-| Admin 어댑터 (`@blueheartsworkshop/typed-firestore-odm/admin`) | `dist/adapters/admin.mjs` | 4.6 kB | 1.5 kB |
-| Web 어댑터 (`@blueheartsworkshop/typed-firestore-odm/web`) | `dist/adapters/web.mjs` | 8.2 kB | 2.5 kB |
-| Memory 어댑터 (`@blueheartsworkshop/typed-firestore-odm/memory`) | `dist/adapters/memory.mjs` | 15.4 kB | 4.5 kB |
-| Zod 헬퍼 (`@blueheartsworkshop/typed-firestore-odm/zod`) | `dist/zod/index.mjs` | 0.8 kB | 0.35 kB |
+| 코어 (`typed-firestore-odm`) | `dist/index.mjs` | 50.26 kB | 11.57 kB |
+| Admin 어댑터 (`@blueheartsworkshop/typed-firestore-odm/admin`) | `dist/adapters/admin.mjs` | 4.64 kB | 1.45 kB |
+| Web 어댑터 (`@blueheartsworkshop/typed-firestore-odm/web`) | `dist/adapters/web.mjs` | 8.17 kB | 2.48 kB |
+| Memory 어댑터 (`@blueheartsworkshop/typed-firestore-odm/memory`) | `dist/adapters/memory.mjs` | 15.44 kB | 4.48 kB |
+| Zod 헬퍼 (`@blueheartsworkshop/typed-firestore-odm/zod`) | `dist/zod/index.mjs` | 0.79 kB | 0.35 kB |
 
 코어 엔트리포인트는 Firebase SDK나 Zod에 런타임 의존성이 없으며 `@standard-schema/spec`이 유일한 런타임 의존성입니다. Web 어댑터는 별도 엔트리포인트에 있어 Admin SDK가 브라우저 번들에 포함되지 않습니다([아키텍처](./architecture.ko.md)와 [어댑터](./adapters.ko.md) 참고). 경쟁 라이브러리의 번들 크기는 같은 조건에서 측정하지 않았으므로 기재하지 않았습니다.
 
@@ -125,48 +138,52 @@ const activeUsers = await db
 
 ```ts
 import { z } from 'zod';
-import { defineModel, increment } from '@blueheartsworkshop/typed-firestore-odm';
+import { createDatabase, defineSchema, increment } from '@blueheartsworkshop/typed-firestore-odm';
 import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 import { getFirestore } from 'firebase-admin/firestore';
 
-const userSchema = z.object({
-  email: z.string().email(),
-  profile: z.object({
-    displayName: z.string().min(1),
-    visits: z.number().int().nonnegative(),
-  }),
-});
-const postSchema = z.object({
-  title: z.string().min(1),
-  likes: z.number().int().nonnegative(),
-});
-
-const Post = defineModel({
-  name: 'posts',
-  schemas: { base: postSchema, get: postSchema.extend({ id: z.string() }) },
-});
-
-const User = defineModel({
-  name: 'users',
-  schemas: { base: userSchema, get: userSchema.extend({ id: z.string() }) },
-  subcollections: { posts: Post },
+const models = defineSchema({
+  users: {
+    schema: z.object({
+      email: z.string().email(),
+      profile: z.object({
+        displayName: z.string().min(1),
+        visits: z.number().int().nonnegative(),
+      }),
+    }),
+    subcollections: {
+      posts: {
+        schema: z.object({
+          title: z.string().min(1),
+          likes: z.number().int().nonnegative(),
+        }),
+      },
+    },
+  },
 });
 
-const users = User.collection(createAdminAdapter(getFirestore()));
+const db = createDatabase(createAdminAdapter(getFirestore()), models);
+const users = db.collections.users;
 const ada = await users.create(
   { email: 'ada@example.com', profile: { displayName: 'Ada', visits: 0 } },
   'ada',
 );
-await ada.subcollection('posts').create({ title: 'Hello', likes: 0 });
+await ada.sub.posts.create({ title: 'Hello', likes: 0 });
 
 // 검증된 입력, 타입이 있는 sentinel 필드, 엄격한 점 경로.
 await ada.update({ 'profile.visits': increment(1) });
 
-const activeUsers = await users
-  .where('profile.visits', '>=', 1)
-  .orderBy('profile.visits', 'desc')
-  .select('email', 'profile.displayName')
-  .get(); // readonly { id: string; email: string; profile: { displayName: string } }[]
+// 선언형 쿼리(기존 체이닝 `.where().orderBy().select().get()`도 함께 지원).
+const activeUsers = await users.find({
+  where: { 'profile.visits': { gte: 1 } },
+  orderBy: { 'profile.visits': 'desc' },
+  select: ['email', 'profile.displayName'],
+}); // readonly { id: string; email: string; profile: { displayName: string } }[]
+
+// 중첩 하위 컬렉션도 `db.groups`에 자동으로 등록됩니다.
+const popularPosts = await db.groups.posts.find({
+  where: { likes: { gte: 10 } },
+});
 ```
 
 ### typed-firestore-odm (YAML 코드 생성)
@@ -174,24 +191,30 @@ const activeUsers = await users
 ```yaml
 # models.yaml
 schema: zod
+types:
+  Profile:
+    type: object
+    fields:
+      displayName: { type: string, trim: true, min: 1 }
+      visits: int = 0
 models:
   users:
     fields:
-      email: string(email)
-      profile:
-        displayName: string
-        visits: int = 0
+      email: { type: string, format: email, trim: true, lowercase: true, immutable: true }
+      profile: Profile
+    indexes:
+      - ['profile.visits desc', 'email asc']
     subcollections:
       posts:
         fields:
-          title: string
+          title: { type: string, trim: true, min: 1 }
           likes: int = 0
 ```
 
 ```sh
-pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --watch
-# CI: src/db/models.gen.ts가 없거나 최신이 아니면 실패합니다(아무것도 쓰지 않음)
-pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json --watch
+# CI: 생성 파일이 없거나 최신이 아니면 실패합니다(아무것도 쓰지 않음)
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json --check
 ```
 
 ```ts
@@ -206,15 +229,15 @@ const ada = await users.create(
   { email: 'ada@example.com', profile: { displayName: 'Ada', visits: 0 } },
   'ada',
 );
-await ada.subcollection('posts').create({ title: 'Hello', likes: 0 });
+await ada.sub.posts.create({ title: 'Hello', likes: 0 });
 
 await ada.update({ 'profile.visits': increment(1) });
 
-const activeUsers = await users
-  .where('profile.visits', '>=', 1)
-  .orderBy('profile.visits', 'desc')
-  .select('email', 'profile.displayName')
-  .get();
+const activeUsers = await users.find({
+  where: { 'profile.visits': { gte: 1 } },
+  orderBy: { 'profile.visits': 'desc' },
+  select: ['email', 'profile.displayName'],
+});
 ```
 
 생성된 모델은 일반 `defineModel` 코드이므로 YAML로 표현할 수 없는 로직에 `.extend({ writeFilters })`를 계속 사용할 수 있습니다. 문법과 생성되는 export는 [YAML 코드 생성](./yaml-codegen.ko.md)을 참고하세요.

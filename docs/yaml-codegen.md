@@ -38,6 +38,9 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --wat
 
 # CI: exit 1 if the output is missing or out of date (writes nothing)
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
+
+# Also write Firestore indexes
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json
 ```
 
 | Command / option | Meaning |
@@ -46,6 +49,7 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --che
 | `generate <input>` | Generate TypeScript from a YAML file. |
 | `-o, --out <file>` | Output file. Default: the input path with `.yaml`/`.yml` replaced by `.gen.ts`. |
 | `--schema <library>` | `zod` (default) or `valibot`. Overrides a `schema:` key in the YAML file. |
+| `--indexes <file>` | Also write Firestore indexes from the models' [`indexes`](#indexes). The **whole file is replaced**. Works with `--watch` and `--check`; must differ from the input and the TypeScript output. |
 | `--watch` | Regenerate when the input changes. Keeps running; a YAML error is printed and the watcher continues. |
 | `--check` | Exit 1 if the output is missing or differs from what would be generated. Cannot be combined with `--watch`. |
 | `-h, --help`, `-v, --version` | Help and version. |
@@ -69,13 +73,46 @@ users:
 # Wrapper form: use when you need the file-level options
 schema: zod              # zod | valibot (optional)
 packageName: '@acme/db'  # import source for generated code (optional)
+types:                   # reusable field types (optional)
+  Money: int
 models:
   users:
     fields:
       email: string(email)
 ```
 
-The wrapper form is recognized when the root has a `models` key and no keys other than `schema`, `packageName`, and `models`. At least one model is required.
+The wrapper form is recognized when the root has a `models` key and no keys other than `schema`, `packageName`, `types`, and `models`. In the bare form, `types` would be read as a model name. At least one model is required.
+
+### Reusable types
+
+`types:` names field definitions that models can reuse. A definition may be anything a field can be: a shorthand string, an expanded definition, or a nested object.
+
+```yaml
+types:
+  Email: string(email)
+  Address:
+    city: string
+    zip: string?
+  Contact:
+    type: union
+    discriminator: kind
+    variants:
+      email: { value: Email }
+      post: { address: Address }
+models:
+  users:
+    fields:
+      email: Email
+      addresses: Address[]
+      billing: Address?
+      contact: { type: Contact, optional: true }
+```
+
+- Use a type name like any built-in one in the shorthand: `Address?`, `Address[]`, `Address | null`, `record(Address)`, `Email = "a@example.com"` (the default must match the type).
+- In the expanded form, `type: <Name>` accepts only `optional`, `nullable`, `default`, `immutable`, and `ignoreOnUpdate`; type-specific keys such as `max` belong in the definition.
+- Types may reference each other in any order. A cycle is an error that shows the chain, for example `types.A: circular type reference: A -> B -> A`.
+- A name must be an identifier and cannot be a built-in type name or `null`. Unused types are validated too.
+- Generated code inlines each type; no separate TypeScript type is exported for it.
 
 ### Model keys
 
@@ -94,6 +131,7 @@ The map key is the model name. It becomes the Firestore collection ID unless `na
 | `validateOnWrite` | boolean | Validate documents when written. |
 | `timestamps` | boolean or map | Timestamp handling. `true`/`false` enable or disable it; the map form sets `enabled`, `createdAtField`, `updatedAtField`, and `archivedAtField`. |
 | `subcollections` | map of models | Nested models. See [Subcollections](#subcollections). |
+| `indexes` | list | Composite index definitions. See [Indexes](#indexes). |
 
 Unknown keys are an error. For example, `unknown option "fooBar"` is reported with its path, such as `models.users.fooBar`.
 
@@ -204,15 +242,68 @@ Keys allowed per type:
 
 | `type` | Extra keys |
 | --- | --- |
-| `string` | `format` (`email`, `url`, `uuid`), `min`, `max` (length) |
+| `string` | `format` (`email`, `url`, `uuid`), `min`, `max` (length), `trim`, `lowercase`, `uppercase` (booleans), `pattern` (`RegExp` source) |
 | `number`, `int` | `min`, `max` (value) |
 | `boolean`, `date`, `timestamp`, `unknown` | none |
 | `enum` | `values` (required) |
 | `array` | `item` (required, any field definition), `min`, `max` (length) |
 | `record` | `value` (required, any field definition) |
 | `object` | `fields` (required) |
+| `union` | `discriminator`, `variants` (both required) |
 
-Every expanded field also accepts `optional`, `nullable`, and `default`. `min` must not be greater than `max`.
+Every expanded field also accepts `optional`, `nullable`, `default`, `immutable`, and `ignoreOnUpdate`. `min` must not be greater than `max`.
+
+### String constraints
+
+```yaml
+fields:
+  handle:
+    type: string
+    trim: true
+    lowercase: true
+    min: 3
+    pattern: '^[a-z0-9_]+$'   # no slashes or flags
+```
+
+`trim` and `lowercase` / `uppercase` run first, so `format`, `min`, `max`, and `pattern` check the normalized value. An invalid `pattern` fails generation. Normalization happens only where the schema is validated (`create`, non-merge `set`, and reads); `update` and merge `set` store the input as is.
+
+### `immutable` and `ignoreOnUpdate`
+
+Flag a field inline instead of listing its path in `immutableFields` / `ignoreAttributesAtUpdate`:
+
+```yaml
+fields:
+  email:
+    type: string
+    immutable: true
+  profile:
+    type: object
+    fields:
+      score:
+        type: int
+        ignoreOnUpdate: true     # path: profile.score
+```
+
+- Flags are collected as dot paths and merged, without duplicates, with the model-level lists. Both lists are stripped from `set` / `update` payloads.
+- Flags inside `object` fields and `union` variants are collected. Flags inside array items and record values are ignored, because those have no static path.
+- **`createdAt` stays protected:** declaring `immutableFields` replaces the library default (`['createdAt']`). When you only use inline `immutable` flags and timestamps are enabled, the generator adds the `createdAt` field (or your `createdAtField`) for you. If you write `immutableFields` yourself, include it.
+
+### Discriminated unions
+
+```yaml
+fields:
+  payment:
+    type: union
+    discriminator: method
+    variants:
+      card:
+        last4: string
+      bank:
+        iban: string
+        bic: string?
+```
+
+Each variant is a map of fields; the discriminator is added as a literal of the variant name. The output is `z.discriminatedUnion('method', [...])` for Zod and `v.variant('method', [...])` for Valibot. At least one variant is required, and a variant cannot redeclare the discriminator. There is no shorthand; define the union under `types:` to reuse it.
 
 ### Nested objects
 
@@ -276,6 +367,31 @@ models:
 ```
 
 Generated names come from the path: `users` → `Users`, `users.posts` → `UsersPosts`, `users.posts.comments` → `UsersPostsComments`. Keys with hyphens are converted to PascalCase (`user-posts` → `UserPosts`). Generation fails if two generated names collide.
+
+### Indexes
+
+`indexes` declares composite indexes next to the model. It does not change the TypeScript output.
+
+```yaml
+models:
+  users:
+    fields:
+      role: string
+      age: int
+      tags: string[]
+    indexes:
+      - [role, age desc]                      # shorthand, COLLECTION scope
+      - fields: [tags array, age]
+        queryScope: COLLECTION_GROUP
+```
+
+A field is `"<fieldPath> [asc|desc|array]"` (default `asc`; `array` means array-contains). `queryScope` is `COLLECTION` (default) or `COLLECTION_GROUP`. The collection group is the model's collection ID, subcollections are included, and identical entries are deduplicated. Field paths are not checked against `fields`. Firestore indexes single fields automatically, so list composite indexes here.
+
+```sh
+pnpm exec typed-firestore-odm generate models.yaml --indexes firestore.indexes.json
+```
+
+The output is `{ "indexes": [...] }` only. It **overwrites** the target file, so `fieldOverrides` or hand-written indexes in an existing `firestore.indexes.json` are lost.
 
 ### The `id` field
 
@@ -355,6 +471,7 @@ The same functions the CLI uses are exported from the `codegen` entrypoint, whic
 ```ts
 import {
   generateFromYaml,
+  generateIndexesFromYaml,
   generateTypeScript,
   parseModelsYaml,
   YamlModelError,
@@ -367,6 +484,9 @@ try {
   // One step: YAML text in, TypeScript source out.
   const code = generateFromYaml(yaml, { schema: 'valibot', sourceFile: 'models.yaml' });
   writeFileSync('src/db/models.gen.ts', code);
+
+  // firestore.indexes.json text from the models' `indexes`.
+  writeFileSync('firestore.indexes.json', generateIndexesFromYaml(yaml));
 
   // Two steps: inspect the parsed config first.
   const config = parseModelsYaml(yaml); // ModelsConfig
@@ -385,6 +505,8 @@ try {
 | `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | Validates and normalizes the file. Throws `YamlModelError`. |
 | `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | Generates source from a parsed config. |
 | `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | `parseModelsYaml` followed by `generateTypeScript`. |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | Builds `{ indexes }` from a parsed config. |
+| `generateIndexesFromYaml` | `(yamlText: string) => string` | The same as formatted JSON text. |
 | `YamlModelError` | `class extends Error` | Has an optional `path` (for example `models.users.fields.age`). The message is prefixed with the path. |
 
-`GenerateOptions` fields: `schema` (`'zod' | 'valibot'`), `packageName` (import source; default `@blueheartsworkshop/typed-firestore-odm`), and `sourceFile` (recorded in the header comment). Explicit options override the values in the YAML file. Types `ModelsConfig`, `ModelSpec`, `FieldSpec`, `TimestampsSpec`, `SchemaLibrary`, `StringFormat`, and `GenerateOptions` are also exported.
+`GenerateOptions` fields: `schema` (`'zod' | 'valibot'`), `packageName` (import source; default `@blueheartsworkshop/typed-firestore-odm`), and `sourceFile` (recorded in the header comment). Explicit options override the values in the YAML file. Types `ModelsConfig`, `ModelSpec`, `FieldSpec`, `TimestampsSpec`, `SchemaLibrary`, `StringFormat`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, and `FirestoreIndexesConfig` are also exported.

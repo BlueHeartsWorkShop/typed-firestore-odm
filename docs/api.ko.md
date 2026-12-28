@@ -9,11 +9,12 @@ entrypoint별로 정리했다. 각 섹션은 시그니처, 파라미터 제약 �
 ## 빠른 이동
 
 - [`typed-firestore-odm`](#typed-firestore-odm)
-  - [`defineModel`](#definemodel) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
+  - [`defineModel`](#definemodel) · [`defineSchema`](#defineschema) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
   - [트랜잭션과 배치](#트랜잭션과-배치) · [컨버터 파이프라인](#컨버터-파이프라인) · [Standard Schema 헬퍼](#standard-schema-헬퍼) · [FieldValue sentinel](#fieldvalue-sentinel) · [타입 유틸리티](#타입-유틸리티) · [경로 유틸리티](#경로-유틸리티) · [Memory adapter](#memory-adapter) · [Adapter 타입](#adapter-타입)
 - [`@blueheartsworkshop/typed-firestore-odm/admin`](#typed-firestore-odmadmin)
 - [`@blueheartsworkshop/typed-firestore-odm/web`](#typed-firestore-odmweb)
 - [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod)
+- [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen)
 - [트러블슈팅 FAQ](#트러블슈팅-faq)
 
 읽기 쉽도록 시그니처는 줄여 썼다. 여기서 `M`은 모델 타입, `Data`는 `Record<string, unknown>`이다.
@@ -25,14 +26,13 @@ entrypoint별로 정리했다. 각 섹션은 시그니처, 파라미터 제약 �
 ### `defineModel`
 
 ```ts
-function defineModel<
-  const TName extends string,
-  TSchemas extends SchemaSet,
-  const TSubcollections extends Record<string, AnyModel> = Record<string, never>,
-  TInjectId extends boolean = true,
->(
-  options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId>,
-): Model<TName, TSchemas, TSubcollections, TInjectId>;
+// 축약형: `schema: X`는 `schemas: { base: X }`와 같다
+function defineModel(options: ModelShorthandOptions<TName, TBase, TSubcollections, TInjectId, TScopes>):
+  Model<TName, { readonly base: TBase }, TSubcollections, TInjectId, TScopes>;
+
+// 전체형
+function defineModel(options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes>):
+  Model<TName, TSchemas, TSubcollections, TInjectId, TScopes>;
 ```
 
 #### 파라미터 제약 및 기본값
@@ -40,20 +40,25 @@ function defineModel<
 | 옵션 | 타입 | 기본값 | 제약 / 비고 |
 | --- | --- | --- | --- |
 | `name` | `string` | 필수 | 비어 있지 않고 `/`를 포함하지 않는 단일 경로 세그먼트 |
-| `schemas` | `SchemaSet` | 필수 | `{ base, get?, set?, create? }` Standard Schema v1 객체. 검증은 **동기 방식**이어야 함 |
+| `schemas` | `SchemaSet` | `schema`가 없으면 필수 | `{ base, get?, set?, create? }` Standard Schema v1 객체. 검증은 **동기 방식**이어야 함 |
+| `schema` | Standard Schema v1 | — | `schemas: { base: schema }`의 축약형. `schemas`와 함께 쓸 수 없음 |
 | `archiveCollectionName` | `string` | `` `archived_${name}` `` | 비어 있지 않고 `/`를 포함하지 않는 단일 경로 세그먼트 |
+| `archive` | `string` | — | `archiveCollectionName`의 별칭. 둘 다 있으면 `archiveCollectionName`이 우선 |
 | `subcollections` | `Record<string, AnyModel>` | `{}` | key로 접근하는 자식 모델. 컬렉션 ID는 자식 `model.name` |
 | `readFilters` | `readonly ReadFilter[]` | `undefined` | `fromFirestoreGet`에서 `id` 주입 후, 검증 전에 순서대로 적용 |
 | `writeFilters` | `readonly WriteFilter[]` | `undefined` | `create`(`id` 제거 후, 검증 전), `set`, `update`(`stripUpdateFields` 전)에서 순서대로 적용 |
-| `immutableFields` | `readonly string[]` | `['id', 'createdAt']` | `set` / `update`에서 제거(중첩 제거를 위한 dot path 지원) |
+| `immutableFields` | `readonly string[]` | `['createdAt']` | `set` / `update`에서 제거(중첩 제거를 위한 dot path 지원). `injectId !== false`이면 `id`도 제거 |
 | `ignoreAttributesAtUpdate` | `readonly string[]` | `[]` | `set` / `update`에서 추가로 제거(dot path 지원) |
 | `injectId` | `boolean` | `true` | `fromFirestoreGet`에서 문서 ID를 `id`로 주입. `injectId !== false`일 때 `ModelGetData<M>`이 `{ readonly id: string }`을 자동 교차 |
-| `timestamps` | `{ enabled?, createdAtField?, updatedAtField?, archivedAtField? }` | 활성 | 기본 필드명: `'createdAt'`, `'updatedAt'`, `'archivedAt'`. [컨버터](./converters.ko.md#타임스탬프) 참고 |
+| `timestamps` | `boolean \| { enabled?, createdAtField?, updatedAtField?, archivedAtField? }` | 활성 | `true` / `false`는 `{ enabled: true }` / `{ enabled: false }`의 축약형. 기본 필드명: `'createdAt'`, `'updatedAt'`, `'archivedAt'`. [컨버터](./converters.ko.md#타임스탬프) 참고 |
 | `parentalIdField` | `string \| false` | `'parentalId'` | `parentId !== undefined`이고 입력·검증 출력 모두에 없을 때만 `create`에서 기록 |
 | `validateOnGet` | `boolean` | `true` | 기본 읽기 검증 여부(호출별 `{ validate }` 또는 `select()`로 덮어씀) |
 | `validateOnWrite` | `boolean` | `true` | `create`(`create ?? set ?? base`)와 merge가 아닌 `set`(`set ?? base`) 검증. `update`와 merge `set`은 검증하지 않음 |
+| `transforms` | `{ [field]?: { read?, write? } }` | `undefined` | **최상위** 필드 단위 변환. [transform과 hook](#transform과-hook) 참고 |
+| `hooks` | `{ beforeCreate?, beforeSet?, beforeUpdate?, afterRead? }` | `undefined` | 라이프사이클 hook. [transform과 hook](#transform과-hook) 참고 |
+| `scopes` | `Record<string, (query, ...args) => TypedQuery>` | `{}` | 이름 붙인 쿼리 조각. `collection.scopes` / `group.scopes`로 노출. [scope](#scope) 참고 |
 
-> **참고:** `immutableFields`를 `[]`로 지정해도 `'id'`는 `set` / `update`에서 항상 제거된다.
+> **참고:** `injectId !== false`이면 `immutableFields`를 `[]`로 지정해도 `'id'`는 `set` / `update`에서 제거된다.
 
 #### 예외 매트릭스
 
@@ -68,7 +73,7 @@ function defineModel<
 
 #### 엣지 케이스
 
-- Zod `z.object(...)` 스키마를 쓸 때, 주입되는 `id`, `createdAt`, `updatedAt`, `parentalId` 필드를 `schemas.get`(또는 `schemas.base`)에 선언하지 않으면 읽기 시 조용히 제거된다.
+- Zod `z.object(...)` 스키마를 쓸 때 `createdAt`, `updatedAt`, `parentalId`를 `schemas.get`(또는 `schemas.base`)에 선언하지 않으면 읽기 시 조용히 제거된다. 주입한 `id`는 스키마 출력에 없으면 검증 후 다시 붙인다. `schema` 축약형을 쓸 때는 그 스키마 하나에 해당 필드를 optional로 선언한다.
 - `archiveCollectionName` 기본값은 모델 생성 시점에 결정되며, `Model` 속성은 `readonly`이므로 이후에 `name`을 바꿀 수 없다.
 
 ```ts
@@ -95,6 +100,97 @@ await users.create({ name: 'Ada', age: 36 }, 'ada');
 const ada = await users.doc('ada').get();
 ```
 
+#### transform과 hook
+
+```ts
+interface FieldTransform<TValue> {
+  read?(value: any, context: ReadContext): any;
+  write?(value: TValue, context: WriteContext): any;
+}
+
+interface LifecycleHooks {
+  beforeCreate?: WriteFilter;
+  beforeSet?: WriteFilter;    // merge `set` / `merge()`에도 적용
+  beforeUpdate?: WriteFilter;
+  afterRead?: ReadFilter;
+}
+```
+
+| 방향 | 순서 |
+| --- | --- |
+| 쓰기(`create`, `set`, `update`) | `writeFilters` → `transforms.write` → `beforeCreate` / `beforeSet` / `beforeUpdate` → 제외 필드 제거와 검증 |
+| 읽기 | `id` 주입 → `readFilters` → `transforms.read` → `afterRead` → 검증 |
+
+- `create`에서는 쓰기 단계 전에 `id`를 제거한다.
+- `transforms`는 최상위 key에만 적용한다. `update()`의 점 경로 key(`'profile.name'`)는 변환하지 않는다.
+- `write`는 `undefined`와 FieldValue sentinel을 건너뛰고, `read`는 없거나 `undefined`인 값을 건너뛴다.
+- 검증은 변환된 값에 대해 실행하므로 해당 방향의 스키마를 만족해야 한다(변환이 타입을 바꾸면 `get` / `set` 스키마를 나눈다).
+- 쿼리 값(`where`, cursor)은 **변환하지 않는다**. 저장된 형태의 값을 전달한다.
+- `getRaw()`, `archive`, `restore`는 transform과 hook을 실행하지 않는다.
+- filter와 hook은 동기 함수이며 사용할 데이터 객체를 반환한다.
+
+#### scope
+
+각 scope는 첫 번째 인자로 새 쿼리를 받아 쿼리를 반환한다. 나머지 인자는 호출자에게 노출된다.
+
+```ts
+const Member = defineModel({
+  name: 'members',
+  schema: z.object({ email: z.string(), age: z.number(), createdAt: timestampSchema().optional() }),
+  timestamps: true,
+  archive: 'members_trash',
+  transforms: { email: { write: email => email.trim().toLowerCase() } },
+  hooks: { beforeCreate: data => ({ ...data, age: data.age ?? 0 }) },
+  scopes: {
+    adults: query => query.where('age', '>=', 18),
+    olderThan: (query, age: number) => query.where('age', '>', age),
+  },
+});
+
+const members = Member.collection(createMemoryAdapter());
+await members.scopes.adults().orderBy('age').get();
+await members.scopes.olderThan(30).count();
+```
+
+scope의 결과는 일반 `TypedQuery`이므로 builder와 종결 메서드를 이어서 호출할 수 있다. scope끼리는 체이닝할 수 없고, `ArchiveCollection`에는 `scopes`가 없다.
+
+---
+
+### `defineSchema`
+
+컬렉션 계층을 위에서 아래로 선언한다. 모든 노드는 `Model`이 되며, `subcollections`는 부모보다 먼저 만들어진다.
+
+```ts
+function defineSchema<const TTree extends SchemaTree>(tree: TTree): SchemaModels<TTree>;
+
+interface SchemaTree { readonly [key: string]: SchemaNode }
+type SchemaNode = AnyModel | SchemaNodeConfig;
+```
+
+- `SchemaNodeConfig`는 `schema` **또는** `schemas`와 그 밖의 `defineModel` 옵션을 받는다. `name`은 선택이며 기본값은 노드 key이고, `subcollections`는 중첩 `SchemaTree`다.
+- 노드에 기존 `Model`을 넣으면 그대로 사용한다.
+- `SchemaModels<TTree>`는 key별 모델 타입 맵이므로 결과를 `createDatabase`에 그대로 전달할 수 있다.
+- `defineSchema` 안에서는 `transforms` 값과 `scopes`의 `query` 인자에 문맥 타입이 적용되지 않는다(`any`). 따라서 `scopes` 호출 결과의 타입이 사라진다. 타입이 지정된 scope나 transform이 필요하면 해당 노드를 `defineModel`로 만들어 트리에 넣는다.
+- 순수 인메모리 구성이며 **Firestore RPC 0회**다. 예외는 `defineModel`과 같다.
+
+```ts
+const models = defineSchema({
+  orgs: {
+    schema: z.object({ name: z.string() }),
+    subcollections: {
+      projects: {
+        schema: z.object({ title: z.string() }),
+        subcollections: { tasks: { schema: z.object({ title: z.string(), done: z.boolean() }) } },
+      },
+    },
+  },
+});
+
+const db = createDatabase(createMemoryAdapter(), models);
+await db.collections.orgs.doc('acme').sub.projects.doc('p1').sub.tasks.create({ title: 'Ship', done: false });
+const open = await db.groups.tasks.find({ where: { done: false } });
+```
+
 ---
 
 ### `Model`
@@ -107,12 +203,13 @@ const ada = await users.doc('ada').get();
 | `archiveCollectionName` | `string` | 읽기 전용 아카이브 컬렉션 ID |
 | `subcollections` | `TSubcollections` | 읽기 전용 자식 모델 맵 |
 | `injectId` | `TInjectId` | `id` 주입 제어 읽기 전용 플래그(기본값 `true`) |
+| `scopes` | `TScopes` | 읽기 전용 scope 정의(기본값 `{}`) |
 | `isBase(value)` | `value is InferSchemaInput<TSchemas['base']>` | `base` 스키마 입력의 동기 type guard |
 | `isGet(value)` | `value is InferGetInput<TSchemas>` | `get ?? base` 스키마 입력의 동기 type guard |
 | `isSet(value)` | `value is InferSetInput<TSchemas>` | `set ?? base` 스키마 입력의 동기 type guard |
 | `isCreate(value)` | `value is InferCreateInput<TSchemas>` | `create ?? set ?? base` 스키마 입력의 동기 type guard |
 | `withSubcollections(subcollections)` | `Model<TName, TSchemas, MergeSubcollections<TSubcollections, TExtra>, TInjectId>` | 서브컬렉션을 추가·덮어쓴 새 `Model` 반환 |
-| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId>` | `readFilters`/`writeFilters`(이어 붙임), `immutableFields`(중복 제거, 기본 `['id', 'createdAt']` 유지), `ignoreAttributesAtUpdate`(중복 제거), `subcollections`를 병합한 새 `Model` 반환 |
+| `extend(overrides)` | `Model<TNextName, TNextSchemas, MergeSubcollections<…>, TNextInjectId, MergeScopes<…>>` | `readFilters`/`writeFilters`(이어 붙임), `immutableFields`(중복 제거, 기본 `['createdAt']` 유지), `ignoreAttributesAtUpdate`(중복 제거), `subcollections`, `transforms`(필드별), `hooks`(hook별), `scopes`(이름별)를 병합한 새 `Model` 반환. `schema` 축약형이 아닌 `schemas`를 받음 |
 | `collection(adapter, path = name)` | `Collection<this>` | `joinPath`로 `path` 정규화 |
 | `collectionGroup(adapter)` | `CollectionGroup<this>` | `collectionId = name` 범위 |
 | `archiveCollection(adapter, path = archiveCollectionName)` | `ArchiveCollection<this>` | 기본값은 **최상위** 아카이브 컬렉션 |
@@ -132,7 +229,7 @@ const ada = await users.doc('ada').get();
 
 - `model.archiveCollection(adapter)`는 **최상위** 아카이브 컬렉션(`archived_<name>`)을 가리킨다. 서브컬렉션 문서는 같은 부모 아래의 형제 컬렉션을 쓰도록 `collection.archiveCollection()` 또는 `document.archiveCollection()`을 사용한다.
 - `isBase`, `isGet`, `isSet`, `isCreate`는 동기 검증을 실행하며, 실패 시 `SchemaValidationError`를 던지지 않고 `false`를 반환한다.
-- `model.extend(overrides)`는 원본 모델을 변경하지 않고 병합된 옵션으로 새 `Model` 인스턴스를 만든다. `overrides.immutableFields`를 넘기면 기존 보호 필드를 버리지 않고 기존 값(또는 기본값 `['id', 'createdAt']`)과 병합한다.
+- `model.extend(overrides)`는 원본 모델을 변경하지 않고 병합된 옵션으로 새 `Model` 인스턴스를 만든다. `overrides.immutableFields`를 넘기면 기존 보호 필드를 버리지 않고 기존 값(또는 기본값 `['createdAt']`)과 병합한다.
 
 ---
 
@@ -172,6 +269,7 @@ interface Database<TModels extends Record<string, AnyModel>> {
   readonly collections: DatabaseCollections<TModels>;
   readonly groups: DatabaseGroups<TModels>;
   readonly archives: DatabaseArchives<TModels>;
+  batch(callback: (batch: TypedBatch) => void | Promise<void>): Promise<void>;
   batch(): TypedBatch;
   transaction<T>(callback: (tx: TypedTransaction) => T | Promise<T>): Promise<T>;
 }
@@ -182,12 +280,19 @@ interface Database<TModels extends Record<string, AnyModel>> {
 | `adapter` | `FirestoreAdapter` | 공유 어댑터 인스턴스 |
 | `models` | `TModels` | `createDatabase`에 전달한 원본 모델 맵 |
 | `collections` | `{ readonly [K in keyof TModels]: Collection<TModels[K]> }` | 모델 key별 사전 생성된 `Collection` |
-| `groups` | `{ readonly [K in keyof TModels]: CollectionGroup<TModels[K]> }` | 모델 key별 사전 생성된 `CollectionGroup` |
+| `groups` | `DatabaseGroups<TModels>` | 모델 key와 **모든 중첩 서브컬렉션 key**별 `CollectionGroup`(`CollectAllModels<TModels>`) |
 | `archives` | `{ readonly [K in keyof TModels]: ArchiveCollection<TModels[K]> }` | 모델 key별 사전 생성된 최상위 `ArchiveCollection` |
-| `batch()` | `TypedBatch` | `createTypedBatch(adapter)` 단축 메서드 |
+| `batch()` | `TypedBatch` | `createTypedBatch(adapter)` 단축 메서드. `commit()`은 직접 호출 |
+| `batch(callback)` | `Promise<void>` | 동기·비동기 콜백을 실행한 뒤 커밋. 콜백이 throw하거나 reject하면 아무것도 커밋하지 않음 |
 | `transaction(callback)` | `Promise<T>` | `runTypedTransaction(adapter, callback)` 단축 메서드 |
 
 순수 인메모리 구성이며 **Firestore RPC 0회**다.
+
+`collections`와 `archives`에는 전달한 key만 있다. `groups`는 중첩 `subcollections`까지 수집한다.
+
+- key가 겹치면 더 얕은 단계가 우선한다. 즉 최상위 key가 같은 이름의 서브컬렉션보다 우선한다.
+- `CollectAllModels`의 타입은 서브컬렉션 5단계까지만 추적한다. 런타임에는 모든 단계를 등록한다.
+- 서브컬렉션 타입이 `Record<string, AnyModel>`뿐인 모델은 타입이 지정된 key를 만들지 않는다.
 
 ```ts
 import { createDatabase, createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
@@ -195,6 +300,7 @@ import { createDatabase, createMemoryAdapter } from '@blueheartsworkshop/typed-f
 const db = createDatabase(createMemoryAdapter(), { users: User, posts: Post });
 await db.collections.users.create({ name: 'Ada', age: 36 }, 'ada');
 const allPosts = await db.groups.posts.getAll();
+await db.batch(batch => batch.delete(db.collections.posts.doc('old')));
 await db.transaction(async tx => {
   const user = await tx.get(db.collections.users.doc('ada'));
   if (user) tx.update(db.collections.users.doc('ada'), { age: user.age + 1 });
@@ -213,7 +319,10 @@ await db.transaction(async tx => {
 | `create(data, id?)` | `Promise<Document<M>>` | Admin: 쓰기 1회 · Web: 트랜잭션 1회(읽기 1 + 쓰기 1) |
 | `getMany(ids, options?)` | `Promise<readonly (ModelGetData<M> \| undefined)[]>` | `[]` → **RPC 0회**. Admin: `db.getAll` 1회 · Web: `ceil(uniqueIds / 30)`개의 `in` 쿼리 |
 | `getAll(options?)` | `Promise<readonly ModelGetData<M>[]>` | 쿼리 RPC 1회. 문서당 읽기 1회 과금(빈 컬렉션도 Firestore는 최소 1회) |
-| `query()` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회** |
+| `query(spec?)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회**. `spec`은 [`QuerySpec`](#queryspec) |
+| `find(spec?, options?)` | `Promise<readonly T[]>` | `query(spec).get(options)`. 쿼리 RPC 1회 |
+| `findOne(spec?, options?)` | `Promise<T \| undefined>` | `query(spec).first(options)`. 쿼리 RPC 1회 |
+| `scopes` | `BoundScopes<M['scopes']>` | **RPC 0회.** 호출할 때마다 이 컬렉션의 새 쿼리에서 시작. [scope](#scope) 참고 |
 | `where<P, Op>(field, op, value)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회**. `field`는 `QueryField<ModelGetData<M>>`, `value`는 `WhereValue<..., Op>` |
 | `orderBy(field, direction?)` | `TypedQuery<M>` | 종결 메서드 호출 전까지 **RPC 0회**. `field`는 `QueryField<ModelGetData<M>>` |
 | `select<const Fields>(...fields)` | `TypedQuery<M, SelectResult<ModelGetData<M>, Fields[number]>>` | 종결 메서드 호출 전까지 **RPC 0회**. 결과 타입을 좁히고 `validate` 기본값은 `false` |
@@ -267,6 +376,8 @@ class TypedQuery<
   TModel extends AnyModel,
   TResult = ModelGetData<TModel>,
   TQuery = ModelGetData<TModel>,
+  TRaw = Record<string, unknown>,
+  TProjection = TQuery,
 >
 ```
 
@@ -276,6 +387,7 @@ class TypedQuery<
 
 | Builder | 시그니처 / 허용 값 | 제약 / 비고 |
 | --- | --- | --- |
+| `apply(spec)` | `spec: QuerySpec<TQuery, TSelect>` | [`QuerySpec`](#queryspec)의 모든 절을 추가. `spec.select`가 있으면 결과 타입을 좁힘 |
 | `where<P extends QueryField<TQuery>, Op extends WhereFilterOp>(field, op, value)` | `op`: `< <= == != >= > array-contains in array-contains-any not-in` | `TQuery` 기준 엄격한 필드 경로 타이핑. `value`는 `WhereValue<P extends '__name__' ? string : PathValue<TQuery, P>, Op>` |
 | `orderBy(field, direction?)` | `field: QueryField<TQuery>`, `direction?: 'asc' \| 'desc'`(SDK 기본 `'asc'`) | Firestore에서는 다중 필드·필터 정렬 시 색인이 필요함 |
 | `select<const Fields extends readonly FieldPath<TQuery>[]>(...fields)` | 반환: `TypedQuery<TModel, SelectResult<TQuery, Fields[number]>, TQuery>` | `{ validate }`를 명시하지 않으면 `validate`를 자동으로 `false`로 설정 |
@@ -283,6 +395,39 @@ class TypedQuery<
 | `limitToLast(count)` | `count: number` | 최소 1개 이상의 `orderBy` 필요 |
 | `startAt(...values)` / `startAfter(...values)` | snapshot이 아닌 cursor **값** | `orderBy` 개수·순서와 일치해야 함(Memory는 초과 시 `Error('Too many cursor values')`) |
 | `endAt(...values)` / `endBefore(...values)` | snapshot이 아닌 cursor **값** | `startAt` / `startAfter`와 동일 |
+
+#### `QuerySpec`
+
+builder의 선언형 표현이며 `query(spec)`, `find`, `findOne`, `apply`가 받는다.
+
+```ts
+interface QuerySpec<T, TSelect> {
+  where?: WhereSpec<T>;
+  orderBy?: OrderBySpec<T>;      // { age: 'desc' } 또는 [{ field: 'age', direction: 'desc' }]
+  select?: TSelect;              // readonly FieldPath<T>[]
+  limit?: number;
+  limitToLast?: number;
+  startAt?: readonly unknown[];
+  startAfter?: readonly unknown[];
+  endAt?: readonly unknown[];
+  endBefore?: readonly unknown[];
+}
+```
+
+```ts
+await users.find({
+  where: { name: { in: ['Ada', 'Grace'] }, age: { gte: 18, lt: 65 } },
+  orderBy: { age: 'desc' },
+  select: ['name', 'age'],
+  limit: 10,
+});
+const ada = await users.findOne({ where: { name: 'Ada' } });
+```
+
+- `where`의 일반 값은 `==`를 뜻한다. **모든** key가 연산자인 plain object는 연산자 맵이다. Firestore 연산자(`'=='`, `'>='`, `'in'`, …) 또는 별칭 `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `notIn`, `arrayContains`, `arrayContainsAny`를 쓴다. key가 모두 연산자처럼 보이는 맵 필드를 비교하려면 `{ '==': value }`로 쓴다.
+- 값이 `undefined`인 필드나 연산자는 비교하지 않고 **건너뛴다**. 선택 필터에는 편리하지만, ID나 테넌트 값이 `undefined`이면 쿼리 범위가 넓어진다.
+- `orderBy` 객체 형태는 key 순서가 정렬 우선순위이며, 방향이 `undefined`인 key는 건너뛴다. 배열 형태는 `direction`을 생략하면 SDK 기본값을 쓴다.
+- 각 절은 대응하는 체이닝 호출과 똑같이 추가되므로 Firestore 제약과 색인 요구 사항도 같다.
 
 #### 종결 메서드
 
@@ -337,7 +482,7 @@ class TypedQuery<
 
 속성: `collectionId`(`model.name`과 같음), `model`, `adapter`.
 
-메서드: `query()`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
+메서드: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
 
 `Collection` 및 `TypedQuery`와 동일한 엄격한 필드 경로 타이핑(`QueryField`, `WhereValue`, `SelectResult`, `TypedAggregateSpec`, `NumericFieldPath`)을 사용한다.
 
@@ -370,10 +515,12 @@ class TypedQuery<
 | `set(data)` | 문서 전체 덮어쓰기. `set ?? base` 검증, 제외 필드 이중 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
 | `set(data, { merge: true })` | 부분 병합. 스키마 검증 **안 함**, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
 | `set(data, { mergeFields })` | 지정 필드 병합. 스키마 검증 **안 함**, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
+| `merge(data)` | `set(data, { merge: true })`의 축약형 | 쓰기 RPC 1회 |
 | `update(data)` | 부분 갱신. 스키마 검증 **안 함**, 제외 필드 제거, `updatedAt` 설정. 없으면 실패 | 쓰기 RPC 1회 |
 | `delete()` | 문서 삭제(없어도 성공하는 멱등 연산) | 쓰기 RPC 1회 |
 | `archive(archiveCollection?)` | `archiveCollection.archiveDocument(this)`로 위임 | 트랜잭션 1회(읽기 1 + 생성 1 + 삭제 1) |
 | `subcollection(key)` | 자식 `Collection<ModelSubcollections<M>[K]>` | **RPC 0회** |
+| `sub` | `DocumentSubcollections<M>`: 속성 방식 접근. `doc.sub.tasks`는 `doc.subcollection('tasks')`와 같음 | **RPC 0회** |
 | `archiveCollection()` | 같은 부모 아래 형제 `ArchiveCollection<M>` | **RPC 0회** |
 
 #### 파라미터 제약 및 기본값
@@ -400,6 +547,7 @@ class TypedQuery<
 #### 엣지 케이스
 
 - **비-merge `set()`은 `createdAt`을 보존하지 않는다:** 문서 전체를 덮어쓰고 `updatedAt`만 찍으므로, `createdAt`을 유지하려면 `update()`나 `set(data, { merge: true })`를 사용한다.
+- **`sub`의 없는 key:** `doc.sub.unknown`은 `undefined`이고 타입 오류다. `subcollection('unknown')`은 `TypeError`를 던진다.
 - **Memory `mergeFields` 검사:** `mergeFields`에 적은 필드가 `data`에서 `undefined`이면 `MemoryAdapter`는 `Error('Missing merge field: ...')`를 던진다.
 - **`exists()` 비용:** Firestore SDK에는 무료 존재 확인 API가 없으므로 `exists()`는 전체 문서 읽기로 과금된다.
 
@@ -417,20 +565,23 @@ class DocumentNotFoundError extends Error {
 
 - `name`은 `'DocumentNotFoundError'`.
 - 메시지는 `` `Document not found: ${path}` ``.
-- `Document.getOrThrow()`, `ArchiveCollection.restore()`, `TypedTransaction.archive()`(`Document.archive()`·`ArchiveCollection.archiveDocument()` 내부 포함)에서 발생한다.
+- `Document.getOrThrow()`, `ArchiveCollection.restore()`, `TypedTransaction.getOrThrow()`, `TypedTransaction.archive()`(`Document.archive()`·`ArchiveCollection.archiveDocument()` 내부 포함)에서 발생한다.
 
 ---
 
 ### `ArchiveCollection`
 
-속성: `path`(`joinPath`로 정규화), `model`, `adapter`.
+속성: `path`(`joinPath`로 정규화), `parentId`(`string | undefined`), `model`, `adapter`.
 
 | 메서드 | 동작 | I/O 및 비용 |
 | --- | --- | --- |
 | `doc(id)` | 아카이브 내부의 `Document<M>` | **RPC 0회** |
 | `get(id)` / `getRaw(id)` | 저장된 **원본** 데이터 또는 `undefined` | 읽기 RPC 1회 |
 | `getAll()` | 전체 기록의 **원본** 데이터 | 쿼리 RPC 1회 |
-| `query()` | `archivedAt` 등 아카이브 필드로 조회한다. `get()`, `first()`, `paginate()`는 모델 변환을 적용한다. `getRaw()`는 선택한 저장 필드 타입을 반환한다. | 종결 전 **RPC 0회** |
+| `query(spec?)` | `archivedAt` 등 아카이브 필드로 조회한다. `get()`, `first()`, `paginate()`는 모델 변환을 적용한다. `getRaw()`는 선택한 저장 필드 타입을 반환한다. | 종결 전 **RPC 0회** |
+| `find(spec?, options?)` / `findOne(spec?, options?)` | 모델 변환을 적용하는 `query(spec).get(options)` / `.first(options)`. `spec`은 `ModelArchivedData<M>` 기준으로 타입 지정 | 쿼리 RPC 1회 |
+| `where`, `orderBy`, `select`, `limit` | `query()`의 같은 builder 단축 메서드 | 종결 전 **RPC 0회** |
+| `aggregate`, `count`, `sum`, `average`, `paginate`, `stream` | `TypedQuery`와 동일 | `TypedQuery`와 동일 |
 | `archiveDocument(sourceDoc)` | `runTypedTransaction(this.adapter, tx => tx.archive(sourceDoc, this))` | 트랜잭션 1회(읽기 1 + 생성 1 + 삭제 1) |
 | `restore(id, targetCollection)` | 트랜잭션으로 복원하고 복원된 `Document<M>` 반환 | 트랜잭션 1회(읽기 1 + 생성 1 + 삭제 1) |
 | `purge(id)` | 아카이브 기록 영구 삭제(멱등) | 쓰기 RPC 1회 |
@@ -450,6 +601,7 @@ class DocumentNotFoundError extends Error {
 
 - **`get()` / `getAll()`은 변환하지 않는다:** 반환 타입은 `ModelArchivedData<M>`이지만 내부적으로 `getRaw()`를 호출하므로 검증, `readFilters`, `id` 주입을 하지 않는다.
 - **`query().get()`은 변환한다:** `archive.get(id)`와 달리 `archive.query().get()`은 `fromFirestoreGet`과 `get ?? base` 검증을 실행한다. 아카이브 문서에 필수 필드가 없거나 스키마에 없는 `archivedAt`이 있다면 `{ validate: false }`를 넘겨야 한다.
+- **spec의 `select`:** `query(spec)`, `find`, `findOne`은 `.select()`처럼 결과 타입을 선택한 필드로 좁히고(`id`가 있으면 유지) 검증을 자동으로 끈다.
 - **`restore()`는 `set` 검증을 하지 않는다:** `pipeline.toFirestoreRestore`로 `archivedAtField`(`injectId: false`가 아니면 `id`도)를 제거하고 `updatedAt`만 갱신하며, 기존 `createdAt`과 저장 필드를 유지한다.
 
 ---
@@ -474,6 +626,8 @@ const transaction: { run: typeof runTypedTransaction; batch: typeof createTypedB
 | `update(doc, data)` | ✓ | ✓ | 동기(대기열) |
 | `delete(doc)` | ✓ | ✓ | 동기(대기열) |
 | `get(doc, options?)` / `getRaw(doc)` | ✓ | | 비동기(Promise) |
+| `getOrThrow(doc, options?)` | ✓ | | 비동기(Promise. 없으면 `DocumentNotFoundError`로 reject) |
+| `getMany(docs, options?)` | ✓ | | 비동기(Promise. 문서당 트랜잭션 읽기 1회, 입력 순서 유지, 없으면 `undefined`) |
 | `archive(doc, archiveCollection?)` | ✓ | | 비동기(Promise: 읽기 후 쓰기 대기열 추가) |
 | `commit()` | | ✓ | 비동기(Promise) |
 
@@ -489,9 +643,9 @@ const transaction: { run: typeof runTypedTransaction; batch: typeof createTypedB
 | --- | --- |
 | `TypeError` | `doc.adapter !== txAdapter` 또는 `archiveCollection.adapter !== txAdapter` |
 | `TypeError` | `tx.archive(doc, archive)`에서 `archive.doc(doc.id).path === doc.path` |
-| `DocumentNotFoundError` | `tx.archive(doc)` 호출 시 `doc`이 없음 |
+| `DocumentNotFoundError` | `tx.archive(doc)` 또는 `tx.getOrThrow(doc)` 호출 시 `doc`이 없음 |
 | `SchemaValidationError` | `create` / 비-merge `set`이 `set ?? base`에 실패하거나 `tx.get`이 `get ?? base`에 실패함 |
-| `Error` | 쓰기 대기열 추가 후 `tx.get` / `tx.getRaw` / `tx.archive` 호출(`Transaction reads must precede writes`) |
+| `Error` | 쓰기 대기열 추가 후 `tx.get` / `tx.getOrThrow` / `tx.getMany` / `tx.getRaw` / `tx.archive` 호출(`Transaction reads must precede writes`) |
 | `Error` | 이미 커밋된 `TypedBatch`에 쓰기 메서드 또는 `commit()` 재호출(`Batch has already been committed`) |
 | `Error` | `MemoryAdapter`: 충돌 재시도 5회 초과(`Transaction conflicted with concurrent writes`) |
 
@@ -559,7 +713,9 @@ const pipeline: ConverterPipeline; // default options, no schemas
 - **중첩 제외 후 빈 객체 제거:** dot-path 제외로 중첩 map의 모든 key가 사라지면, 기존 map을 `{}`로 덮어쓰지 않도록 부모 key도 함께 드롭한다. sentinel과 `TimestampLike`는 map으로 순회하지 않고 원자 값으로 취급한다.
 - **I/O 및 비용:** 순수 CPU. **Firestore RPC 0회.**
 
-타입: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `WriteFilter`, `ConverterPipelineOptions`. [컨버터](./converters.ko.md)를 참고한다.
+`ConverterPipelineOptions`는 `transforms`, `hooks`, boolean `timestamps`도 받는다. 위 표의 "`writeFilters` 실행"은 `writeFilters`, `transforms.write`, 해당 쓰기 hook 순서를 뜻하고, 읽기는 `readFilters`, `transforms.read`, `hooks.afterRead` 순서다. [transform과 hook](#transform과-hook) 참고.
+
+타입: `ConverterMode`, `ReadContext`, `WriteContext`, `ReadFilter`, `WriteFilter`, `ConverterPipelineOptions`, `FieldTransform`, `LifecycleHooks`, `TimestampOptions`. [컨버터](./converters.ko.md)를 참고한다.
 
 ---
 
@@ -629,8 +785,13 @@ const pipeline: ConverterPipeline; // default options, no schemas
 | `ModelUpdateInput<M>` | `update`의 입력(`UpdateData<InferSetInput<M['schemas']>>`, 점 경로 허용) |
 | `ModelArchivedData<M>` | `InferBaseData<M['schemas']> & { archivedAt?: TimestampLike }`. `injectId: false`가 아니면 `id`를 제외 |
 | `ModelSubcollections<M>` | 선언한 자식 모델 |
+| `DocumentSubcollections<M>` | `document.sub`의 타입 |
+| `CollectAllModels<TModels>` | 전달한 모델과 중첩 서브컬렉션 모델(최대 5단계)을 선언한 key로 모은 타입 |
+| `SchemaModels<TTree>` / `SchemaNodeModel<TNode, TKey>` | `defineSchema`가 만드는 모델 타입 |
+| `QuerySpec<T, TSelect>` / `WhereSpec<T>` / `OrderBySpec<T>` | 선언형 쿼리 타입 |
+| `BoundScopes<TScopes>` | 첫 번째 쿼리 인자가 적용된 scope 함수 타입 |
 
-그 밖의 export 타입: `AnyModel`, `ModelOptions`, `ModelExtendOptions`, `BoundModel`, `Database`, `DatabaseCollections`, `DatabaseGroups`, `DatabaseArchives`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `CreateSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`, `IsLeafValue<T>`.
+그 밖의 export 타입: `AnyModel`, `ModelOptions`, `ModelShorthandOptions`, `ModelExtendOptions`, `ModelFieldTransforms`, `ModelScope`, `ModelScopes`, `ScopeDefinitions`, `ScopeQuery`, `SchemaTree`, `SchemaNode`, `SchemaNodeConfig`, `WhereFieldValue`, `WhereOperatorMap`, `QuerySpecResult`, `QuerySpecRaw`, `BoundModel`, `Database`, `DatabaseCollections`, `DatabaseGroups`, `DatabaseArchives`, `AnyStandardSchema`, `BaseSchema`, `GetSchema`, `SetSchema`, `CreateSchema`, `StandardSchemaV1`, `WhereFilterOp`, `OrderByDirection`, `DocumentIdMeta`, `TimestampsMeta`, `ParentalMeta`, `ArchiveMeta`, `JoinPath<A, B>`, `IsLeafValue<T>`.
 
 ---
 
@@ -747,6 +908,23 @@ const schemas = createModelSchemas({
 ```
 
 sentinel은 쓰기 검증 시 `ConverterPipeline`이 이미 처리하므로, 모델에 sentinel을 전달하려는 목적만이라면 대개 `withFieldValueSchema`가 필요 없다. 어떤 placeholder도 통과할 수 없는 제약(예: 숫자·배열의 `.min()`)에는 필요하며, 없으면 쓰기가 `SchemaValidationError`를 던진다.
+
+---
+
+## `@blueheartsworkshop/typed-firestore-odm/codegen`
+
+빌드 시점의 YAML → TypeScript 생성 기능이다. [YAML 코드 생성](./yaml-codegen.ko.md)을 참고한다.
+
+| Export | 시그니처 | 비고 |
+| --- | --- | --- |
+| `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | 검증·정규화. 실패 시 `YamlModelError` |
+| `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | TypeScript 소스 |
+| `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | 파싱 후 생성 |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | 서브컬렉션을 포함한 모든 모델의 `indexes`로 `{ indexes }` 생성. 동일한 항목은 중복 제거 |
+| `generateIndexesFromYaml` | `(yamlText: string) => string` | 같은 결과를 `firestore.indexes.json` 형식의 텍스트로 반환 |
+| `YamlModelError` | `class extends Error` | 선택적 `path`. 메시지는 경로로 시작 |
+
+타입: `SchemaLibrary`, `StringFormat`, `FieldSpec`, `TimestampsSpec`, `ModelSpec`, `ModelsConfig`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreIndexesConfig`.
 
 ---
 

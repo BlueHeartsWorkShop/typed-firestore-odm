@@ -2,6 +2,7 @@ import type { AggregateResult, AggregateSpec, DocumentSnapshotLike, QueryConstra
 import type { FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue } from '../types/field-paths';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import { getFieldByPath } from '../types/object-path';
+import { isPlainObject } from '../types/plain-object';
 import { readModel, readModelData, readRaw } from './conversion';
 import type { ReadOptions } from './conversion';
 import type { AnyModel, ModelGetData } from './model-types';
@@ -39,6 +40,115 @@ export type TypedAggregateFieldSpec<T> =
 
 export type TypedAggregateSpec<T> = Readonly<Record<string, TypedAggregateFieldSpec<T>>>;
 
+const OPERATORS: ReadonlyMap<string, WhereFilterOp> = new Map<string, WhereFilterOp>([
+  ['==', '=='], ['!=', '!='], ['<', '<'], ['<=', '<='], ['>', '>'], ['>=', '>='],
+  ['in', 'in'], ['not-in', 'not-in'], ['array-contains', 'array-contains'], ['array-contains-any', 'array-contains-any'],
+  ['eq', '=='], ['ne', '!='], ['lt', '<'], ['lte', '<='], ['gt', '>'], ['gte', '>='],
+  ['notIn', 'not-in'], ['arrayContains', 'array-contains'], ['arrayContainsAny', 'array-contains-any'],
+]);
+
+interface OperatorAliases {
+  readonly eq: '==';
+  readonly ne: '!=';
+  readonly lt: '<';
+  readonly lte: '<=';
+  readonly gt: '>';
+  readonly gte: '>=';
+  readonly notIn: 'not-in';
+  readonly arrayContains: 'array-contains';
+  readonly arrayContainsAny: 'array-contains-any';
+}
+
+export type WhereOperatorMap<V> = {
+  readonly [Op in WhereFilterOp]?: WhereValue<V, Op> | undefined;
+} & {
+  readonly [Alias in keyof OperatorAliases]?: WhereValue<V, OperatorAliases[Alias]> | undefined;
+};
+
+/** A plain value means equality; an object made only of operator keys is an operator map. */
+export type WhereFieldValue<V> = V | WhereOperatorMap<V> | undefined;
+
+export type WhereSpec<T> = {
+  readonly [P in QueryField<T>]?: WhereFieldValue<P extends '__name__' ? string : PathValue<T, P>> | undefined;
+};
+
+export type OrderBySpec<T> =
+  | readonly { readonly field: QueryField<T>; readonly direction?: OrderByDirection | undefined }[]
+  | { readonly [P in QueryField<T>]?: OrderByDirection | undefined };
+
+export interface QuerySpec<T, TSelect extends readonly FieldPath<T>[] | undefined = undefined> {
+  readonly where?: WhereSpec<T> | undefined;
+  readonly orderBy?: OrderBySpec<T> | undefined;
+  readonly select?: TSelect | undefined;
+  readonly limit?: number | undefined;
+  readonly limitToLast?: number | undefined;
+  readonly startAt?: readonly unknown[] | undefined;
+  readonly startAfter?: readonly unknown[] | undefined;
+  readonly endAt?: readonly unknown[] | undefined;
+  readonly endBefore?: readonly unknown[] | undefined;
+}
+
+/** Result type of a query built from a spec: narrowed only when the spec selects fields. */
+export type QuerySpecResult<TResult, TProjection, TSelect> =
+  TSelect extends readonly (infer F extends string)[] ? SelectResult<TProjection, F> : TResult;
+
+export type QuerySpecRaw<TRaw, TQuery, TSelect> =
+  TSelect extends readonly (infer F extends string)[]
+    ? string extends keyof TRaw ? TRaw : SelectResult<TQuery, F>
+    : TRaw;
+
+function isOperatorMap(value: unknown): value is Record<string, unknown> {
+  if (!isPlainObject(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length > 0 && keys.every(key => OPERATORS.has(key));
+}
+
+/** A `QuerySpec` with its model-specific typing erased. */
+interface ErasedQuerySpec {
+  readonly where?: object | undefined;
+  readonly orderBy?: object | undefined;
+  readonly select?: readonly string[] | undefined;
+  readonly limit?: number | undefined;
+  readonly limitToLast?: number | undefined;
+  readonly startAt?: readonly unknown[] | undefined;
+  readonly startAfter?: readonly unknown[] | undefined;
+  readonly endAt?: readonly unknown[] | undefined;
+  readonly endBefore?: readonly unknown[] | undefined;
+}
+
+function toConstraints(input: object): QueryConstraintSpec[] {
+  const spec = input as ErasedQuerySpec;
+  const constraints: QueryConstraintSpec[] = [];
+  for (const [field, condition] of Object.entries(spec.where ?? {})) {
+    if (condition === undefined) continue;
+    if (!isOperatorMap(condition)) {
+      constraints.push({ type: 'where', field, op: '==', value: condition });
+      continue;
+    }
+    for (const [key, value] of Object.entries(condition)) {
+      if (value !== undefined) constraints.push({ type: 'where', field, op: OPERATORS.get(key)!, value });
+    }
+  }
+  const { orderBy } = spec;
+  if (Array.isArray(orderBy)) {
+    for (const { field, direction } of orderBy as readonly { field: string; direction?: OrderByDirection }[]) {
+      constraints.push({ type: 'orderBy', field, direction });
+    }
+  } else if (orderBy !== undefined) {
+    for (const [field, direction] of Object.entries(orderBy as Record<string, OrderByDirection | undefined>)) {
+      if (direction !== undefined) constraints.push({ type: 'orderBy', field, direction });
+    }
+  }
+  if (spec.select !== undefined) constraints.push({ type: 'select', fields: spec.select });
+  if (spec.limit !== undefined) constraints.push({ type: 'limit', count: spec.limit });
+  if (spec.limitToLast !== undefined) constraints.push({ type: 'limitToLast', count: spec.limitToLast });
+  if (spec.startAt !== undefined) constraints.push({ type: 'startAt', values: spec.startAt });
+  if (spec.startAfter !== undefined) constraints.push({ type: 'startAfter', values: spec.startAfter });
+  if (spec.endAt !== undefined) constraints.push({ type: 'endAt', values: spec.endAt });
+  if (spec.endBefore !== undefined) constraints.push({ type: 'endBefore', values: spec.endBefore });
+  return constraints;
+}
+
 export class TypedQuery<
   TModel extends AnyModel,
   TResult = ModelGetData<TModel>,
@@ -71,6 +181,26 @@ export class TypedQuery<
   private resolveReadOptions(options?: ReadOptions): ReadOptions | undefined {
     if (options?.validate !== undefined) return options;
     return this.constraints.some(({ type }) => type === 'select') ? { ...options, validate: false } : options;
+  }
+
+  /** Appends every clause of a declarative spec, as the equivalent chained calls would. */
+  apply<const TSelect extends readonly FieldPath<TQuery>[] | undefined = undefined>(
+    spec: QuerySpec<TQuery, TSelect>,
+  ): TypedQuery<
+    TModel,
+    QuerySpecResult<TResult, TProjection, TSelect>,
+    TQuery,
+    QuerySpecRaw<TRaw, TQuery, TSelect>,
+    TProjection
+  > {
+    return new TypedQuery(
+      this.model,
+      this.source,
+      this.aggregateSource,
+      [...this.constraints, ...toConstraints(spec)],
+      this.isCollectionGroup,
+      this.knownParentId,
+    );
   }
 
   where<P extends QueryField<TQuery>, Op extends WhereFilterOp>(

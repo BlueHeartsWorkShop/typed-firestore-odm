@@ -5,14 +5,19 @@ import {
   assertCollectionPath, getDocumentIdFromPath, getDocumentParentId, getParentCollectionPath, getParentDocumentId, joinPath,
 } from '../types/paths';
 import { archiveDocumentInTransaction } from './archiving';
-import { assertPathSegment, prepareSetWrite, readModel, readRaw, siblingCollectionPath, writeData } from './conversion';
+import {
+  assertPathSegment, bindScopes, prepareSetWrite, readModel, readRaw, siblingCollectionPath, writeData,
+} from './conversion';
 import type { MergeSetOptions, ReadOptions } from './conversion';
 import { DocumentNotFoundError } from './errors';
 import type {
-  AnyModel, ModelArchivedData, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelSetInput, ModelSubcollections, ModelUpdateInput,
+  AnyModel, BoundScopes, ModelArchivedData, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelSetInput,
+  ModelSubcollections, ModelUpdateInput,
 } from './model-types';
 import { TypedQuery } from './query';
-import type { PageResult, PaginateOptions, StreamOptions, TypedAggregateSpec } from './query';
+import type {
+  PageResult, PaginateOptions, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions, TypedAggregateSpec,
+} from './query';
 
 export interface BulkWriteOptions {
   readonly chunkSize?: number | undefined;
@@ -76,7 +81,7 @@ async function runChunked<T>(
   await Promise.all(runners);
 }
 
-export class Collection<TModel extends AnyModel> {
+export class Collection<in out TModel extends AnyModel> {
   readonly path: string;
   readonly parentId: string | undefined;
 
@@ -114,15 +119,44 @@ export class Collection<TModel extends AnyModel> {
     return this.query().get(options);
   }
 
-  query(): TypedQuery<TModel> {
-    return new TypedQuery(
+  /** The model's named scopes, each starting from a fresh query on this collection. */
+  get scopes(): BoundScopes<NonNullable<TModel['scopes']>> {
+    return bindScopes<TModel>(this.model.scopes, () => this.query());
+  }
+
+  query<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
+    spec: QuerySpec<ModelGetData<TModel>, TSelect> | undefined,
+  ): TypedQuery<
+    TModel,
+    QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect>,
+    ModelGetData<TModel>,
+    QuerySpecRaw<Record<string, unknown>, ModelGetData<TModel>, TSelect>
+  >;
+  query(): TypedQuery<TModel>;
+  query(spec?: QuerySpec<ModelGetData<TModel>, any>): TypedQuery<TModel, any, ModelGetData<TModel>, any> {
+    const query = new TypedQuery(
       this.model,
       constraints => this.adapter.queryCollection(this.path, constraints),
-      (spec, constraints) => this.adapter.aggregateCollection(this.path, spec, constraints),
+      (aggregate, constraints) => this.adapter.aggregateCollection(this.path, aggregate, constraints),
       [],
       false,
       this.parentId ?? null,
     );
+    return spec === undefined ? query : query.apply(spec);
+  }
+
+  find<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
+    spec?: QuerySpec<ModelGetData<TModel>, TSelect>,
+    options?: ReadOptions,
+  ): Promise<readonly QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect>[]> {
+    return this.query().apply<TSelect>(spec ?? {}).get(options);
+  }
+
+  findOne<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
+    spec?: QuerySpec<ModelGetData<TModel>, TSelect>,
+    options?: ReadOptions,
+  ): Promise<QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect> | undefined> {
+    return this.query().apply<TSelect>(spec ?? {}).first(options);
   }
 
   where<P extends QueryField<ModelGetData<TModel>>, Op extends WhereFilterOp>(
@@ -225,7 +259,11 @@ export class Collection<TModel extends AnyModel> {
   }
 }
 
-export class Document<TModel extends AnyModel> {
+export type DocumentSubcollections<TModel extends AnyModel> = {
+  readonly [K in keyof ModelSubcollections<TModel> & string]: Collection<ModelSubcollections<TModel>[K]>;
+};
+
+export class Document<in out TModel extends AnyModel> {
   readonly id: string;
   readonly path: string;
   readonly parentId: string | undefined;
@@ -275,12 +313,29 @@ export class Document<TModel extends AnyModel> {
     await this.adapter.updateDocument(this.path, writeData(this, 'update', data));
   }
 
+  /** Shorthand for `set(data, { merge: true })`. */
+  merge(data: ModelMergeSetInput<TModel>): Promise<void> {
+    return this.set(data, { merge: true });
+  }
+
   delete(): Promise<void> {
     return this.adapter.deleteDocument(this.path);
   }
 
   archive(archiveCollection = this.archiveCollection()): Promise<void> {
     return archiveCollection.archiveDocument(this);
+  }
+
+  /** Property-style `subcollection()`: `org.sub.projects.doc('p1').sub.tasks`. */
+  get sub(): DocumentSubcollections<TModel> {
+    const accessors = {};
+    for (const key of Object.keys(this.model.subcollections)) {
+      Object.defineProperty(accessors, key, {
+        enumerable: true,
+        get: () => this.subcollection(key as any),
+      });
+    }
+    return accessors as DocumentSubcollections<TModel>;
   }
 
   subcollection<K extends keyof ModelSubcollections<TModel> & string>(
@@ -291,7 +346,7 @@ export class Document<TModel extends AnyModel> {
     if (!Object.hasOwn(subcollections, key) || model === undefined) {
       throw new TypeError(`Unknown subcollection: ${key}`);
     }
-    return new Collection(model, this.adapter, joinPath(this.path, model.name));
+    return new Collection(model as ModelSubcollections<TModel>[K], this.adapter, joinPath(this.path, model.name));
   }
 
   archiveCollection(): ArchiveCollection<TModel> {
@@ -304,12 +359,15 @@ export class Document<TModel extends AnyModel> {
   }
 }
 
+type ArchiveProjection<TModel extends AnyModel> =
+  ModelArchivedData<TModel> & Pick<ModelGetData<TModel>, Extract<'id', keyof ModelGetData<TModel>>>;
+
 type ArchiveQuery<TModel extends AnyModel> = TypedQuery<
   TModel,
   ModelGetData<TModel>,
   ModelArchivedData<TModel>,
   ModelArchivedData<TModel>,
-  ModelArchivedData<TModel> & Pick<ModelGetData<TModel>, Extract<'id', keyof ModelGetData<TModel>>>
+  ArchiveProjection<TModel>
 >;
 
 export class ArchiveCollection<TModel extends AnyModel> {
@@ -342,15 +400,92 @@ export class ArchiveCollection<TModel extends AnyModel> {
     return this.query().getRaw();
   }
 
-  query(): ArchiveQuery<TModel> {
+  private baseQuery(): ArchiveQuery<TModel> {
     return new TypedQuery(
       this.model,
       constraints => this.adapter.queryCollection(this.path, constraints),
-      (spec, constraints) => this.adapter.aggregateCollection(this.path, spec, constraints),
+      (aggregate, constraints) => this.adapter.aggregateCollection(this.path, aggregate, constraints),
       [],
       false,
       this.parentId ?? null,
     );
+  }
+
+  query<const TSelect extends readonly FieldPath<ModelArchivedData<TModel>>[] | undefined = undefined>(
+    spec: QuerySpec<ModelArchivedData<TModel>, TSelect> | undefined,
+  ): TypedQuery<
+    TModel,
+    QuerySpecResult<ModelGetData<TModel>, ArchiveProjection<TModel>, TSelect>,
+    ModelArchivedData<TModel>,
+    QuerySpecRaw<ModelArchivedData<TModel>, ModelArchivedData<TModel>, TSelect>,
+    ArchiveProjection<TModel>
+  >;
+  query(): ArchiveQuery<TModel>;
+  query(
+    spec?: QuerySpec<ModelArchivedData<TModel>, any>,
+  ): TypedQuery<TModel, any, ModelArchivedData<TModel>, any, ArchiveProjection<TModel>> {
+    const query = this.baseQuery();
+    return spec === undefined ? query : query.apply(spec);
+  }
+
+  find<const TSelect extends readonly FieldPath<ModelArchivedData<TModel>>[] | undefined = undefined>(
+    spec?: QuerySpec<ModelArchivedData<TModel>, TSelect>,
+    options?: ReadOptions,
+  ): Promise<readonly QuerySpecResult<ModelGetData<TModel>, ArchiveProjection<TModel>, TSelect>[]> {
+    return this.baseQuery().apply<TSelect>(spec ?? {}).get(options);
+  }
+
+  findOne<const TSelect extends readonly FieldPath<ModelArchivedData<TModel>>[] | undefined = undefined>(
+    spec?: QuerySpec<ModelArchivedData<TModel>, TSelect>,
+    options?: ReadOptions,
+  ): Promise<QuerySpecResult<ModelGetData<TModel>, ArchiveProjection<TModel>, TSelect> | undefined> {
+    return this.baseQuery().apply<TSelect>(spec ?? {}).first(options);
+  }
+
+  where<P extends QueryField<ModelArchivedData<TModel>>, Op extends WhereFilterOp>(
+    field: P,
+    op: Op,
+    value: WhereValue<P extends '__name__' ? string : PathValue<ModelArchivedData<TModel>, P>, Op>,
+  ): ArchiveQuery<TModel> {
+    return this.query().where(field, op, value);
+  }
+
+  orderBy(field: QueryField<ModelArchivedData<TModel>>, direction?: OrderByDirection): ArchiveQuery<TModel> {
+    return this.query().orderBy(field, direction);
+  }
+
+  select<const Fields extends readonly FieldPath<ModelArchivedData<TModel>>[]>(
+    ...fields: Fields
+  ) {
+    return this.query().select(...fields);
+  }
+
+  limit(count: number): ArchiveQuery<TModel> {
+    return this.query().limit(count);
+  }
+
+  aggregate<TSpec extends TypedAggregateSpec<ModelArchivedData<TModel>>>(spec: TSpec): Promise<AggregateResult<TSpec>> {
+    return this.query().aggregate(spec);
+  }
+
+  count(): Promise<number> {
+    return this.query().count();
+  }
+
+  sum(field: NumericFieldPath<ModelArchivedData<TModel>>): Promise<number> {
+    return this.query().sum(field);
+  }
+
+  average(field: NumericFieldPath<ModelArchivedData<TModel>>): Promise<number | null> {
+    return this.query().average(field);
+  }
+
+  paginate(options: PaginateOptions): Promise<PageResult<ModelGetData<TModel>>> {
+    return this.query().paginate(options);
+  }
+
+  stream(options?: StreamOptions): AsyncGenerator<ModelGetData<TModel>, void, void> {
+    return this.query().stream(options);
   }
 
   archiveDocument(sourceDoc: Document<TModel>): Promise<void> {

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, realpathSync, watch, writeFileSync } from 'nod
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { generateFromYaml } from '../codegen/generator';
+import { generateFromYaml, generateIndexesFromYaml } from '../codegen/generator';
 
 const USAGE = `Usage: typed-firestore-odm <command>
 
@@ -10,8 +10,9 @@ Commands:
   generate <input>   Generate TypeScript models from a YAML file
     -o, --out <file>     Output file (default: <input>.gen.ts)
     --schema <library>   zod (default) or valibot
+    --indexes <file>     Also write Firestore indexes (firestore.indexes.json)
     --watch              Regenerate when the input changes
-    --check              Exit 1 if the output is missing or out of date
+    --check              Exit 1 if an output is missing or out of date
   init [path]        Write a starter YAML file (default: models.yaml)
     --force              Overwrite an existing file
 
@@ -68,6 +69,7 @@ export function runCli(argv: readonly string[]): number {
       options: {
         out: { type: 'string', short: 'o' },
         schema: { type: 'string' },
+        indexes: { type: 'string' },
         watch: { type: 'boolean' },
         check: { type: 'boolean' },
         force: { type: 'boolean' },
@@ -100,7 +102,7 @@ export function runCli(argv: readonly string[]): number {
 
     if (command !== 'generate') throw new Error(`unknown command "${command}"\n\n${USAGE}`);
     if (target === undefined) throw new Error('generate requires an input file');
-    const { schema, check } = values;
+    const { schema, check, indexes } = values;
     if (schema !== undefined && schema !== 'zod' && schema !== 'valibot') {
       throw new Error(`--schema must be "zod" or "valibot", got "${schema}"`);
     }
@@ -108,26 +110,39 @@ export function runCli(argv: readonly string[]): number {
     const out = values.out ?? `${target.replace(/\.ya?ml$/i, '')}.gen.ts`;
     if (resolve(out) === resolve(target)) throw new Error('output would overwrite the input file');
 
-    const generate = (): number => {
-      const code = generateFromYaml(readFileSync(target, 'utf8'), {
-        sourceFile: basename(target),
-        ...(schema === undefined ? {} : { schema }),
-      });
-      const current = readIfExists(out)?.replace(/\r\n/g, '\n');
+    if (indexes !== undefined) {
+      if (resolve(indexes) === resolve(target)) throw new Error('indexes output would overwrite the input file');
+      if (resolve(indexes) === resolve(out)) throw new Error('--indexes and the TypeScript output must differ');
+    }
+
+    const emit = (file: string, content: string): number => {
+      const current = readIfExists(file)?.replace(/\r\n/g, '\n');
       if (check) {
-        if (current === code) {
-          console.log(`${out} is up to date`);
+        if (current === content) {
+          console.log(`${file} is up to date`);
           return 0;
         }
-        console.error(`${out} is ${current === undefined ? 'missing' : 'out of date'}; run generate again`);
+        console.error(`${file} is ${current === undefined ? 'missing' : 'out of date'}; run generate again`);
         return 1;
       }
-      if (current !== code) {
-        mkdirSync(dirname(out), { recursive: true });
-        writeFileSync(out, code);
+      if (current !== content) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, content);
       }
-      console.log(`Generated ${out}`);
+      console.log(`Generated ${file}`);
       return 0;
+    };
+
+    const generate = (): number => {
+      const yaml = readFileSync(target, 'utf8');
+      // Build every output before writing, so a generation error leaves no partial update.
+      const outputs: [file: string, content: string][] = [[out, generateFromYaml(yaml, {
+        sourceFile: basename(target),
+        ...(schema === undefined ? {} : { schema }),
+      })]];
+      if (indexes !== undefined) outputs.push([indexes, generateIndexesFromYaml(yaml)]);
+      // Visit every output so that --check reports all stale files.
+      return Math.max(...outputs.map(([file, content]) => emit(file, content)));
     };
 
     if (!values.watch) return generate();

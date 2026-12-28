@@ -1,7 +1,17 @@
 import type { DocumentSnapshotLike, SetOptions } from '../adapters/types';
 import type { WriteContext } from '../converters/pipeline';
 import { getDocumentParentId, splitPath } from '../types/paths';
-import type { AnyModel, ModelGetData } from './model-types';
+import type { AnyModel, BoundScopes, ModelGetData, ModelScopes } from './model-types';
+
+export function bindScopes<M extends AnyModel>(
+  scopes: ModelScopes | undefined,
+  createQuery: () => unknown,
+): BoundScopes<NonNullable<M['scopes']>> {
+  return Object.fromEntries(Object.entries(scopes ?? {}).map(([name, scope]) => [
+    name,
+    (...args: unknown[]) => scope(createQuery(), ...args),
+  ])) as unknown as BoundScopes<NonNullable<M['scopes']>>;
+}
 
 export function assertPathSegment(value: string, label: string): void {
   if (value.length === 0 || value.includes('/')) {

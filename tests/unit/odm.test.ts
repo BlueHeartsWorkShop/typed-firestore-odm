@@ -170,7 +170,7 @@ describe.each(['Zod v4', 'Valibot'] as const)('ODM lifecycle with %s', vendor =>
     expect(comment.path).toBe(`users/ada/posts/${post.id}/comments/greeting`);
     expect(comment.parentId).toBe(post.id);
     expect(await comment.getRaw()).toMatchObject({ parentalId: post.id });
-    expect(await comments.getAll()).toEqual([{ text: 'Hello' }]);
+    expect(await comments.getAll()).toEqual([{ id: 'greeting', text: 'Hello' }]);
   });
 
   it('queries a collection group across parents with ordering, limits and inclusive and exclusive cursors', async () => {

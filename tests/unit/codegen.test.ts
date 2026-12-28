@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runCli } from '../../src/cli';
-import { generateFromYaml, parseModelsYaml, YamlModelError } from '../../src/codegen';
+import {
+  generateFirestoreIndexes, generateFromYaml, generateIndexesFromYaml, parseModelsYaml, YamlModelError,
+} from '../../src/codegen';
 import type { SchemaLibrary } from '../../src/codegen';
 import { createMemoryAdapter } from '../../src';
 
@@ -268,5 +270,437 @@ describe('runCli', () => {
     expect(runCli(['--help'])).toBe(0);
     expect(runCli(['-v'])).toBe(0);
     expect(console.log).toHaveBeenLastCalledWith(expect.stringMatching(/^\d+\.\d+\.\d+/));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Declarative YAML features
+// ---------------------------------------------------------------------------
+
+const parsedModel = (yaml: string) => parseModelsYaml(yaml).models.m!;
+
+function errorOf(yaml: string): YamlModelError {
+  try {
+    parseModelsYaml(yaml);
+  } catch (error) {
+    expect(error).toBeInstanceOf(YamlModelError);
+    return error as YamlModelError;
+  }
+  throw new Error(`expected ${yaml} to fail`);
+}
+
+const typed = (types: string, type: string) =>
+  parseModelsYaml(`types: ${types}\nmodels: { m: { fields: { f: ${type} } } }`).models.m!.fields.f;
+
+describe('YAML reusable types', () => {
+  const TYPES = '{ Money: { amount: int, unit: "Unit?" }, Unit: "enum(krw, usd)" }';
+  const money = {
+    kind: 'object',
+    fields: { amount: { kind: 'int' }, unit: { kind: 'enum', values: ['krw', 'usd'], optional: true } },
+  };
+
+  it.each([
+    ['Money', money],
+    ['"Money?"', { ...money, optional: true }],
+    ['"Money | null"', { ...money, nullable: true }],
+    ['"Money[]"', { kind: 'array', item: money }],
+    ['"record(Money)"', { kind: 'record', value: money }],
+    ['{ type: Money }', money],
+    ['{ type: Money, optional: true, nullable: true }', { ...money, optional: true, nullable: true }],
+    ['{ type: Money, default: { amount: 1 } }', { ...money, default: { amount: 1 } }],
+    ['{ type: array, item: { type: Money } }', { kind: 'array', item: money }],
+    ['"Unit = usd"', { kind: 'enum', values: ['krw', 'usd'], default: 'usd' }],
+  ])('resolves %s, referencing types declared later', (type, expected) => {
+    expect(typed(TYPES, type)).toEqual(expected);
+  });
+
+  it('keeps one use of a type from affecting another', () => {
+    const { fields } = parseModelsYaml(
+      'types: { Name: string }\nmodels: { m: { fields: { a: "Name?", b: Name } } }',
+    ).models.m!;
+    expect(fields.a).toEqual({ kind: 'string', optional: true });
+    expect(fields.b).toEqual({ kind: 'string' });
+  });
+
+  it.each([
+    ['{ A: A }', 'A -> A'],
+    ['{ A: B, B: A }', 'A -> B -> A'],
+    ['{ Node: { next: "Node?" } }', 'Node -> Node'],
+    ['{ Tree: { type: array, item: { type: Tree } } }', 'Tree -> Tree'],
+    ['{ A: "record(B)", B: "A[]" }', 'A -> B -> A'],
+    ['{ U: { type: union, discriminator: k, variants: { a: { child: U } } } }', 'U -> U'],
+  ])('rejects the circular reference in %s', (types, cycle) => {
+    const error = errorOf(`types: ${types}\nmodels: { m: {} }`);
+    expect(error.message).toContain(`circular type reference: ${cycle}`);
+    expect(error.path).toMatch(/^types\./);
+  });
+
+  it.each([
+    ['{ Bad: strin }', '{}', 'types.Bad'],
+    ['{ string: int }', '{}', 'types.string'],
+    ['{ "null": int }', '{}', 'types.null'],
+    ['{ union: int }', '{}', 'types.union'],
+    ['{ my-type: int }', '{}', 'types.my-type'],
+    ['{ U: "enum(a)" }', '{ fields: { f: "U = b" } }', 'm.fields.f'],
+    ['{ M: int }', '{ fields: { f: { type: M, min: 1 } } }', 'm.fields.f.min'],
+    ['{ M: int }', '{ fields: { f: { type: M, default: x } } }', 'm.fields.f.default'],
+  ])('reports types %s with model %s', (types, model, path) => {
+    expect(errorOf(`types: ${types}\nmodels: { m: ${model} }`).path).toContain(path);
+  });
+});
+
+describe('YAML immutable and ignoreOnUpdate flags', () => {
+  const FIELDS = [
+    '    owner: { type: string, immutable: true }',
+    '    hits: { type: int, ignoreOnUpdate: true }',
+    '    profile:',
+    '      type: object',
+    '      fields:',
+    '        handle: { type: string, immutable: true }',
+    '        seen: { type: int, ignoreOnUpdate: true }',
+    '    deep:',
+    '      er:',
+    '        born: { type: string, immutable: true }',
+    '    choice:',
+    '      type: union',
+    '      discriminator: kind',
+    '      variants:',
+    '        a: { pinned: { type: string, immutable: true } }',
+  ].join('\n');
+  const flagged = ['owner', 'profile.handle', 'deep.er.born', 'choice.pinned'];
+  const withOptions = (options: string) => parsedModel(`m:\n  ${options}\n  fields:\n${FIELDS}`);
+
+  it('collects nested dot paths and preserves the default createdAt', () => {
+    const model = parsedModel(`m:\n  fields:\n${FIELDS}`);
+    expect(model.immutableFields).toEqual(['createdAt', ...flagged]);
+    expect(model.ignoreAttributesAtUpdate).toEqual(['hits', 'profile.seen']);
+  });
+
+  it.each(['timestamps: true', 'timestamps: {}', 'timestamps: { enabled: true }'])('adds createdAt with %s', options => {
+    expect(withOptions(options).immutableFields).toEqual(['createdAt', ...flagged]);
+  });
+
+  it.each(['timestamps: false', 'timestamps: { enabled: false }'])('does not add createdAt with %s', options => {
+    expect(withOptions(options).immutableFields).toEqual(flagged);
+  });
+
+  it('uses a custom createdAt field name', () => {
+    expect(withOptions('timestamps: { createdAtField: made }').immutableFields).toEqual(['made', ...flagged]);
+  });
+
+  it('respects explicit immutableFields without adding createdAt, and deduplicates', () => {
+    expect(withOptions('immutableFields: [x, owner]').immutableFields)
+      .toEqual(['x', 'owner', ...flagged.slice(1)]);
+    expect(withOptions('immutableFields: []').immutableFields).toEqual(flagged);
+    expect(withOptions('ignoreAttributesAtUpdate: [z, hits]').ignoreAttributesAtUpdate)
+      .toEqual(['z', 'hits', 'profile.seen']);
+  });
+
+  it('leaves immutableFields unset when nothing is flagged immutable', () => {
+    const model = parsedModel('m: { fields: { a: { type: int, ignoreOnUpdate: true }, b: { type: int, immutable: false } } }');
+    expect(model.immutableFields).toBeUndefined();
+    expect(model.ignoreAttributesAtUpdate).toEqual(['a']);
+    expect(generateFromYaml('m: { fields: { a: int } }')).not.toMatch(/immutableFields|ignoreAttributesAtUpdate/);
+  });
+
+  it('has no static path for array items and record values', () => {
+    const model = parsedModel([
+      'm:',
+      '  fields:',
+      '    list: { type: array, item: { type: string, immutable: true } }',
+      '    map: { type: record, value: { type: string, ignoreOnUpdate: true } }',
+    ].join('\n'));
+    expect(model.immutableFields).toBeUndefined();
+    expect(model.ignoreAttributesAtUpdate).toBeUndefined();
+  });
+
+  it('collects flags from named types and subcollections', () => {
+    const config = parseModelsYaml([
+      'types: { Id: { type: string, immutable: true } }',
+      'models:',
+      '  m:',
+      '    fields: { ref: Id }',
+      '    subcollections:',
+      '      c: { fields: { other: { type: Id } } }',
+    ].join('\n'));
+    expect(config.models.m!.immutableFields).toEqual(['createdAt', 'ref']);
+    expect(config.models.m!.subcollections!.c!.immutableFields).toEqual(['createdAt', 'other']);
+  });
+
+  it('emits both lists and rejects non-boolean flags', () => {
+    const code = generateFromYaml('m: { fields: { a: { type: int, immutable: true }, b: { type: int, ignoreOnUpdate: true } } }');
+    expect(code).toContain("immutableFields: ['createdAt', 'a'],");
+    expect(code).toContain("ignoreAttributesAtUpdate: ['b'],");
+    expect(errorOf('m: { fields: { a: { type: int, immutable: yes } } }').path).toBe('m.fields.a.immutable');
+    expect(errorOf('m: { fields: { a: { type: int, ignoreOnUpdate: 1 } } }').path).toBe('m.fields.a.ignoreOnUpdate');
+  });
+});
+
+describe('YAML string constraints and unions', () => {
+  it('parses string constraints', () => {
+    const yaml = String.raw`m: { fields: { f: { type: string, trim: true, lowercase: true, uppercase: false, pattern: '^\d+$' } } }`;
+    expect(parsedModel(yaml).fields.f)
+      .toEqual({ kind: 'string', trim: true, lowercase: true, uppercase: false, pattern: String.raw`^\d+$` });
+  });
+
+  it.each([
+    ['{ type: string, pattern: "[" }', 'm.fields.f.pattern'],
+    ['{ type: string, pattern: 1 }', 'm.fields.f.pattern'],
+    ['{ type: string, trim: yes }', 'm.fields.f.trim'],
+    ['{ type: int, trim: true }', 'm.fields.f.trim'],
+    ['{ type: union, variants: { a: {} } }', 'm.fields.f.discriminator'],
+    ['{ type: union, discriminator: "", variants: { a: {} } }', 'm.fields.f.discriminator'],
+    ['{ type: union, discriminator: k }', 'm.fields.f.variants'],
+    ['{ type: union, discriminator: k, variants: {} }', 'm.fields.f.variants'],
+    ['{ type: union, discriminator: k, variants: { a: 1 } }', 'm.fields.f.variants.a'],
+    ['{ type: union, discriminator: k, variants: { a: { k: string } } }', 'm.fields.f.variants.a.k'],
+    ['{ type: union, discriminator: k, variants: { a: {} }, default: { k: b } }', 'm.fields.f.default'],
+  ])('rejects %s', (field, path) => {
+    expect(errorOf(`m: { fields: { f: ${field} } }`).path).toBe(path);
+  });
+
+  it('explains pattern and union errors', () => {
+    expect(errorOf('m: { fields: { f: { type: string, pattern: "(" } } }').message).toContain('invalid pattern');
+    expect(errorOf('m: { fields: { f: { type: union, discriminator: k, variants: {} } } }').message)
+      .toContain('at least one variant');
+    expect(errorOf('m: { fields: { f: { type: union, discriminator: k, variants: { a: { k: int } } } } }').message)
+      .toContain('redeclare the discriminator');
+  });
+
+  const UNION = 'm: { fields: { f: { type: union, discriminator: k, variants: { a: { at: timestamp }, b: {} } } } }';
+
+  it('emits discriminated unions, including helpers used only inside a variant', () => {
+    const zod = generateFromYaml(UNION);
+    expect(zod).toContain("f: z.discriminatedUnion('k', [");
+    expect(zod).toContain("k: z.literal('a'),");
+    expect(zod).toContain("k: z.literal('b'),");
+    expect(zod).toContain('dateOrTimestampSchema');
+    const valibot = generateFromYaml(UNION, { schema: 'valibot' });
+    expect(valibot).toContain("f: v.variant('k', [");
+    expect(valibot).toContain("k: v.literal('a'),");
+    expect(valibot).toContain('const timestampSchema');
+  });
+});
+
+describe('generated declarative code at runtime', () => {
+  const SOURCE = [
+    'types:',
+    '  Money: { amount: int, currency: "enum(KRW, USD) = KRW" }',
+    String.raw`  Zip: { type: string, pattern: '^\d{5}$' }`,
+    'models:',
+    '  orders:',
+    '    fields:',
+    '      owner: { type: string, immutable: true }',
+    '      views: { type: int, default: 0, ignoreOnUpdate: true }',
+    '      total: Money',
+    '      refunds: Money[]',
+    '      shipTo: { type: object, optional: true, fields: { zip: Zip } }',
+    "      slug: { type: string, trim: true, lowercase: true, min: 2, pattern: '^[a-z-]+$' }",
+    '      code: { type: string, trim: true, uppercase: true }',
+    '      payment:',
+    '        type: union',
+    '        discriminator: method',
+    '        variants:',
+    String.raw`          card: { last4: { type: string, pattern: '^\d{4}$' } }`,
+    '          cash: { received: Money }',
+  ].join('\n');
+
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(root, 'tests/.codegen-'));
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('emits string constraints in normalization-first order', () => {
+    const zod = generateFromYaml(SOURCE);
+    expect(zod).toContain("slug: z.string().trim().toLowerCase().min(2).regex(new RegExp('^[a-z-]+$')),");
+    expect(zod).toContain('code: z.string().trim().toUpperCase(),');
+    expect(zod).toContain(String.raw`regex(new RegExp('^\\d{5}$'))`);
+    const valibot = generateFromYaml(SOURCE, { schema: 'valibot' });
+    expect(valibot).toContain(
+      "slug: v.pipe(v.string(), v.trim(), v.toLowerCase(), v.minLength(2), v.regex(new RegExp('^[a-z-]+$'))),",
+    );
+    expect(valibot).toContain('code: v.pipe(v.string(), v.trim(), v.toUpperCase()),');
+  });
+
+  it.each(['zod', 'valibot'] as SchemaLibrary[])('type-checks and validates with %s', async schema => {
+    const source = join(root, 'src');
+    const file = join(dir, `${schema}.gen.ts`);
+    const code = generateFromYaml(SOURCE, { schema, packageName: source })
+      .replaceAll(`'${source}/zod'`, `'${source}/zod/index'`)
+      .replaceAll(`'${source}'`, `'${source}/index'`);
+    writeFileSync(file, code);
+    const tsconfig = join(dir, `tsconfig.${schema}.json`);
+    writeFileSync(tsconfig, JSON.stringify({
+      extends: join(root, 'tsconfig.json'), compilerOptions: { noEmit: true }, include: [], files: [file],
+    }));
+    try {
+      execFileSync(join(root, 'node_modules/.bin/tsc'), ['-p', tsconfig], { encoding: 'utf8' });
+    } catch (error) {
+      throw new Error((error as { stdout: string }).stdout);
+    }
+
+    const generated = await import(/* @vite-ignore */ file);
+    const orders = generated.createTypedDatabase(createMemoryAdapter()).collections.orders;
+    const valid = {
+      owner: 'ada',
+      total: { amount: 5 },
+      refunds: [],
+      slug: '  My-Slug ',
+      code: ' ab ',
+      payment: { method: 'card', last4: '1234' },
+    };
+    await orders.doc('ok').create(valid);
+    const stored = await orders.doc('ok').getRaw();
+    expect(stored).toMatchObject({
+      slug: 'my-slug', code: 'AB', views: 0, total: { amount: 5, currency: 'KRW' }, payment: valid.payment,
+    });
+    await orders.doc('cash').create({ ...valid, payment: { method: 'cash', received: { amount: 1 } } });
+
+    const invalid = [
+      { slug: 'a1' },
+      { slug: ' a ' },
+      { shipTo: { zip: 'abcde' } },
+      { total: { amount: 1.5 } },
+      { payment: { method: 'card', last4: '12' } },
+      { payment: { method: 'cash' } },
+      { payment: { method: 'wire' } },
+    ];
+    for (const [index, override] of invalid.entries()) {
+      await expect(orders.doc(`bad${index}`).create({ ...valid, ...override }), JSON.stringify(override))
+        .rejects.toThrow();
+    }
+
+    await orders.doc('ok').update({ owner: 'eve', views: 9, code: 'next', createdAt: new Date(0) });
+    const updated = await orders.doc('ok').getRaw();
+    expect(updated).toMatchObject({ owner: 'ada', views: 0, code: 'next' });
+    expect(updated.createdAt).toEqual(stored.createdAt);
+  }, 60_000);
+});
+
+const INDEXED = [
+  'users:',
+  '  name: people',
+  '  indexes:',
+  '    - [role, createdAt desc]',
+  '    - { fields: [tags array, name asc], queryScope: COLLECTION_GROUP }',
+  '    - { fields: [score] }',
+  '  subcollections:',
+  '    posts:',
+  '      indexes: [[title, rank desc]]',
+  'teams:',
+  '  subcollections:',
+  '    posts:',
+  '      indexes: [[title asc, rank desc]]',
+].join('\n');
+
+const asc = (fieldPath: string) => ({ fieldPath, order: 'ASCENDING' });
+const desc = (fieldPath: string) => ({ fieldPath, order: 'DESCENDING' });
+
+describe('YAML indexes', () => {
+  const expected = {
+    indexes: [
+      { collectionGroup: 'people', queryScope: 'COLLECTION', fields: [asc('role'), desc('createdAt')] },
+      {
+        collectionGroup: 'people',
+        queryScope: 'COLLECTION_GROUP',
+        fields: [{ fieldPath: 'tags', arrayConfig: 'CONTAINS' }, asc('name')],
+      },
+      { collectionGroup: 'people', queryScope: 'COLLECTION', fields: [asc('score')] },
+      { collectionGroup: 'posts', queryScope: 'COLLECTION', fields: [asc('title'), desc('rank')] },
+    ],
+  };
+
+  it('parses array and object shorthand', () => {
+    expect(parseModelsYaml(INDEXED).models.users!.indexes).toEqual([
+      ['role', 'createdAt desc'],
+      { fields: ['tags array', 'name asc'], queryScope: 'COLLECTION_GROUP' },
+      { fields: ['score'] },
+    ]);
+  });
+
+  it('generates deduplicated firestore.indexes.json using collection names', () => {
+    expect(generateFirestoreIndexes(parseModelsYaml(INDEXED))).toEqual(expected);
+    const text = generateIndexesFromYaml(INDEXED);
+    expect(text.endsWith('\n')).toBe(true);
+    expect(JSON.parse(text)).toEqual(expected);
+  });
+
+  it('yields an empty list without indexes and keeps them out of the TypeScript', () => {
+    expect(generateFirestoreIndexes(parseModelsYaml('m: {}'))).toEqual({ indexes: [] });
+    expect(generateFirestoreIndexes(parseModelsYaml('m: { indexes: [] }'))).toEqual({ indexes: [] });
+    expect(generateFromYaml(INDEXED)).not.toContain('indexes:');
+  });
+
+  it.each([
+    ['{}', 'm.indexes'],
+    ['[1]', 'm.indexes.0'],
+    ['[[]]', 'm.indexes.0'],
+    ['[[1]]', 'm.indexes.0'],
+    ['[[a up]]', 'm.indexes.0.0'],
+    ['[[a asc b]]', 'm.indexes.0.0'],
+    ['[{ queryScope: COLLECTION }]', 'm.indexes.0.fields'],
+    ['[{ fields: [a], queryScope: ALL }]', 'm.indexes.0.queryScope'],
+    ['[{ fields: [a], nope: 1 }]', 'm.indexes.0.nope'],
+  ])('rejects indexes: %s', (indexes, path) => {
+    expect(errorOf(`m: { indexes: ${indexes} }`).path).toBe(path);
+  });
+});
+
+describe('runCli --indexes', () => {
+  let dir: string;
+  let input: string;
+  let out: string;
+  let indexes: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'codegen-indexes-'));
+    input = join(dir, 'models.yaml');
+    out = join(dir, 'models.gen.ts');
+    indexes = join(dir, 'firebase/firestore.indexes.json');
+    writeFileSync(input, INDEXED);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('writes the indexes alongside the TypeScript output', () => {
+    expect(runCli(['generate', input, '--indexes', indexes])).toBe(0);
+    expect(readFileSync(indexes, 'utf8')).toBe(generateIndexesFromYaml(INDEXED));
+    expect(readFileSync(out, 'utf8')).toContain('usersModel');
+  });
+
+  it('writes no index file without the flag', () => {
+    expect(runCli(['generate', input])).toBe(0);
+    expect(() => readFileSync(indexes)).toThrow();
+  });
+
+  it('checks every output without writing', () => {
+    expect(runCli(['generate', input, '--indexes', indexes, '--check'])).toBe(1);
+    expect(console.error).toHaveBeenCalledTimes(2);
+    expect(() => readFileSync(indexes)).toThrow();
+    expect(() => readFileSync(out)).toThrow();
+
+    runCli(['generate', input, '--indexes', indexes]);
+    expect(runCli(['generate', input, '--indexes', indexes, '--check'])).toBe(0);
+    writeFileSync(indexes, '{}\n');
+    expect(runCli(['generate', input, '--indexes', indexes, '--check'])).toBe(1);
+    expect(readFileSync(indexes, 'utf8')).toBe('{}\n');
+  });
+
+  it('refuses to overwrite the input or the TypeScript output', () => {
+    expect(runCli(['generate', input, '--indexes', input])).toBe(1);
+    expect(runCli(['generate', input, '--indexes', out])).toBe(1);
+    expect(readFileSync(input, 'utf8')).toBe(INDEXED);
+    expect(() => readFileSync(out)).toThrow();
+  });
+
+  it('writes nothing when the input is invalid', () => {
+    writeFileSync(input, 'm: { indexes: [[a up]] }');
+    expect(runCli(['generate', input, '--indexes', indexes])).toBe(1);
+    expect(() => readFileSync(indexes)).toThrow();
+    expect(() => readFileSync(out)).toThrow();
   });
 });

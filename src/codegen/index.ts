@@ -1,5 +1,10 @@
 export { parseModelsYaml } from './parser';
-export { generateTypeScript, generateFromYaml } from './generator';
+export {
+  generateTypeScript,
+  generateFromYaml,
+  generateFirestoreIndexes,
+  generateIndexesFromYaml,
+} from './generator';
 export { YamlModelError } from './types';
 export type {
   SchemaLibrary,
@@ -9,4 +14,10 @@ export type {
   ModelSpec,
   ModelsConfig,
   GenerateOptions,
+  IndexQueryScope,
+  IndexFieldSpec,
+  IndexSpec,
+  FirestoreIndexField,
+  FirestoreIndex,
+  FirestoreIndexesConfig,
 } from './types';

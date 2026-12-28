@@ -1,6 +1,8 @@
 export * from './model';
 export { ArchiveCollection, Collection, Document } from './references';
-export type { BulkCreateItem, BulkUpdateItem, BulkWriteOptions } from './references';
+export type { BulkCreateItem, BulkUpdateItem, BulkWriteOptions, DocumentSubcollections } from './references';
+export { defineSchema } from './schema-builder';
+export type { SchemaModels, SchemaNode, SchemaNodeConfig, SchemaNodeModel, SchemaTree } from './schema-builder';
 export * from './query';
 export * from './errors';
 export * from './collection-group';

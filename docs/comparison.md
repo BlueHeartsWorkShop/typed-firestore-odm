@@ -24,8 +24,9 @@ Related: [Architecture](./architecture.md) · [Converters](./converters.md) · [
 | Shared models across Admin, Web, and tests | **Strong fit** | One `defineModel` works with `createAdminAdapter`, `createWebAdapter`, and `createMemoryAdapter`; only the adapter changes. See [Adapters](./adapters.md). |
 | Runtime write/read validation without locking in a validator | **Strong fit** | Standard Schema v1 accepts Zod v4, Valibot, ArkType, and other compliant schemas. `create` and non-merge `set` are validated on write; reads validate by default. |
 | Strict nested field paths for queries, projections, and updates | **Strong fit** | `where`, `orderBy`, `select`, and `update` accept typed dot paths such as `'profile.visits'`, including subcollections and collection groups. |
-| Consistent write lifecycle (timestamps, immutable fields, filters, soft delete) | **Strong fit** | The six-mode converter pipeline (`raw`, `get`, `create`, `set`, `update`, `archive`) plus restore, `readFilters`/`writeFilters`, `immutableFields`, and `ignoreAttributesAtUpdate` centralize document rules. See [Converters](./converters.md). |
-| Declarative model catalog with generated TypeScript | **Strong fit** | `typed-firestore-odm init` / `generate` turns YAML into plain `defineModel` code; `--watch` supports local editing and `--check` enforces freshness in CI. See [YAML Codegen](./yaml-codegen.md). |
+| Consistent write lifecycle (timestamps, transforms, hooks, immutable fields, soft delete) | **Strong fit** | The six-mode converter pipeline (`raw`, `get`, `create`, `set`, `update`, `archive`) plus `restore`, `transforms`, `hooks`, `readFilters`/`writeFilters`, `immutableFields`, and `ignoreAttributesAtUpdate` centralize document rules. See [Converters](./converters.md). |
+| Top-down declarative schemas, queries, and batch/transaction ergonomics | **Strong fit** | `defineSchema` builds nested hierarchies top-down, `doc.sub.*` navigates subcollections, `db.groups.*` exposes nested collection groups recursively, and `find`/`findOne`/`query(spec)` + `scopes` complement the fluent query builder. |
+| Declarative model catalog with generated TypeScript & Firestore indexes | **Strong fit** | `typed-firestore-odm init` / `generate` turns YAML (`types:`, `union`, string constraints, inline `immutable`/`ignoreOnUpdate`, `indexes`) into plain `defineModel` code and `firestore.indexes.json` (`--indexes`); `--watch` supports local editing and `--check` enforces freshness in CI. See [YAML Codegen](./yaml-codegen.md). |
 | Fast, network-free unit tests for models and queries | **Strong fit** | `createMemoryAdapter()` runs models in-process without an emulator. It is a test double with approximated query semantics, so keep emulator tests for real SDK behavior. |
 | Real-time `onSnapshot` listeners | **Use Raw Web/Admin SDK alongside** | `typed-firestore-odm` does not provide a listener or snapshot API. Keep raw `onSnapshot` calls on the same `Firestore` instance and use the ODM for typed writes/queries; the two can coexist on the same documents. |
 | Offline IndexedDB persistence and offline-first client writes | **Use Raw Web SDK alongside** | The ODM does not expose offline cache controls, and Web `create()` runs in a transaction that requires a server connection. Offline persistence, local cache behavior, and listener-driven UI remain Web SDK responsibilities. |
@@ -45,9 +46,21 @@ The matrix below compares built-in capabilities. "Manual" means you can implemen
 | Runtime validation | Standard Schema v1: Zod/Valibot/ArkType or any compliant schema; validates `create`, non-merge `set`, and reads (`update` is not validated). | Manual validation inside converters or write helpers; `withConverter` only runs `toFirestore`/`fromFirestore` when you wire it. | Class-bound validation (class-validator style); not Standard Schema v1. | Schema-first TypeScript types; no built-in Standard Schema runtime validation layer. |
 | SDK portability | Unified Admin + Web + Memory adapters behind one `FirestoreAdapter` contract; models stay the same across runtimes. | Admin and Web SDKs are separate APIs; no built-in in-memory adapter. | Admin-oriented (Firebase Admin SDK); no unified Web/Memory adapter contract. | SDK-specific bindings; no unified adapter contract and no built-in memory adapter. |
 | Strict dot-path typing (`where`, `orderBy`, `select`, `update`) | Strict typed paths, including nested dot paths and subcollections/collection groups. | Field paths are plain strings (`'profile.visits'`); no compile-time check against the document shape. | Basic field typing for entities/queries; limited path safety for nested updates and projections. | Typed queries and collections; partial dot-path coverage on updates/projections. |
-| Converter pipeline & lifecycle | 6 modes (`raw`, `get`, `create`, `set`, `update`, `archive`) plus `restore`; `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`, `archive`/`restore` workflows. | `FirestoreDataConverter` with two methods (`toFirestore`, `fromFirestore`); archive, field protection, and lifecycle rules are manual. | Entity lifecycle hooks and optional soft-delete support; no 6-mode converter pipeline. | Converter-style mapping at the schema/type layer; archive, field protection, and restore are manual. |
-| YAML-to-TS codegen & CLI | `typed-firestore-odm` CLI: `init`, `generate`, `--watch`, `--check`, plus `codegen` entrypoint; generated code has no YAML parser at runtime. | Not included; models and converters are hand-written. | Not included; decorators/classes are the source of truth. | Not included; TypeScript schemas are the source of truth. |
+| Declarative schema & subcollection hierarchy | `defineSchema` top-down tree, `defineModel` shorthand (`schema`, `timestamps: boolean`, `archive`), auto `id` augmentation on read, property-style `doc.sub.*`, and recursive `db.groups` across nested subcollections. | Manual `collection()`/`doc()` path stitching and converter wiring for each subcollection. | Decorator-based entities (`@Collection`, `@SubCollection`); class hierarchy required. | Declarative schema tree (`schema(...)`) with typed subcollections; no Standard Schema runtime layer. |
+| Declarative queries & named scopes | Object-style `find`/`findOne`/`query(spec)` alongside fluent builders, reusable model `scopes`, and `ArchiveCollection` query shortcuts. | Imperative chained `query()`/`where()`/`orderBy()` calls only; reusable filters are manual helpers. | Fluent repository query builder; no declarative object query spec. | Functional query builders (`query`, `where`, `order`); no reusable model `scopes`. |
+| Converter pipeline, transforms, hooks & writes | 6 modes (`raw`, `get`, `create`, `set`, `update`, `archive`) plus `restore`; `transforms`, `hooks`, `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`, `db.batch(fn)` auto-commit, `tx.getOrThrow`/`tx.getMany`, and `doc.merge`. | `FirestoreDataConverter` with two methods (`toFirestore`, `fromFirestore`); archive, field protection, transforms, and batch auto-commit are manual. | Entity lifecycle hooks and optional soft-delete support; no 6-mode converter pipeline. | Converter-style mapping at the schema/type layer; archive, field protection, and restore are manual. |
+| YAML-to-TS & `firestore.indexes.json` codegen | `typed-firestore-odm` CLI: `init`, `generate`, `--watch`, `--check`, `--indexes` (generates `firestore.indexes.json`), plus `types:`, `union`, string constraints, and inline `immutable`/`ignoreOnUpdate`; generated code has no YAML parser at runtime. | Not included; models, converters, and `firestore.indexes.json` are hand-written. | Not included; decorators/classes are the source of truth. | Not included; TypeScript schemas are the source of truth. |
 | Runtime dependencies & bundle footprint | Only `@standard-schema/spec` at runtime; peer SDKs (`firebase-admin`, `firebase`, `zod`) are optional. Measured v0.1.0 ESM entry sizes are listed below. | No extra ODM runtime; you ship the Firebase SDK and any validation library you choose. | Requires the Firebase Admin SDK and its class-based validation stack (verify current dependencies for your version). | Requires its own core/schema packages plus the Firebase SDK (verify current dependencies for your version); sizes not measured here. |
+
+### Other Firestore ecosystem tools
+
+Beyond Fireorm and Typesaurus, several other projects target typed Firebase data access from different angles:
+
+| Project | Primary approach | How it differs from `typed-firestore-odm` |
+| --- | --- | --- |
+| **Fireschema** | Custom schema DSL generating TypeScript types and `firestore.rules`. | Focuses on Security Rules generation alongside TS types; does not provide a Standard Schema v1 runtime validation layer, 6-mode converter pipeline, or unified Admin/Web/Memory adapters. |
+| **FirelordJS / Firelord** | Strict type-level wrapper directly over Firebase Admin and Web SDKs. | Emphasizes zero-overhead compile-time path and operator typing; does not include runtime schema validation, converter lifecycle (`transforms`/`hooks`/`archive`), or an in-memory adapter. |
+| **Firebase Data Connect** | Managed PostgreSQL + GraphQL backend with generated typed SDKs. | Targets relational SQL workloads rather than Firestore NoSQL. Choose Data Connect when you want relational schemas and SQL queries; choose `typed-firestore-odm` when staying on Firestore. |
 
 ### Measured build footprint (v0.1.0)
 
@@ -55,11 +68,11 @@ Build sizes below are the measured v0.1.0 ESM output. They include the ODM code 
 
 | Entrypoint | ESM output | Raw | Gzip |
 | --- | --- | ---: | ---: |
-| Core (`typed-firestore-odm`) | `dist/index.mjs` | 41.2 kB | 9.6 kB |
-| Admin adapter (`@blueheartsworkshop/typed-firestore-odm/admin`) | `dist/adapters/admin.mjs` | 4.6 kB | 1.5 kB |
-| Web adapter (`@blueheartsworkshop/typed-firestore-odm/web`) | `dist/adapters/web.mjs` | 8.2 kB | 2.5 kB |
-| Memory adapter (`@blueheartsworkshop/typed-firestore-odm/memory`) | `dist/adapters/memory.mjs` | 15.4 kB | 4.5 kB |
-| Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`) | `dist/zod/index.mjs` | 0.8 kB | 0.35 kB |
+| Core (`typed-firestore-odm`) | `dist/index.mjs` | 50.26 kB | 11.57 kB |
+| Admin adapter (`@blueheartsworkshop/typed-firestore-odm/admin`) | `dist/adapters/admin.mjs` | 4.64 kB | 1.45 kB |
+| Web adapter (`@blueheartsworkshop/typed-firestore-odm/web`) | `dist/adapters/web.mjs` | 8.17 kB | 2.48 kB |
+| Memory adapter (`@blueheartsworkshop/typed-firestore-odm/memory`) | `dist/adapters/memory.mjs` | 15.44 kB | 4.48 kB |
+| Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`) | `dist/zod/index.mjs` | 0.79 kB | 0.35 kB |
 
 The core entrypoint has no runtime dependency on Firebase SDKs or Zod; `@standard-schema/spec` is its only runtime dependency. The Web adapter keeps the Admin SDK out of browser bundles by living on a separate entrypoint (see [Architecture](./architecture.md) and [Adapters](./adapters.md)). Competitor bundle sizes are not listed because they were not measured under the same conditions.
 
@@ -125,48 +138,52 @@ const activeUsers = await db
 
 ```ts
 import { z } from 'zod';
-import { defineModel, increment } from '@blueheartsworkshop/typed-firestore-odm';
+import { createDatabase, defineSchema, increment } from '@blueheartsworkshop/typed-firestore-odm';
 import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 import { getFirestore } from 'firebase-admin/firestore';
 
-const userSchema = z.object({
-  email: z.string().email(),
-  profile: z.object({
-    displayName: z.string().min(1),
-    visits: z.number().int().nonnegative(),
-  }),
-});
-const postSchema = z.object({
-  title: z.string().min(1),
-  likes: z.number().int().nonnegative(),
-});
-
-const Post = defineModel({
-  name: 'posts',
-  schemas: { base: postSchema, get: postSchema.extend({ id: z.string() }) },
-});
-
-const User = defineModel({
-  name: 'users',
-  schemas: { base: userSchema, get: userSchema.extend({ id: z.string() }) },
-  subcollections: { posts: Post },
+const models = defineSchema({
+  users: {
+    schema: z.object({
+      email: z.string().email(),
+      profile: z.object({
+        displayName: z.string().min(1),
+        visits: z.number().int().nonnegative(),
+      }),
+    }),
+    subcollections: {
+      posts: {
+        schema: z.object({
+          title: z.string().min(1),
+          likes: z.number().int().nonnegative(),
+        }),
+      },
+    },
+  },
 });
 
-const users = User.collection(createAdminAdapter(getFirestore()));
+const db = createDatabase(createAdminAdapter(getFirestore()), models);
+const users = db.collections.users;
 const ada = await users.create(
   { email: 'ada@example.com', profile: { displayName: 'Ada', visits: 0 } },
   'ada',
 );
-await ada.subcollection('posts').create({ title: 'Hello', likes: 0 });
+await ada.sub.posts.create({ title: 'Hello', likes: 0 });
 
 // Validated inputs, typed sentinel fields, and strict dot paths.
 await ada.update({ 'profile.visits': increment(1) });
 
-const activeUsers = await users
-  .where('profile.visits', '>=', 1)
-  .orderBy('profile.visits', 'desc')
-  .select('email', 'profile.displayName')
-  .get(); // readonly { id: string; email: string; profile: { displayName: string } }[]
+// Declarative query (fluent `.where().orderBy().select().get()` is also supported).
+const activeUsers = await users.find({
+  where: { 'profile.visits': { gte: 1 } },
+  orderBy: { 'profile.visits': 'desc' },
+  select: ['email', 'profile.displayName'],
+}); // readonly { id: string; email: string; profile: { displayName: string } }[]
+
+// Nested subcollections are automatically available on `db.groups`.
+const popularPosts = await db.groups.posts.find({
+  where: { likes: { gte: 10 } },
+});
 ```
 
 ### typed-firestore-odm (YAML codegen)
@@ -174,24 +191,30 @@ const activeUsers = await users
 ```yaml
 # models.yaml
 schema: zod
+types:
+  Profile:
+    type: object
+    fields:
+      displayName: { type: string, trim: true, min: 1 }
+      visits: int = 0
 models:
   users:
     fields:
-      email: string(email)
-      profile:
-        displayName: string
-        visits: int = 0
+      email: { type: string, format: email, trim: true, lowercase: true, immutable: true }
+      profile: Profile
+    indexes:
+      - ['profile.visits desc', 'email asc']
     subcollections:
       posts:
         fields:
-          title: string
+          title: { type: string, trim: true, min: 1 }
           likes: int = 0
 ```
 
 ```sh
-pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --watch
-# CI: fail if src/db/models.gen.ts is missing or stale (writes nothing)
-pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json --watch
+# CI: fail if generated files are missing or stale (writes nothing)
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json --check
 ```
 
 ```ts
@@ -206,15 +229,15 @@ const ada = await users.create(
   { email: 'ada@example.com', profile: { displayName: 'Ada', visits: 0 } },
   'ada',
 );
-await ada.subcollection('posts').create({ title: 'Hello', likes: 0 });
+await ada.sub.posts.create({ title: 'Hello', likes: 0 });
 
 await ada.update({ 'profile.visits': increment(1) });
 
-const activeUsers = await users
-  .where('profile.visits', '>=', 1)
-  .orderBy('profile.visits', 'desc')
-  .select('email', 'profile.displayName')
-  .get();
+const activeUsers = await users.find({
+  where: { 'profile.visits': { gte: 1 } },
+  orderBy: { 'profile.visits': 'desc' },
+  select: ['email', 'profile.displayName'],
+});
 ```
 
 The generated model is plain `defineModel` code, so `.extend({ writeFilters })` still works for logic YAML cannot express. See [YAML Codegen](./yaml-codegen.md) for syntax and generated exports.

@@ -22,8 +22,8 @@ Type-safe Firestore ODM for TypeScript. Validate and transform documents with [S
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | No peer dependency |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
-| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError` (YAML → TypeScript models) | No peer dependency (`yaml` is bundled) |
-| `typed-firestore-odm` (CLI) | `init`, `generate <input>` with `-o`, `--schema`, `--watch`, `--check` | No peer dependency |
+| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError` (YAML → TypeScript models) | No peer dependency (`yaml` is bundled) |
+| `typed-firestore-odm` (CLI) | `init`, `generate <input>` with `-o`, `--schema`, `--indexes`, `--watch`, `--check` | No peer dependency |
 
 The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, or `zod`. All three are optional peer dependencies, so you install only what you use. The only runtime dependency is `@standard-schema/spec`.
 
@@ -32,6 +32,7 @@ The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, 
 | Feature | What you get |
 | --- | --- |
 | Standard Schema v1 | Bring Zod v4, Valibot, ArkType, or any other compliant library. Validation must be synchronous. |
+| Declarative API | `defineSchema`, `doc.sub`, `find` / `findOne`, scopes, transforms, and hooks |
 | Converter pipeline | Six modes (`raw`, `get`, `create`, `set`, `update`, `archive`) plus a restore conversion |
 | Adapters | Firebase Admin SDK, Firebase Web SDK, and in-memory |
 | Field values | SDK-independent `serverTimestamp`, `increment`, `arrayUnion`, `arrayRemove`, `deleteField`, typed with `WithFieldValue` |
@@ -119,7 +120,7 @@ The Web SDK has no native `create`, so the web adapter runs `create()` (and batc
 ### Write semantics
 
 - `create()` and `set()` validate with the `set` schema (falling back to `base`). `update()` and `set(data, { merge: true })` write partial data and are **not** schema-validated.
-- `createdAt` / `updatedAt` are added automatically; disable with `timestamps: { enabled: false }`.
+- `createdAt` / `updatedAt` are added automatically; disable with `timestamps: false`.
 - A `set()` without merge replaces the document and does not keep `createdAt`. Use `update()` or merge to preserve it.
 
 ## Valibot (Standard Schema v1)
@@ -144,6 +145,75 @@ const tags = Tag.collection(createMemoryAdapter());
 const tag = await tags.create({ label: ' oss ' });
 const data = await tag.get(); // { id, label: 'oss' } | undefined
 ```
+
+## Declarative API
+
+### Hierarchy with `defineSchema`
+
+Declare the whole tree top-down. `doc.sub.*` walks it, and `db.groups` includes every nested subcollection.
+
+```ts
+import { z } from 'zod';
+import { createDatabase, createMemoryAdapter, defineSchema, increment } from '@blueheartsworkshop/typed-firestore-odm';
+
+const models = defineSchema({
+  orgs: {
+    schema: z.object({ name: z.string() }),
+    subcollections: {
+      projects: {
+        schema: z.object({ title: z.string(), stars: z.number() }),
+        archive: 'projects_trash',
+        subcollections: {
+          tasks: { schema: z.object({ title: z.string(), done: z.boolean() }) },
+        },
+      },
+    },
+  },
+});
+
+const db = createDatabase(createMemoryAdapter(), models);
+const org = await db.collections.orgs.create({ name: 'Acme' }, 'acme');
+const project = await org.sub.projects.create({ title: 'Launch', stars: 1 }, 'launch');
+await project.sub.tasks.create({ title: 'Ship', done: false }, 't1');
+await project.merge({ stars: increment(1) }); // set(data, { merge: true })
+
+const open = await db.groups.tasks.find({ where: { done: false } });
+const top = await org.sub.projects.findOne({ where: { stars: { gte: 1 } }, orderBy: { stars: 'desc' } });
+
+// Commits after the callback; nothing is written if it throws.
+await db.batch(batch => {
+  batch.update(project, { stars: increment(1) });
+});
+```
+
+### Model shorthand, transforms, hooks, and scopes
+
+`schema` replaces `schemas: { base }`, `timestamps` takes a boolean, and `archive` names the archive collection.
+
+```ts
+import { z } from 'zod';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+
+const Member = defineModel({
+  name: 'members',
+  schema: z.object({ email: z.string(), age: z.number(), handle: z.string().optional() }),
+  timestamps: true,
+  archive: 'members_trash',
+  transforms: { email: { write: email => email.trim().toLowerCase() } },
+  hooks: { beforeCreate: data => ({ ...data, handle: String(data.email).split('@')[0] }) },
+  scopes: {
+    adults: query => query.where('age', '>=', 18),
+    olderThan: (query, age: number) => query.where('age', '>', age),
+  },
+});
+
+const members = Member.collection(createMemoryAdapter());
+await members.create({ email: ' Ada@Example.com ', age: 36 }, 'ada');
+const adults = await members.scopes.adults().orderBy('age').get();
+const count = await members.scopes.olderThan(30).count();
+```
+
+See the [API reference](./docs/api.md#definemodel) for ordering rules and limits, and [`QuerySpec`](./docs/api.md#queryspec) for the full query syntax.
 
 ## Subcollections and CollectionGroup
 
@@ -240,7 +310,7 @@ batch.delete(to);
 await batch.commit();
 ```
 
-Every document in a transaction or batch must use the same adapter instance.
+Every document in a transaction or batch must use the same adapter instance. Transactions also offer `tx.getOrThrow(doc)` and `tx.getMany(docs)`, and `db.batch(callback)` commits for you.
 
 ## Model Composition, Database Facade, and Strict Field-Path Typing
 
@@ -314,6 +384,8 @@ models:
           title: string
           tags: string[] = []
 ```
+
+YAML also supports reusable `types:`, discriminated `union` fields, inline `immutable` / `ignoreOnUpdate`, and `indexes` written to `firestore.indexes.json` with `--indexes`.
 
 Generated models are plain `defineModel` results, so they keep full dot-path typing and can be extended with `.extend({ writeFilters })`. See [YAML Codegen](./docs/yaml-codegen.md) for the full syntax.
 

@@ -1,6 +1,18 @@
-import { parseModelsYaml } from './parser';
+import { parseIndexField, parseModelsYaml } from './parser';
 import { YamlModelError } from './types';
-import type { FieldSpec, GenerateOptions, ModelSpec, ModelsConfig, SchemaLibrary } from './types';
+import type {
+  FieldSpec,
+  FirestoreIndex,
+  FirestoreIndexesConfig,
+  GenerateOptions,
+  IndexSpec,
+  ModelSpec,
+  ModelsConfig,
+  SchemaLibrary,
+} from './types';
+
+type Fields = Readonly<Record<string, FieldSpec>>;
+type Emit = (spec: FieldSpec, indent: string) => string;
 
 const DEFAULT_PACKAGE = '@blueheartsworkshop/typed-firestore-odm';
 const IMPORTED_TYPES = ['FirestoreAdapter', 'TimestampLike', 'ModelGetData', 'ModelCreateInput', 'ModelUpdateInput'];
@@ -32,7 +44,16 @@ function zodBase(spec: FieldSpec, indent: string): string {
   const bounds = (min?: number, max?: number): string =>
     `${min === undefined ? '' : `.min(${min})`}${max === undefined ? '' : `.max(${max})`}`;
   switch (spec.kind) {
-    case 'string': return `z.string()${spec.format ? `.${spec.format}()` : ''}${bounds(spec.min, spec.max)}`;
+    case 'string': return [
+      'z.string()',
+      // Normalization comes first so that the checks see the normalized value.
+      spec.trim ? '.trim()' : '',
+      spec.lowercase ? '.toLowerCase()' : '',
+      spec.uppercase ? '.toUpperCase()' : '',
+      spec.format ? `.${spec.format}()` : '',
+      bounds(spec.min, spec.max),
+      spec.pattern === undefined ? '' : `.regex(new RegExp(${quote(spec.pattern)}))`,
+    ].join('');
     case 'number': return `z.number()${bounds(spec.min, spec.max)}`;
     case 'int': return `z.number().int()${bounds(spec.min, spec.max)}`;
     case 'boolean': return 'z.boolean()';
@@ -43,6 +64,8 @@ function zodBase(spec: FieldSpec, indent: string): string {
     case 'array': return `z.array(${zodField(spec.item, indent)})${bounds(spec.min, spec.max)}`;
     case 'record': return `z.record(z.string(), ${zodField(spec.value, indent)})`;
     case 'object': return `z.object(${shape(spec.fields, zodField, indent)})`;
+    case 'union':
+      return `z.discriminatedUnion(${quote(spec.discriminator)}, ${variants(spec, 'z', zodField, indent)})`;
   }
 }
 
@@ -61,8 +84,13 @@ function valibotBase(spec: FieldSpec, indent: string): string {
     value !== undefined && `v.${action}(${value})`;
   switch (spec.kind) {
     case 'string':
-      return pipe('v.string()', spec.format !== undefined && `v.${spec.format}()`,
-        bound('minLength', spec.min), bound('maxLength', spec.max));
+      return pipe('v.string()',
+        spec.trim === true && 'v.trim()',
+        spec.lowercase === true && 'v.toLowerCase()',
+        spec.uppercase === true && 'v.toUpperCase()',
+        spec.format !== undefined && `v.${spec.format}()`,
+        bound('minLength', spec.min), bound('maxLength', spec.max),
+        spec.pattern !== undefined && `v.regex(new RegExp(${quote(spec.pattern)}))`);
     case 'number':
     case 'int':
       return pipe('v.number()', spec.kind === 'int' && 'v.integer()',
@@ -77,6 +105,8 @@ function valibotBase(spec: FieldSpec, indent: string): string {
         bound('minLength', spec.min), bound('maxLength', spec.max));
     case 'record': return `v.record(v.string(), ${valibotField(spec.value, indent)})`;
     case 'object': return `v.object(${shape(spec.fields, valibotField, indent)})`;
+    case 'union':
+      return `v.variant(${quote(spec.discriminator)}, ${variants(spec, 'v', valibotField, indent)})`;
   }
 }
 
@@ -87,13 +117,28 @@ function valibotField(spec: FieldSpec, indent: string): string {
   return spec.optional ? `v.optional(${nullable})` : nullable;
 }
 
-function shape(
-  fields: Readonly<Record<string, FieldSpec>>,
-  emit: (spec: FieldSpec, indent: string) => string,
+function properties(fields: Fields, emit: Emit, indent: string): string[] {
+  return Object.entries(fields).map(([key, spec]) => `${propertyKey(key)}: ${emit(spec, indent)}`);
+}
+
+function shape(fields: Fields, emit: Emit, indent: string): string {
+  return block(properties(fields, emit, `${indent}  `), indent);
+}
+
+function variants(
+  spec: Extract<FieldSpec, { kind: 'union' }>,
+  namespace: 'z' | 'v',
+  emit: Emit,
   indent: string,
 ): string {
-  const entries = Object.entries(fields).map(([key, spec]) => `${propertyKey(key)}: ${emit(spec, `${indent}  `)}`);
-  return block(entries, indent);
+  const objects = Object.entries(spec.variants).map(([tag, fields]) => {
+    const entries = [
+      `${propertyKey(spec.discriminator)}: ${namespace}.literal(${quote(tag)})`,
+      ...properties(fields, emit, `${indent}    `),
+    ];
+    return `${indent}  ${namespace}.object(${block(entries, `${indent}  `)}),\n`;
+  });
+  return `[\n${objects.join('')}${indent}]`;
 }
 
 /** `['users', 'user-posts']` → `UsersUserPosts` */
@@ -146,6 +191,9 @@ const usesTimestamp = (spec: FieldSpec): boolean => {
   if (spec.kind === 'timestamp') return true;
   if (spec.kind === 'array') return usesTimestamp(spec.item);
   if (spec.kind === 'record') return usesTimestamp(spec.value);
+  if (spec.kind === 'union') {
+    return Object.values(spec.variants).some(fields => Object.values(fields).some(usesTimestamp));
+  }
   return spec.kind === 'object' && Object.values(spec.fields).some(usesTimestamp);
 };
 
@@ -209,4 +257,29 @@ export function generateTypeScript(config: ModelsConfig, options: GenerateOption
 
 export function generateFromYaml(yamlText: string, options?: GenerateOptions): string {
   return generateTypeScript(parseModelsYaml(yamlText), options);
+}
+
+export function generateFirestoreIndexes(config: ModelsConfig): FirestoreIndexesConfig {
+  // Keyed by content: same-named subcollections share a collection group, and Firebase rejects duplicates.
+  const indexes = new Map<string, FirestoreIndex>();
+  const add = (collectionGroup: string, spec: IndexSpec, path: string): void => {
+    const { fields, queryScope = 'COLLECTION' }: Extract<IndexSpec, { fields: unknown }> =
+      'fields' in spec ? spec : { fields: spec };
+    const index: FirestoreIndex = {
+      collectionGroup,
+      queryScope,
+      fields: fields.map(field => parseIndexField(field, path)),
+    };
+    indexes.set(JSON.stringify(index), index);
+  };
+  const visit = (model: ModelSpec, path: string): void => {
+    model.indexes?.forEach((spec, i) => add(model.name, spec, `${path}.indexes.${i}`));
+    for (const [key, child] of Object.entries(model.subcollections ?? {})) visit(child, `${path}.subcollections.${key}`);
+  };
+  for (const [key, model] of Object.entries(config.models)) visit(model, key);
+  return { indexes: [...indexes.values()] };
+}
+
+export function generateIndexesFromYaml(yamlText: string): string {
+  return `${JSON.stringify(generateFirestoreIndexes(parseModelsYaml(yamlText)), null, 2)}\n`;
 }

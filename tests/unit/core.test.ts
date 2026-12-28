@@ -92,7 +92,7 @@ describe('ODM core', () => {
       return data?.score;
     });
     expect(score).toBe(3);
-    expect(await doc.get()).toEqual({ score: 7 });
+    expect(await doc.get()).toEqual({ id: 'id', score: 7 });
 
     await transaction.run(adapter, tx => tx.archive(doc));
     expect(await doc.exists()).toBe(false);

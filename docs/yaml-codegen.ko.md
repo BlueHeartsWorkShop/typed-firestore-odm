@@ -38,6 +38,9 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --wat
 
 # CI: 출력이 없거나 최신이 아니면 종료 코드 1 (아무것도 쓰지 않음)
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
+
+# Firestore 색인도 함께 작성
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json
 ```
 
 | 명령 / 옵션 | 의미 |
@@ -46,6 +49,7 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --che
 | `generate <input>` | YAML 파일에서 TypeScript를 생성합니다. |
 | `-o, --out <file>` | 출력 파일. 기본값은 입력 경로의 `.yaml`/`.yml`을 `.gen.ts`로 바꾼 경로입니다. |
 | `--schema <library>` | `zod`(기본값) 또는 `valibot`. YAML 파일의 `schema:` 키보다 우선합니다. |
+| `--indexes <file>` | 모델의 [`indexes`](#색인)로 Firestore 색인 파일도 작성합니다. **파일 전체를 덮어씁니다.** `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 TypeScript 출력과 달라야 합니다. |
 | `--watch` | 입력이 바뀌면 다시 생성합니다. 계속 실행되며, YAML 오류는 출력되고 감시는 계속됩니다. |
 | `--check` | 출력이 없거나 새로 생성될 내용과 다르면 종료 코드 1로 끝납니다. `--watch`와 함께 쓸 수 없습니다. |
 | `-h, --help`, `-v, --version` | 도움말과 버전. |
@@ -69,13 +73,46 @@ users:
 # 래퍼 형태: 파일 단위 옵션이 필요할 때 사용
 schema: zod              # zod | valibot (선택)
 packageName: '@acme/db'  # 생성 코드의 import 경로 (선택)
+types:                   # 재사용 필드 타입 (선택)
+  Money: int
 models:
   users:
     fields:
       email: string(email)
 ```
 
-루트에 `models` 키가 있고, `schema`, `packageName`, `models` 외의 키가 없으면 래퍼 형태로 인식합니다. 모델은 최소 하나 있어야 합니다.
+루트에 `models` 키가 있고, `schema`, `packageName`, `types`, `models` 외의 키가 없으면 래퍼 형태로 인식합니다. 기본 형태에서 `types`는 모델 이름으로 읽힙니다. 모델은 최소 하나 있어야 합니다.
+
+### 재사용 타입
+
+`types:`에는 모델에서 재사용할 필드 정의에 이름을 붙입니다. 필드로 쓸 수 있는 것은 무엇이든 정의할 수 있습니다(축약 문자열, 확장 정의, 중첩 객체).
+
+```yaml
+types:
+  Email: string(email)
+  Address:
+    city: string
+    zip: string?
+  Contact:
+    type: union
+    discriminator: kind
+    variants:
+      email: { value: Email }
+      post: { address: Address }
+models:
+  users:
+    fields:
+      email: Email
+      addresses: Address[]
+      billing: Address?
+      contact: { type: Contact, optional: true }
+```
+
+- 축약 문법에서 내장 타입처럼 씁니다: `Address?`, `Address[]`, `Address | null`, `record(Address)`, `Email = "a@example.com"`(기본값은 타입과 맞아야 합니다).
+- 확장 형태의 `type: <이름>`은 `optional`, `nullable`, `default`, `immutable`, `ignoreOnUpdate`만 받습니다. `max` 같은 타입별 키는 정의 쪽에 둡니다.
+- 타입끼리는 순서에 상관없이 참조할 수 있습니다. 순환 참조는 `types.A: circular type reference: A -> B -> A`처럼 경로를 보여 주는 오류가 됩니다.
+- 이름은 식별자여야 하며 내장 타입 이름이나 `null`은 쓸 수 없습니다. 사용하지 않는 타입도 검증합니다.
+- 생성 코드는 타입을 인라인으로 펼치며, 별도의 TypeScript 타입을 내보내지 않습니다.
 
 ### 모델 키
 
@@ -94,6 +131,7 @@ models:
 | `validateOnWrite` | boolean | 쓸 때 문서를 검증합니다. |
 | `timestamps` | boolean 또는 map | 타임스탬프 처리. `true`/`false`로 켜고 끄거나, map 형태로 `enabled`, `createdAtField`, `updatedAtField`, `archivedAtField`를 설정합니다. |
 | `subcollections` | 모델 맵 | 중첩 모델. [서브컬렉션](#서브컬렉션)을 참고하세요. |
+| `indexes` | list | 복합 색인 정의. [색인](#색인)을 참고하세요. |
 
 알 수 없는 키는 오류입니다. 예를 들어 `unknown option "fooBar"`가 `models.users.fooBar`처럼 경로와 함께 보고됩니다.
 
@@ -204,15 +242,68 @@ fields:
 
 | `type` | 추가 키 |
 | --- | --- |
-| `string` | `format`(`email`, `url`, `uuid`), `min`, `max` (길이) |
+| `string` | `format`(`email`, `url`, `uuid`), `min`, `max` (길이), `trim`, `lowercase`, `uppercase` (boolean), `pattern` (`RegExp` 소스) |
 | `number`, `int` | `min`, `max` (값) |
 | `boolean`, `date`, `timestamp`, `unknown` | 없음 |
 | `enum` | `values` (필수) |
 | `array` | `item` (필수, 모든 필드 정의 가능), `min`, `max` (길이) |
 | `record` | `value` (필수, 모든 필드 정의 가능) |
 | `object` | `fields` (필수) |
+| `union` | `discriminator`, `variants` (둘 다 필수) |
 
-모든 확장 필드는 `optional`, `nullable`, `default`도 받습니다. `min`은 `max`보다 클 수 없습니다.
+모든 확장 필드는 `optional`, `nullable`, `default`, `immutable`, `ignoreOnUpdate`도 받습니다. `min`은 `max`보다 클 수 없습니다.
+
+### 문자열 제약
+
+```yaml
+fields:
+  handle:
+    type: string
+    trim: true
+    lowercase: true
+    min: 3
+    pattern: '^[a-z0-9_]+$'   # 슬래시와 플래그 없이
+```
+
+`trim`과 `lowercase` / `uppercase`가 먼저 실행되므로 `format`, `min`, `max`, `pattern`은 정규화된 값을 검사합니다. 잘못된 `pattern`은 생성 오류입니다. 정규화는 스키마를 검증하는 곳(`create`, merge가 아닌 `set`, 읽기)에서만 일어나며, `update`와 merge `set`은 입력을 그대로 저장합니다.
+
+### `immutable`과 `ignoreOnUpdate`
+
+`immutableFields` / `ignoreAttributesAtUpdate`에 경로를 나열하는 대신 필드에 직접 표시합니다.
+
+```yaml
+fields:
+  email:
+    type: string
+    immutable: true
+  profile:
+    type: object
+    fields:
+      score:
+        type: int
+        ignoreOnUpdate: true     # 경로: profile.score
+```
+
+- 표시는 점 경로로 수집해 모델 수준 목록과 중복 없이 합칩니다. 두 목록의 필드는 모두 `set` / `update` 페이로드에서 제거됩니다.
+- `object` 필드와 `union` variant 안의 표시는 수집합니다. 배열 원소와 record 값 안의 표시는 정적 경로가 없으므로 무시합니다.
+- **`createdAt` 보호 유지:** `immutableFields`를 선언하면 라이브러리 기본값(`['createdAt']`)을 대체합니다. 인라인 `immutable`만 쓰고 타임스탬프가 켜져 있으면 생성기가 `createdAt` 필드(또는 지정한 `createdAtField`)를 자동으로 추가합니다. `immutableFields`를 직접 작성할 때는 직접 포함하세요.
+
+### 판별 유니온
+
+```yaml
+fields:
+  payment:
+    type: union
+    discriminator: method
+    variants:
+      card:
+        last4: string
+      bank:
+        iban: string
+        bic: string?
+```
+
+각 variant는 필드 맵이며, 판별자는 variant 이름의 리터럴로 추가됩니다. 출력은 Zod이면 `z.discriminatedUnion('method', [...])`, Valibot이면 `v.variant('method', [...])`입니다. variant는 최소 하나 있어야 하고 판별자를 다시 선언할 수 없습니다. 축약 문법은 없으며, 재사용하려면 `types:`에 정의하세요.
 
 ### 중첩 객체
 
@@ -276,6 +367,31 @@ models:
 ```
 
 생성되는 이름은 경로에서 만들어집니다. `users` → `Users`, `users.posts` → `UsersPosts`, `users.posts.comments` → `UsersPostsComments`. 하이픈이 있는 키는 PascalCase로 바뀝니다(`user-posts` → `UserPosts`). 두 생성 이름이 충돌하면 생성이 실패합니다.
+
+### 색인
+
+`indexes`는 복합 색인을 모델 옆에 선언합니다. TypeScript 출력은 바뀌지 않습니다.
+
+```yaml
+models:
+  users:
+    fields:
+      role: string
+      age: int
+      tags: string[]
+    indexes:
+      - [role, age desc]                      # 축약형, COLLECTION 범위
+      - fields: [tags array, age]
+        queryScope: COLLECTION_GROUP
+```
+
+필드는 `"<fieldPath> [asc|desc|array]"` 형식입니다(기본 `asc`, `array`는 array-contains). `queryScope`는 `COLLECTION`(기본) 또는 `COLLECTION_GROUP`입니다. collection group은 모델의 컬렉션 ID이며, 서브컬렉션도 포함하고 동일한 항목은 중복 제거합니다. 필드 경로가 `fields`에 있는지는 검사하지 않습니다. 단일 필드는 Firestore가 자동으로 색인하므로 여기에는 복합 색인을 적으세요.
+
+```sh
+pnpm exec typed-firestore-odm generate models.yaml --indexes firestore.indexes.json
+```
+
+출력은 `{ "indexes": [...] }`뿐입니다. 대상 파일을 **덮어쓰므로**, 기존 `firestore.indexes.json`의 `fieldOverrides`나 직접 작성한 색인은 사라집니다.
 
 ### `id` 필드
 
@@ -355,6 +471,7 @@ CLI가 쓰는 함수들은 `codegen` 엔트리포인트에서도 내보내며, �
 ```ts
 import {
   generateFromYaml,
+  generateIndexesFromYaml,
   generateTypeScript,
   parseModelsYaml,
   YamlModelError,
@@ -367,6 +484,9 @@ try {
   // 한 단계: YAML 텍스트 입력, TypeScript 소스 출력.
   const code = generateFromYaml(yaml, { schema: 'valibot', sourceFile: 'models.yaml' });
   writeFileSync('src/db/models.gen.ts', code);
+
+  // 모델의 `indexes`로 firestore.indexes.json 텍스트 생성.
+  writeFileSync('firestore.indexes.json', generateIndexesFromYaml(yaml));
 
   // 두 단계: 먼저 파싱된 설정을 확인.
   const config = parseModelsYaml(yaml); // ModelsConfig
@@ -385,6 +505,8 @@ try {
 | `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | 파일을 검증하고 정규화합니다. 실패하면 `YamlModelError`를 던집니다. |
 | `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | 파싱된 설정에서 소스를 생성합니다. |
 | `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | `parseModelsYaml` 다음에 `generateTypeScript`를 실행합니다. |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | 파싱된 설정에서 `{ indexes }`를 만듭니다. |
+| `generateIndexesFromYaml` | `(yamlText: string) => string` | 같은 결과를 형식화된 JSON 텍스트로 반환합니다. |
 | `YamlModelError` | `class extends Error` | 선택적 `path`(예: `models.users.fields.age`)를 가집니다. 메시지는 경로로 시작합니다. |
 
-`GenerateOptions` 필드: `schema`(`'zod' | 'valibot'`), `packageName`(import 경로, 기본값 `@blueheartsworkshop/typed-firestore-odm`), `sourceFile`(헤더 주석에 기록됨). 명시적 옵션은 YAML 파일의 값보다 우선합니다. `ModelsConfig`, `ModelSpec`, `FieldSpec`, `TimestampsSpec`, `SchemaLibrary`, `StringFormat`, `GenerateOptions` 타입도 함께 내보냅니다.
+`GenerateOptions` 필드: `schema`(`'zod' | 'valibot'`), `packageName`(import 경로, 기본값 `@blueheartsworkshop/typed-firestore-odm`), `sourceFile`(헤더 주석에 기록됨). 명시적 옵션은 YAML 파일의 값보다 우선합니다. `ModelsConfig`, `ModelSpec`, `FieldSpec`, `TimestampsSpec`, `SchemaLibrary`, `StringFormat`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreIndexesConfig` 타입도 함께 내보냅니다.

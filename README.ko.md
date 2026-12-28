@@ -22,8 +22,8 @@ TypeScript를 위한 타입 안전 Firestore ODM 라이브러리입니다. [Stan
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | peer dependency 없음 |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
-| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `YamlModelError` (YAML → TypeScript 모델) | peer dependency 없음 (`yaml`은 번들됨) |
-| `typed-firestore-odm` (CLI) | `init`, `generate <input>`와 `-o`, `--schema`, `--watch`, `--check` | peer dependency 없음 |
+| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError` (YAML → TypeScript 모델) | peer dependency 없음 (`yaml`은 번들됨) |
+| `typed-firestore-odm` (CLI) | `init`, `generate <input>`와 `-o`, `--schema`, `--indexes`, `--watch`, `--check` | peer dependency 없음 |
 
 코어 엔트리포인트는 격리되어 있어 `firebase-admin`, `firebase`, `zod`를 절대 import하지 않습니다. 셋 모두 선택적 peer dependency이므로 사용하는 것만 설치하면 됩니다. 런타임 의존성은 `@standard-schema/spec` 하나뿐입니다.
 
@@ -32,6 +32,7 @@ TypeScript를 위한 타입 안전 Firestore ODM 라이브러리입니다. [Stan
 | 기능 | 제공 내용 |
 | --- | --- |
 | Standard Schema v1 | Zod v4, Valibot, ArkType 등 호환 라이브러리를 자유롭게 사용. 검증은 동기 방식이어야 합니다. |
+| 선언형 API | `defineSchema`, `doc.sub`, `find` / `findOne`, scope, transform, hook |
 | 컨버터 파이프라인 | 6가지 모드(`raw`, `get`, `create`, `set`, `update`, `archive`)와 복원 변환 |
 | 어댑터 | Firebase Admin SDK, Firebase Web SDK, 인메모리 |
 | 필드 값 | SDK에 독립적인 `serverTimestamp`, `increment`, `arrayUnion`, `arrayRemove`, `deleteField`를 `WithFieldValue`로 타입 지원 |
@@ -119,7 +120,7 @@ Web SDK에는 네이티브 `create`가 없으므로, 웹 어댑터는 `create()`
 ### 쓰기 동작
 
 - `create()`와 `set()`은 `set` 스키마(없으면 `base`)로 검증합니다. `update()`와 `set(data, { merge: true })`는 부분 데이터를 쓰며 스키마 검증을 **하지 않습니다**.
-- `createdAt` / `updatedAt`은 자동으로 추가됩니다. `timestamps: { enabled: false }`로 끌 수 있습니다.
+- `createdAt` / `updatedAt`은 자동으로 추가됩니다. `timestamps: false`로 끌 수 있습니다.
 - merge 없는 `set()`은 문서를 덮어쓰며 `createdAt`을 유지하지 않습니다. 유지하려면 `update()`나 merge를 사용하세요.
 
 ## Valibot (Standard Schema v1)
@@ -144,6 +145,75 @@ const tags = Tag.collection(createMemoryAdapter());
 const tag = await tags.create({ label: ' oss ' });
 const data = await tag.get(); // { id, label: 'oss' } | undefined
 ```
+
+## 선언형 API
+
+### `defineSchema`로 계층 선언
+
+전체 트리를 위에서 아래로 선언합니다. `doc.sub.*`로 따라 내려가며, `db.groups`에는 모든 중첩 서브컬렉션이 포함됩니다.
+
+```ts
+import { z } from 'zod';
+import { createDatabase, createMemoryAdapter, defineSchema, increment } from '@blueheartsworkshop/typed-firestore-odm';
+
+const models = defineSchema({
+  orgs: {
+    schema: z.object({ name: z.string() }),
+    subcollections: {
+      projects: {
+        schema: z.object({ title: z.string(), stars: z.number() }),
+        archive: 'projects_trash',
+        subcollections: {
+          tasks: { schema: z.object({ title: z.string(), done: z.boolean() }) },
+        },
+      },
+    },
+  },
+});
+
+const db = createDatabase(createMemoryAdapter(), models);
+const org = await db.collections.orgs.create({ name: 'Acme' }, 'acme');
+const project = await org.sub.projects.create({ title: 'Launch', stars: 1 }, 'launch');
+await project.sub.tasks.create({ title: 'Ship', done: false }, 't1');
+await project.merge({ stars: increment(1) }); // set(data, { merge: true })
+
+const open = await db.groups.tasks.find({ where: { done: false } });
+const top = await org.sub.projects.findOne({ where: { stars: { gte: 1 } }, orderBy: { stars: 'desc' } });
+
+// 콜백이 끝나면 커밋합니다. 콜백이 throw하면 아무것도 쓰지 않습니다.
+await db.batch(batch => {
+  batch.update(project, { stars: increment(1) });
+});
+```
+
+### 모델 축약형, transform, hook, scope
+
+`schema`는 `schemas: { base }`를 대신하고, `timestamps`는 boolean을 받으며, `archive`는 보관 컬렉션 이름을 지정합니다.
+
+```ts
+import { z } from 'zod';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+
+const Member = defineModel({
+  name: 'members',
+  schema: z.object({ email: z.string(), age: z.number(), handle: z.string().optional() }),
+  timestamps: true,
+  archive: 'members_trash',
+  transforms: { email: { write: email => email.trim().toLowerCase() } },
+  hooks: { beforeCreate: data => ({ ...data, handle: String(data.email).split('@')[0] }) },
+  scopes: {
+    adults: query => query.where('age', '>=', 18),
+    olderThan: (query, age: number) => query.where('age', '>', age),
+  },
+});
+
+const members = Member.collection(createMemoryAdapter());
+await members.create({ email: ' Ada@Example.com ', age: 36 }, 'ada');
+const adults = await members.scopes.adults().orderBy('age').get();
+const count = await members.scopes.olderThan(30).count();
+```
+
+실행 순서와 제약은 [API 레퍼런스](./docs/api.ko.md#definemodel), 전체 쿼리 문법은 [`QuerySpec`](./docs/api.ko.md#queryspec)을 참고하세요.
 
 ## 서브컬렉션과 CollectionGroup
 
@@ -240,7 +310,7 @@ batch.delete(to);
 await batch.commit();
 ```
 
-트랜잭션이나 배치에 포함되는 모든 문서는 같은 어댑터 인스턴스를 사용해야 합니다.
+트랜잭션이나 배치에 포함되는 모든 문서는 같은 어댑터 인스턴스를 사용해야 합니다. 트랜잭션에는 `tx.getOrThrow(doc)`와 `tx.getMany(docs)`도 있으며, `db.batch(callback)`은 커밋까지 처리합니다.
 
 ## 모델 조합, Database 파사드, 엄격한 필드 경로 타이핑
 
@@ -314,6 +384,8 @@ models:
           title: string
           tags: string[] = []
 ```
+
+YAML은 재사용 `types:`, 판별 `union` 필드, 인라인 `immutable` / `ignoreOnUpdate`, `--indexes`로 `firestore.indexes.json`에 쓰는 `indexes`도 지원합니다.
 
 생성된 모델은 일반 `defineModel` 결과이므로 점 경로 타이핑이 그대로 유지되며, `.extend({ writeFilters })`로 확장할 수 있습니다. 전체 문법은 [YAML 코드 생성](./docs/yaml-codegen.ko.md)을 참고하세요.
 

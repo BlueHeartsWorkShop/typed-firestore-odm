@@ -4,9 +4,12 @@ import type {
 } from '../types/field-paths';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import { TypedQuery } from './query';
-import type { PageResult, PaginateOptions, StreamOptions, TypedAggregateSpec } from './query';
+import type {
+  PageResult, PaginateOptions, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions, TypedAggregateSpec,
+} from './query';
+import { bindScopes } from './conversion';
 import type { ReadOptions } from './conversion';
-import type { AnyModel, ModelGetData } from './model-types';
+import type { AnyModel, BoundScopes, ModelGetData } from './model-types';
 
 export class CollectionGroup<TModel extends AnyModel> {
   readonly collectionId: string;
@@ -15,14 +18,43 @@ export class CollectionGroup<TModel extends AnyModel> {
     this.collectionId = model.name;
   }
 
-  query(): TypedQuery<TModel> {
-    return new TypedQuery(
+  /** The model's named scopes, each starting from a fresh query on this collection group. */
+  get scopes(): BoundScopes<NonNullable<TModel['scopes']>> {
+    return bindScopes<TModel>(this.model.scopes, () => this.query());
+  }
+
+  query<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
+    spec: QuerySpec<ModelGetData<TModel>, TSelect> | undefined,
+  ): TypedQuery<
+    TModel,
+    QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect>,
+    ModelGetData<TModel>,
+    QuerySpecRaw<Record<string, unknown>, ModelGetData<TModel>, TSelect>
+  >;
+  query(): TypedQuery<TModel>;
+  query(spec?: QuerySpec<ModelGetData<TModel>, any>): TypedQuery<TModel, any, ModelGetData<TModel>, any> {
+    const query = new TypedQuery(
       this.model,
       constraints => this.adapter.queryCollectionGroup(this.collectionId, constraints),
-      (spec, constraints) => this.adapter.aggregateCollectionGroup(this.collectionId, spec, constraints),
+      (aggregate, constraints) => this.adapter.aggregateCollectionGroup(this.collectionId, aggregate, constraints),
       [],
       true,
     );
+    return spec === undefined ? query : query.apply(spec);
+  }
+
+  find<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
+    spec?: QuerySpec<ModelGetData<TModel>, TSelect>,
+    options?: ReadOptions,
+  ): Promise<readonly QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect>[]> {
+    return this.query().apply<TSelect>(spec ?? {}).get(options);
+  }
+
+  findOne<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
+    spec?: QuerySpec<ModelGetData<TModel>, TSelect>,
+    options?: ReadOptions,
+  ): Promise<QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect> | undefined> {
+    return this.query().apply<TSelect>(spec ?? {}).first(options);
   }
 
   where<P extends QueryField<ModelGetData<TModel>>, Op extends WhereFilterOp>(

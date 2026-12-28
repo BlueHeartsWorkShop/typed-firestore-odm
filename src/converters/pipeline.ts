@@ -24,6 +24,29 @@ export interface WriteContext {
 export type ReadFilter = (data: DocumentData, context: ReadContext) => DocumentData;
 export type WriteFilter = (data: DocumentData, context: WriteContext) => DocumentData;
 
+/**
+ * Per-field conversion. Declared with method syntax so that a transform typed for a
+ * specific field value stays assignable to the untyped pipeline options.
+ */
+export interface FieldTransform<TValue = any> {
+  read?(value: any, context: ReadContext): any;
+  write?(value: TValue, context: WriteContext): any;
+}
+
+export interface LifecycleHooks {
+  readonly beforeCreate?: WriteFilter | undefined;
+  readonly beforeSet?: WriteFilter | undefined;
+  readonly beforeUpdate?: WriteFilter | undefined;
+  readonly afterRead?: ReadFilter | undefined;
+}
+
+export interface TimestampOptions {
+  readonly enabled?: boolean;
+  readonly createdAtField?: string;
+  readonly updatedAtField?: string;
+  readonly archivedAtField?: string;
+}
+
 export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet> {
   readonly schemas?: TSchemas | undefined;
   readonly readFilters?: readonly ReadFilter[] | undefined;
@@ -31,12 +54,11 @@ export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet
   readonly immutableFields?: readonly string[] | undefined;
   readonly ignoreAttributesAtUpdate?: readonly string[] | undefined;
   readonly injectId?: boolean | undefined;
-  readonly timestamps?: {
-    readonly enabled?: boolean;
-    readonly createdAtField?: string;
-    readonly updatedAtField?: string;
-    readonly archivedAtField?: string;
-  } | undefined;
+  /** `true` / `false` are shorthands for `{ enabled: true }` / `{ enabled: false }`. */
+  readonly timestamps?: boolean | TimestampOptions | undefined;
+  /** Top-level field conversions, applied after the read or write filters. */
+  readonly transforms?: Readonly<Record<string, FieldTransform | undefined>> | undefined;
+  readonly hooks?: LifecycleHooks | undefined;
   readonly parentalIdField?: string | false | undefined;
   readonly validateOnGet?: boolean | undefined;
   readonly validateOnWrite?: boolean | undefined;
@@ -244,13 +266,16 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   private readonly createdAtField: string;
   readonly updatedAtField: string;
   private readonly archivedAtField: string;
+  private readonly timestampsEnabled: boolean;
 
   get autoTimestamps(): boolean {
-    return this.options.timestamps?.enabled !== false;
+    return this.timestampsEnabled;
   }
 
   constructor(private readonly options: ConverterPipelineOptions<TSchemas> = {}) {
-    const { timestamps, immutableFields = ['createdAt'], ignoreAttributesAtUpdate = [] } = options;
+    const { immutableFields = ['createdAt'], ignoreAttributesAtUpdate = [] } = options;
+    const timestamps: TimestampOptions | undefined =
+      typeof options.timestamps === 'boolean' ? { enabled: options.timestamps } : options.timestamps;
     const excludedSet = new Set([...immutableFields, ...ignoreAttributesAtUpdate]);
     if (options.injectId !== false) excludedSet.add('id');
     const nestedPrefixes = new Set<string>();
@@ -268,6 +293,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     this.excludedSet = excludedSet;
     this.hasNestedExclusions = hasNestedExclusions;
     this.nestedPrefixes = nestedPrefixes;
+    this.timestampsEnabled = timestamps?.enabled !== false;
     this.createdAtField = timestamps?.createdAtField ?? 'createdAt';
     this.updatedAtField = timestamps?.updatedAtField ?? 'updatedAt';
     this.archivedAtField = timestamps?.archivedAtField ?? 'archivedAt';
@@ -283,12 +309,17 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     options?: { readonly validate?: boolean | undefined },
   ): DocumentData {
     const initial = this.options.injectId === false ? { ...data } : { ...data, id: context.id };
-    const filtered = this.options.readFilters?.reduce((value, filter) => filter(value, context), initial) ?? initial;
+    const readFiltered = this.options.readFilters?.reduce((value, filter) => filter(value, context), initial) ?? initial;
+    const transformed = this.applyReadTransforms(readFiltered, context);
+    const afterRead = this.options.hooks?.afterRead;
+    const filtered = afterRead ? afterRead(transformed, context) : transformed;
     const schema = this.options.schemas?.get ?? this.options.schemas?.base;
     const shouldValidate = options?.validate ?? (this.options.validateOnGet !== false);
-    return schema && shouldValidate
-      ? applySchemaOutput(validateSchema(schema, filtered))
-      : filtered;
+    if (!schema || !shouldValidate) return filtered;
+    const validated = applySchemaOutput(validateSchema(schema, filtered));
+    // Object schemas strip unknown keys, so restore the injected ID unless the schema produced one.
+    if (this.options.injectId !== false && !Object.hasOwn(validated, 'id')) return { ...validated, id: context.id };
+    return validated;
   }
 
   toFirestoreCreate(data: DocumentData, context: WriteContext): DocumentData {
@@ -338,10 +369,47 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     return output;
   }
 
+  /** Runs the write filters, then the field transforms, then the hook matching the write mode. */
   private applyWriteFilters(data: DocumentData, context: WriteContext): DocumentData {
-    const filters = this.options.writeFilters;
-    if (!filters || filters.length === 0) return data;
-    return filters.reduce((value, filter) => filter(value, context), data);
+    const filtered = this.options.writeFilters?.reduce((value, filter) => filter(value, context), data) ?? data;
+    const transformed = this.applyWriteTransforms(filtered, context);
+    const hook = this.writeHook(context.mode);
+    return hook ? hook(transformed, context) : transformed;
+  }
+
+  private writeHook(mode: WriteContext['mode']): WriteFilter | undefined {
+    switch (mode) {
+      case 'create': return this.options.hooks?.beforeCreate;
+      case 'set': return this.options.hooks?.beforeSet;
+      case 'update': return this.options.hooks?.beforeUpdate;
+      default: return undefined;
+    }
+  }
+
+  private applyReadTransforms(data: DocumentData, context: ReadContext): DocumentData {
+    const transforms = this.options.transforms;
+    if (!transforms) return data;
+    let result: DocumentData | undefined;
+    for (const [key, transform] of Object.entries(transforms)) {
+      if (transform?.read === undefined || !Object.hasOwn(data, key) || data[key] === undefined) continue;
+      result ??= { ...data };
+      result[key] = transform.read(data[key], context);
+    }
+    return result ?? data;
+  }
+
+  private applyWriteTransforms(data: DocumentData, context: WriteContext): DocumentData {
+    const transforms = this.options.transforms;
+    if (!transforms) return data;
+    let result: DocumentData | undefined;
+    for (const [key, transform] of Object.entries(transforms)) {
+      if (transform?.write === undefined || !Object.hasOwn(data, key)) continue;
+      const value = data[key];
+      if (value === undefined || isFieldValueSentinel(value)) continue;
+      result ??= { ...data };
+      result[key] = transform.write(value, context);
+    }
+    return result ?? data;
   }
 
   private validateWrite(

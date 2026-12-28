@@ -2,6 +2,7 @@ import type { AdapterBatch, AdapterTransaction, FirestoreAdapter, SetOptions } f
 import { archiveDocumentInTransaction } from './archiving';
 import { prepareSetWrite, readModel, readRaw, writeData } from './conversion';
 import type { MergeSetOptions, ReadOptions } from './conversion';
+import { DocumentNotFoundError } from './errors';
 import type { ArchiveCollection, Document } from './references';
 import type { AnyModel, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelSetInput, ModelUpdateInput } from './model-types';
 
@@ -35,7 +36,7 @@ class TypedWrites {
     this.writes.update(doc.path, writeData(doc, 'update', data));
   }
 
-  delete(doc: Document<AnyModel>): void {
+  delete<M extends AnyModel>(doc: Document<M>): void {
     this.requireSameAdapter(doc);
     this.writes.delete(doc.path);
   }
@@ -51,7 +52,21 @@ export class TypedTransaction extends TypedWrites {
     return readModel(doc.model, await this.tx.get(doc.path), options, doc.parentId ?? null);
   }
 
-  async getRaw(doc: Document<AnyModel>): Promise<Record<string, unknown> | undefined> {
+  async getOrThrow<M extends AnyModel>(doc: Document<M>, options?: ReadOptions): Promise<ModelGetData<M>> {
+    const data = await this.get(doc, options);
+    if (data === undefined) throw new DocumentNotFoundError(doc.path, doc.id);
+    return data;
+  }
+
+  /** Reads every document; results keep the order of `docs`. */
+  async getMany<M extends AnyModel>(
+    docs: readonly Document<M>[],
+    options?: ReadOptions,
+  ): Promise<readonly (ModelGetData<M> | undefined)[]> {
+    return Promise.all(docs.map(doc => this.get(doc, options)));
+  }
+
+  async getRaw<M extends AnyModel>(doc: Document<M>): Promise<Record<string, unknown> | undefined> {
     this.requireSameAdapter(doc);
     return readRaw(doc.model, await this.tx.get(doc.path));
   }
