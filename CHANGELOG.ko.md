@@ -1,10 +1,17 @@
 # 변경 이력
 
-[English](./CHANGELOG.md)
+[English](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/CHANGELOG.md)
 
 이 프로젝트의 주요 변경 사항을 기록합니다. 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따르며, 버전은 [Semantic Versioning](https://semver.org/lang/ko/spec/v2.0.0.html)을 준수합니다.
 
 ## [Unreleased]
+
+## [0.4.1] - 2026-12-28
+
+### 변경
+
+- 레드팀 및 EGM 감사를 완료했으며 코드·보안·패키징·문서 결함 0건을 확인했습니다.
+- npmjs.com 렌더링을 위해 `CHANGELOG.ko.md`의 상대 링크를 절대 GitHub URL로 변경했습니다.
 
 ## [0.4.0] - 2026-12-28
 
@@ -41,7 +48,7 @@
 - 선언형 `defineModel` 축약형 및 수명주기 확장 추가: `schema`(`schemas: { base }` 축약형), `timestamps: boolean`, `archive`(`archiveCollectionName` 별칭), 필드별 `transforms`, 수명주기 `hooks`, `Collection`·`CollectionGroup`에서 재사용 가능한 이름 붙은 `scopes`.
 - `Collection`, `CollectionGroup`, `ArchiveCollection` 전반의 선언형 객체 쿼리(`QuerySpec`, `apply`, `query(spec)`, `find(spec?)`, `findOne(spec?)`, `select` 타입 좁히기 포함)와 `ArchiveCollection` 쿼리·집계·페이지네이션·스트림 단축 메서드 추가.
 - 쓰기 및 트랜잭션 편의 헬퍼 추가: `db.batch(callback)` 자동 커밋 오버로드(정상 완료 시 커밋, 예외 시 미커밋), `tx.getOrThrow`, `tx.getMany`, `doc.merge`(`set(data, { merge: true })` 축약형).
-- `@blueheartsworkshop/typed-firestore-odm/codegen` 엔트리포인트(`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError`)와 `typed-firestore-odm` CLI(`generate <input>`의 `-o`, `--schema zod|valibot`, `--indexes <path>`, `--watch`, `--check`; `init [path]`)를 통한 YAML → TypeScript 모델 및 `firestore.indexes.json` 코드 생성 추가. 순환 참조 감지가 포함된 재사용 `types:`, `union`(`z.discriminatedUnion` / `v.variant`), 문자열 제약(`trim`, `lowercase`, `uppercase`, `pattern`), 인라인 `immutable` / `ignoreOnUpdate`(타임스탬프 활성 시 기본 `createdAt` 보호 유지), `indexes` 선언을 지원합니다. 자세한 내용은 [docs/yaml-codegen.ko.md](./docs/yaml-codegen.ko.md)를 참고하세요.
+- `@blueheartsworkshop/typed-firestore-odm/codegen` 엔트리포인트(`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError`)와 `typed-firestore-odm` CLI(`generate <input>`의 `-o`, `--schema zod|valibot`, `--indexes <path>`, `--watch`, `--check`; `init [path]`)를 통한 YAML → TypeScript 모델 및 `firestore.indexes.json` 코드 생성 추가. 순환 참조 감지가 포함된 재사용 `types:`, `union`(`z.discriminatedUnion` / `v.variant`), 문자열 제약(`trim`, `lowercase`, `uppercase`, `pattern`), 인라인 `immutable` / `ignoreOnUpdate`(타임스탬프 활성 시 기본 `createdAt` 보호 유지), `indexes` 선언을 지원합니다. 자세한 내용은 [docs/yaml-codegen.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.ko.md)를 참고하세요.
 - `SchemaSet`, `createModelSchemas`, `ConverterPipeline.toFirestoreCreate`에 `schemas.create` 단계(`create ?? set ?? base` 해석 규칙) 및 `Model.isCreate` 타입 가드 추가.
 - `ConverterPipeline` / `defineModel`에 `writeFilters`(`WriteFilter`) 추가: `create`에서는 `id` 제거 후 `validateWrite` 전에, `set` / `update`에서는 보호 필드 제거를 우회하지 못하도록 `stripUpdateFields` 전에 실행.
 - 모델 조합 및 바인딩 헬퍼 추가: `model.withSubcollections(subcollections)`, `model.extend(overrides)`(필터 병합, 기본 `['id', 'createdAt']`를 유지한 중복 제거 필드 목록, 서브컬렉션 병합), `model.bind(adapter, path?)`, `BoundModel`.
