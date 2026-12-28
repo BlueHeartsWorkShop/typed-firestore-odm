@@ -489,7 +489,6 @@ pnpm test:emulator:exec   # Firestore Emulator integration tests (requires Java 
 pnpm check:release        # version, changelog, bilingual docs, and exports checks
 ```
 
-
 ## Engineering Note
 
 Read the full architecture deep dive and design trade-offs on the engineering blog:
