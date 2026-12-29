@@ -5,7 +5,7 @@ const repoUrl = 'https://github.com/BlueHeartsWorkShop/typed-firestore-odm';
 const siteUrl = 'https://blueheartsworkshop.github.io/typed-firestore-odm';
 const ogImageUrl = `${siteUrl}/og-image.png`;
 const seoKeywords =
-  '@blueheartsworkshop/typed-firestore-odm, typed-firestore-odm, firestore, firebase, firestore odm, typescript, standard schema, zod, valibot, arktype, firebase admin, firebase web sdk, cursor pagination, schema validation, nosql, orm';
+  '@blueheartsworkshop/typed-firestore-odm, typed-firestore-odm, firestore, firebase, firestore odm, typescript, standard schema, zod, valibot, arktype, yaml-first, yaml, firebase admin, firebase web sdk, cursor pagination, schema validation, nosql, orm, init, generate, validate, seed';
 
 const jsonLd = JSON.stringify({
   '@context': 'https://schema.org',
@@ -13,7 +13,7 @@ const jsonLd = JSON.stringify({
   name: '@blueheartsworkshop/typed-firestore-odm',
   alternateName: 'typed-firestore-odm',
   description:
-    'Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.',
+    'Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), YAML-First declarative models, converter pipelines, cursor pagination, and Admin/Web/Memory adapters. Runtime YAML loader (@blueheartsworkshop/typed-firestore-odm/yaml) and CLI (init, generate, validate, seed).',
   url: `${siteUrl}/`,
   codeRepository: repoUrl,
   programmingLanguage: 'TypeScript',
@@ -33,7 +33,13 @@ const jsonLd = JSON.stringify({
     'zod',
     'valibot',
     'arktype',
+    'yaml-first',
+    'yaml',
     'firebase-admin',
+    'init',
+    'generate',
+    'validate',
+    'seed',
   ],
 });
 
@@ -101,7 +107,7 @@ export default withMermaid(
         lang: 'en-US',
         title: 'typed-firestore-odm',
         description:
-          'Type-safe Firestore ODM with Standard Schema v1, converter pipelines, and Admin/Web/Memory adapters.',
+          'Type-safe Firestore ODM with Standard Schema v1, YAML-First declarative models, converter pipelines, and Admin/Web/Memory adapters. Runtime YAML loader and CLI (init, generate, validate, seed).',
         themeConfig: {
           nav: [
             { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|comparison)' },
@@ -121,7 +127,7 @@ export default withMermaid(
                 { text: 'Architecture', link: '/architecture' },
                 { text: 'Converters', link: '/converters' },
                 { text: 'Adapters', link: '/adapters' },
-                { text: 'YAML Codegen', link: '/yaml-codegen' },
+                { text: 'YAML-First Guide', link: '/yaml-codegen' },
                 { text: 'Recipes', link: '/recipes' },
                 { text: 'Playground', link: '/playground' },
                 { text: 'Comparison', link: '/comparison' },
@@ -160,7 +166,7 @@ export default withMermaid(
         link: '/ko/',
         title: 'typed-firestore-odm',
         description:
-          'Standard Schema v1, 컨버터 파이프라인, Admin/Web/Memory 어댑터를 지원하는 타입 안전 Firestore ODM.',
+          'Standard Schema v1, YAML-First 선언형 모델, 컨버터 파이프라인, Admin/Web/Memory 어댑터를 지원하는 타입 안전 Firestore ODM. 런타임 YAML 로더 (@blueheartsworkshop/typed-firestore-odm/yaml) 및 CLI (init, generate, validate, seed).',
         themeConfig: {
           nav: [
             { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|comparison)' },
@@ -180,7 +186,7 @@ export default withMermaid(
                 { text: '아키텍처', link: '/ko/architecture' },
                 { text: '컨버터', link: '/ko/converters' },
                 { text: '어댑터', link: '/ko/adapters' },
-                { text: 'YAML 코드 생성', link: '/ko/yaml-codegen' },
+                { text: 'YAML-First 가이드', link: '/ko/yaml-codegen' },
                 { text: '레시피', link: '/ko/recipes' },
                 { text: '플레이그라운드', link: '/ko/playground' },
                 { text: '비교', link: '/ko/comparison' },

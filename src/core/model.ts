@@ -1,12 +1,13 @@
 import type { FirestoreAdapter } from '../adapters/types';
 import { ConverterPipeline } from '../converters/pipeline';
-import type { ConverterPipelineOptions, FieldTransform, LifecycleHooks } from '../converters/pipeline';
+import type { ConverterPipelineOptions, FieldTransform, LifecycleHooks, TimestampOptions } from '../converters/pipeline';
 import { assertMigrations } from '../converters/migrations';
 import type { SoftDeleteConfig } from '../converters/soft-delete';
 import { createTypeGuard } from '../schema/standard-schema';
 import type {
   AnyStandardSchema, InferBaseData, InferCreateInput, InferGetInput, InferSchemaInput, InferSetInput, SchemaSet,
 } from '../types/schema';
+import { isPlainObject, setOwnProperty } from '../types/plain-object';
 import { CollectionGroup } from './collection-group';
 import { ArchiveCollection, Collection, type Document } from './references';
 import { assertPathSegment } from './conversion';
@@ -37,6 +38,15 @@ type MergeScopes<TBase extends ModelScopes, TExtra extends ModelScopes> =
     : [keyof TBase] extends [never]
       ? TExtra
       : Prettify<Omit<TBase, keyof TExtra> & TExtra>;
+
+type ResolveSoftDelete<
+  TBase extends SoftDeleteConfig | undefined,
+  TNext extends SoftDeleteConfig | undefined,
+> = [Exclude<TNext, undefined>] extends [never]
+  ? TBase
+  : undefined extends TNext
+    ? Exclude<TNext, undefined> | TBase
+    : TNext;
 
 type ModelScopeSet<
   TSchemas extends SchemaSet,
@@ -74,10 +84,25 @@ function mergeUnique(base?: readonly string[], extra?: readonly string[]): reado
   return [...new Set([...(base ?? []), ...(extra ?? [])])];
 }
 
+function stripUndefined<T extends object>(obj: T): Partial<T> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) setOwnProperty(result, key, value);
+  }
+  return result as Partial<T>;
+}
+
 function mergeRecords<T extends object>(base: T | undefined, extra: T | undefined): T | undefined {
-  if (base === undefined) return extra;
+  if (base === undefined) return extra === undefined ? undefined : (stripUndefined(extra) as T);
   if (extra === undefined) return base;
-  return { ...base, ...extra };
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(base)) {
+    setOwnProperty(result, key, value);
+  }
+  for (const [key, value] of Object.entries(extra)) {
+    if (value !== undefined) setOwnProperty(result, key, value);
+  }
+  return result as T;
 }
 
 export interface ModelOptions<
@@ -170,7 +195,7 @@ export class Model<
     const { deletedAtField } = this.pipeline;
     this.scopes = (deletedAtField === undefined ? options.scopes ?? {} : {
       active: (q: ScopeQuery<SchemaSet, boolean>) => q.where(deletedAtField, '==', null),
-      trashed: (q: ScopeQuery<SchemaSet, boolean>) => q.where(deletedAtField, '!=', null),
+      trashed: (q: ScopeQuery<SchemaSet, boolean>) => q.onlyDeleted(),
       ...options.scopes,
     }) as typeof this.scopes;
 
@@ -210,17 +235,20 @@ export class Model<
     },
   ): Model<
     TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId, MergeScopes<TScopes, TExtraScopes>,
-    TNextSoftDelete
+    ResolveSoftDelete<TSoftDelete, TNextSoftDelete>
   > {
-    const { transforms: baseTransforms, hooks: baseHooks, scopes: baseScopes, fieldSchemas: baseFieldSchemas, ...base } = this.options;
-    const { transforms: nextTransforms, hooks: nextHooks, scopes: nextScopes, fieldSchemas: nextFieldSchemas, ...next } = overrides;
+    const {
+      transforms: baseTransforms, hooks: baseHooks, scopes: baseScopes, fieldSchemas: baseFieldSchemas,
+      timestamps: baseTimestamps, ...base
+    } = this.options;
+    const {
+      transforms: nextTransforms, hooks: nextHooks, scopes: nextScopes, fieldSchemas: nextFieldSchemas,
+      timestamps: nextTimestamps, ...next
+    } = overrides;
     const readFilters = mergeArrays(base.readFilters, next.readFilters);
     const writeFilters = mergeArrays(base.writeFilters, next.writeFilters);
     const migrations = mergeArrays(base.migrations, next.migrations);
     assertMigrations(migrations);
-    const immutableFields = next.immutableFields === undefined
-      ? base.immutableFields
-      : mergeUnique(base.immutableFields ?? ['createdAt'], next.immutableFields);
     const ignoreAttributesAtUpdate = mergeUnique(base.ignoreAttributesAtUpdate, next.ignoreAttributesAtUpdate);
     // Either spelling in the overrides replaces either spelling in the base.
     const archiveCollectionName =
@@ -231,24 +259,49 @@ export class Model<
     const scopes = mergeRecords<ModelScopes>(baseScopes, nextScopes) as
       MergeScopes<TScopes, TExtraScopes> | undefined;
     const fieldSchemas = mergeRecords(baseFieldSchemas, nextFieldSchemas);
-    const subcollections = {
-      ...this.subcollections,
-      ...next.subcollections,
-    } as MergeSubcollections<TSubcollections, TExtraSub>;
+    const subcollections = (mergeRecords<Record<string, AnyModel>>(this.subcollections, next.subcollections) ?? {}) as
+      MergeSubcollections<TSubcollections, TExtraSub>;
+    let timestamps: ConverterPipelineOptions['timestamps'] = baseTimestamps;
+    if (nextTimestamps !== undefined) {
+      if (typeof nextTimestamps === 'boolean') {
+        timestamps = nextTimestamps;
+      } else if (nextTimestamps.enabled === false) {
+        timestamps = (isPlainObject(baseTimestamps)
+          ? { ...baseTimestamps, ...stripUndefined(nextTimestamps) }
+          : stripUndefined(nextTimestamps)) as TimestampOptions;
+      } else if (isPlainObject(baseTimestamps)) {
+        timestamps = mergeRecords<TimestampOptions>(baseTimestamps as TimestampOptions, nextTimestamps);
+      } else if (baseTimestamps === false && nextTimestamps.enabled === undefined) {
+        timestamps = { ...stripUndefined(nextTimestamps), enabled: false } as TimestampOptions;
+      } else {
+        timestamps = stripUndefined(nextTimestamps) as TimestampOptions;
+      }
+    }
 
+    const defaultImmutableFields = (): readonly string[] => {
+      if (timestamps === false) return [];
+      const options: TimestampOptions | undefined = typeof timestamps === 'object' ? timestamps : undefined;
+      if (options?.enabled === false) return [];
+      return [options?.createdAtField ?? 'createdAt'];
+    };
+    const immutableFields = next.immutableFields !== undefined
+      ? (next.immutableFields.length === 0 ? [] : mergeUnique(base.immutableFields ?? defaultImmutableFields(), next.immutableFields))
+      : base.immutableFields;
+    const definedNext = stripUndefined(next);
     return new Model<
       TNextName, TNextSchemas, MergeSubcollections<TSubcollections, TExtraSub>, TNextInjectId, MergeScopes<TScopes, TExtraScopes>,
-      TNextSoftDelete
+      ResolveSoftDelete<TSoftDelete, TNextSoftDelete>
     >({
       ...base,
-      ...next,
+      ...definedNext,
       name: (next.name ?? base.name) as TNextName,
       schemas: (next.schemas ?? base.schemas) as TNextSchemas,
       subcollections,
       injectId: (next.injectId ?? base.injectId) as TNextInjectId,
       schemaVersion: next.schemaVersion ?? base.schemaVersion,
       versionField: next.versionField ?? base.versionField,
-      softDelete: (next.softDelete ?? base.softDelete) as TNextSoftDelete,
+      softDelete: (next.softDelete ?? base.softDelete) as never,
+      ...(timestamps === undefined ? {} : { timestamps }),
       ...(migrations === undefined ? {} : { migrations }),
       ...(readFilters === undefined ? {} : { readFilters }),
       ...(writeFilters === undefined ? {} : { writeFilters }),

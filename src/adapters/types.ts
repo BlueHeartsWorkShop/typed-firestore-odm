@@ -47,8 +47,43 @@ export interface AdapterBatch extends Omit<AdapterTransaction, 'get'> {
   commit(): Promise<void>;
 }
 
+export interface AdapterCapabilities {
+  readonly supportsBatchCreate: boolean;
+  readonly supportsServerProjection: boolean;
+  readonly supportsBatchGet: boolean;
+  readonly maxBatchWrites: number;
+  readonly maxBatchCreateWrites?: number | undefined;
+}
+
+export interface OdmOperationEvent {
+  readonly adapter: 'admin' | 'web' | 'memory';
+  readonly operation: string;
+  readonly path?: string | undefined;
+  readonly model?: string | undefined;
+  readonly durationMs: number;
+  readonly ok: boolean;
+  readonly docCount?: number | undefined;
+  readonly error?: unknown;
+}
+
+export interface OdmRetryEvent {
+  readonly adapter: 'admin' | 'web' | 'memory';
+  readonly operation: string;
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly error: unknown;
+  readonly path?: string | undefined;
+  readonly model?: string | undefined;
+}
+
+export interface OdmObserver {
+  onOperation?: ((event: OdmOperationEvent) => void) | undefined;
+  onRetry?: ((event: OdmRetryEvent) => void) | undefined;
+}
+
 export interface FirestoreAdapter {
   readonly kind: 'admin' | 'web' | 'memory';
+  readonly capabilities?: AdapterCapabilities | undefined;
   generateId(collectionPath?: string): string;
   getDocument(path: string): Promise<DocumentSnapshotLike>;
   getDocuments(paths: readonly string[]): Promise<DocumentSnapshotLike[]>;

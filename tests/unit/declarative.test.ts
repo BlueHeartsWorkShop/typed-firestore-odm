@@ -6,7 +6,7 @@ import {
   SchemaValidationError, serverTimestamp,
 } from '../../src/index';
 import type {
-  Collection, CollectionGroup, Database, FirestoreAdapter, MemoryAdapter, ModelGetData, QueryConstraintSpec,
+  Collection, CollectionGroup, Database, FirestoreAdapter, MemoryAdapter, ModelArchivedData, ModelGetData, QueryConstraintSpec,
   QuerySpec, ReadContext, TypedBatch, TypedQuery, WriteContext,
 } from '../../src/index';
 
@@ -141,7 +141,7 @@ describe('ArchiveCollection query shortcuts', () => {
     expect(await archive.findOne()).toMatchObject({ id: 'a' });
     expect(ids(await archive.query({ where: { rank: { lt: 3 } }, limit: 1 }).get())).toEqual(['a']);
     expect(await archive.query().get()).toHaveLength(3);
-    expectTypeOf(await archive.findOne()).toEqualTypeOf<ModelGetData<typeof Item> | undefined>();
+    expectTypeOf(await archive.findOne()).toEqualTypeOf<(ModelArchivedData<typeof Item> & { readonly id: string }) | undefined>();
   });
 
   it('applies a select spec with narrowed types', async () => {
@@ -860,7 +860,7 @@ describe('Document.sub', () => {
     const doc = orgTree().org.collection(adapter).doc('o1');
     const sub = doc.sub;
     expect(Object.keys(sub)).toEqual(['projects']);
-    expect(sub.projects).not.toBe(sub.projects);
+    expect(sub.projects).toBe(sub.projects);
     expect(sub.projects.path).toBe('organizations/o1/projects');
     expect(Tag.collection(adapter).doc('t').sub).toEqual({});
   });
@@ -904,20 +904,17 @@ describe('createDatabase recursive groups', () => {
     expectTypeOf(db.groups.comments).toEqualTypeOf<CollectionGroup<typeof Comment>>();
   });
 
-  it('lets the shallower key win on a name collision', () => {
+  it('throws when different models collide on the same group key', () => {
     const Deep = defineModel({ name: 'deep_tags', schema: z.object({ deep: z.string() }) });
     const Holder = defineModel({ name: 'holder', schema: z.object({}), subcollections: { tags: Deep } });
     const Wrapper = defineModel({ name: 'wrapper', schema: z.object({}), subcollections: { holder: Holder } });
 
-    const top = createDatabase(createMemoryAdapter(), { wrapper: Wrapper, tags: Tag });
-    expect(top.groups.tags.model).toBe(Tag);
-    expectTypeOf(top.groups.tags).toEqualTypeOf<CollectionGroup<typeof Tag>>();
+    expect(() => createDatabase(createMemoryAdapter(), { wrapper: Wrapper, tags: Tag }))
+      .toThrow(/Duplicate collection group key "tags"/);
 
     const Shallow = defineModel({ name: 'shallow', schema: z.object({}), subcollections: { tags: Tag } });
-    // The deeper branch is listed first: depth, not declaration order, decides.
-    const nested = createDatabase(createMemoryAdapter(), { wrapper: Wrapper, shallow: Shallow });
-    expect(nested.groups.tags.model).toBe(Tag);
-    expectTypeOf(nested.groups.tags).toEqualTypeOf<CollectionGroup<typeof Tag>>();
+    expect(() => createDatabase(createMemoryAdapter(), { wrapper: Wrapper, shallow: Shallow }))
+      .toThrow(/Duplicate collection group key "tags"/);
   });
 
   it('handles a model shared by several parents', () => {

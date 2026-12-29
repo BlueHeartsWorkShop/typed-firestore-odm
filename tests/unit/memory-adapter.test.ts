@@ -61,7 +61,7 @@ describe('memory adapter', () => {
     await expect(adapter.runTransaction(transaction => {
       transaction.update(path, { count: 20 });
       transaction.update('items/missing', {});
-    })).rejects.toThrow('does not exist');
+    })).rejects.toThrow('Document not found');
     expect((await adapter.getDocument(path)).data()?.count).toBe(0);
 
     const incrementCount = () => adapter.runTransaction(async transaction => {
@@ -168,5 +168,236 @@ describe('memory adapter onNonNumericIncrement audit regressions', () => {
     await adapter.setDocument('d/a', { n: 'x' });
     await adapter.setDocument('d/a', { n: increment(1) }, { mergeFields: ['n', 'n'] });
     expect(onNonNumericIncrement).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Round 2 memory adapter regressions', () => {
+  it('uses descending direction for implicit __name__ cursor tie-breaker on desc queries', async () => {
+    const adapter = createMemoryAdapter();
+    await adapter.createDocument('users/a', { age: 30 });
+    await adapter.createDocument('users/b', { age: 25 });
+    await adapter.createDocument('users/c', { age: 25 });
+    await adapter.createDocument('users/d', { age: 25 });
+
+    const rows = await adapter.queryCollection('users', [
+      { type: 'orderBy', field: 'age', direction: 'desc' },
+      { type: 'startAfter', values: [25, 'c'] },
+    ]);
+    expect(rows.map(row => row.id)).toEqual(['b']);
+  });
+
+  it('normalizes paths consistently so writes with empty segments are visible to queries', async () => {
+    const adapter = createMemoryAdapter();
+    await adapter.createDocument('/users//a/', { name: 'Ada' });
+    expect((await adapter.getDocument('users/a')).data()).toEqual({ name: 'Ada' });
+    const rows = await adapter.queryCollection('users', []);
+    expect(rows.map(r => r.path)).toEqual(['users/a']);
+  });
+
+  it('treats plain GeoPoint/DocRef-shaped objects as maps while keeping class instances opaque and preserves user errors in batch.commit()', async () => {
+    const geo = { latitude: 10, longitude: 20 };
+    const ref = { id: 'r1', path: 'refs/r1' };
+    class GeoPoint {
+      constructor(readonly latitude: number, readonly longitude: number) {}
+      isEqual(other: GeoPoint) { return this.latitude === other.latitude && this.longitude === other.longitude; }
+    }
+    class DocRef {
+      readonly firestore = {};
+      constructor(readonly id: string, readonly path: string) {}
+    }
+    const clsGeo = new GeoPoint(10, 20);
+    const clsRef = new DocRef('r1', 'refs/r1');
+    const userErr = Object.assign(new Error('increment hook failed'), { code: 'not-found' });
+    const adapter = createMemoryAdapter({
+      onNonNumericIncrement: () => { throw userErr; },
+    });
+    await adapter.createDocument('items/a', { loc: geo, ref, clsGeo, clsRef, n: 'legacy' });
+    await adapter.updateDocument('items/a', {
+      'loc.latitude': 99,
+      'ref.id': 'spoof',
+      'clsGeo.latitude': 99,
+      'clsRef.id': 'spoof',
+    });
+    const updated = (await adapter.getDocument('items/a')).data();
+    expect(updated?.loc).toEqual({ latitude: 99, longitude: 20 });
+    expect(updated?.ref).toEqual({ id: 'spoof', path: 'refs/r1' });
+    expect(updated?.clsGeo).toEqual({ latitude: 99 });
+    expect(updated?.clsRef).toEqual({ id: 'spoof' });
+
+    const batch = adapter.createBatch();
+    batch.update('items/a', { n: increment(1) });
+    await expect(batch.commit()).rejects.toBe(userErr);
+  });
+
+  it('aligns implicit inequality ordering with explicit orderBy(__name__, desc)', async () => {
+    const adapter = createMemoryAdapter();
+    await adapter.createDocument('users/a', { age: 30 });
+    await adapter.createDocument('users/b', { age: 20 });
+    await adapter.createDocument('users/c', { age: 25 });
+
+    const rows = await adapter.queryCollection('users', [
+      { type: 'where', field: 'age', op: '>', value: 18 },
+      { type: 'orderBy', field: '__name__', direction: 'desc' },
+      { type: 'startAfter', values: ['c'] },
+    ]);
+    expect(rows.map(row => row.id)).toEqual(['b', 'a']);
+  });
+});
+
+describe('Round 3 memory adapter regressions', () => {
+  it('treats plain objects with extra keys alongside lat/lng or id/path as normal maps and clones plain DocRefs', async () => {
+    const adapter = createMemoryAdapter();
+    const place = { latitude: 37.5, longitude: 127, label: 'Seoul', updatedAt: serverTimestamp() };
+    const route = { id: 'r2', path: '/about', title: 'About' };
+    const pureRef = { id: 'r1', path: 'refs/r1' };
+    await adapter.createDocument('items/a', { place, route, pureRef });
+
+    // Mutating caller objects must not corrupt the store.
+    route.title = 'MUTATED';
+    pureRef.id = 'MUTATED';
+
+    const stored = (await adapter.getDocument('items/a')).data();
+    expect(stored?.place).toMatchObject({ latitude: 37.5, longitude: 127, label: 'Seoul' });
+    expect((stored?.place as Record<string, unknown>).updatedAt).toBeInstanceOf(MemoryTimestamp);
+    expect(stored?.route).toEqual({ id: 'r2', path: '/about', title: 'About' });
+    expect(stored?.pureRef).toEqual({ id: 'r1', path: 'refs/r1' });
+
+    // Dot-update into a plain object that happens to contain id/path must preserve sibling keys.
+    await adapter.updateDocument('items/a', { 'route.title': 'Updated', 'place.label': 'Busan' });
+    const afterUpdate = (await adapter.getDocument('items/a')).data();
+    expect(afterUpdate?.route).toEqual({ id: 'r2', path: '/about', title: 'Updated' });
+    expect(afterUpdate?.place).toMatchObject({ latitude: 37.5, longitude: 127, label: 'Busan' });
+
+    // Extra fields must participate in comparison/equality.
+    await adapter.createDocument('items/b', { place: { latitude: 37.5, longitude: 127, label: 'Incheon' } });
+    const busanOnly = await adapter.queryCollection('items', [
+      { type: 'where', field: 'place.label', op: '==', value: 'Busan' },
+    ]);
+    expect(busanOnly.map(r => r.id)).toEqual(['a']);
+
+    // Non-plain GeoPoint / DocRef class instances are still recognized.
+    class GeoPoint {
+      constructor(readonly latitude: number, readonly longitude: number) {}
+      isEqual(other: GeoPoint) { return this.latitude === other.latitude && this.longitude === other.longitude; }
+    }
+    class DocRef {
+      readonly firestore = {};
+      constructor(readonly id: string, readonly path: string) {}
+    }
+    const clsGeo = new GeoPoint(1, 2);
+    const clsRef = new DocRef('x1', 'other/x1');
+    await adapter.createDocument('items/cls', { g: clsGeo, r: clsRef });
+    const clsData = (await adapter.getDocument('items/cls')).data();
+    expect(clsData?.g).toBe(clsGeo);
+    expect(clsData?.g).toBeInstanceOf(GeoPoint);
+    expect((clsData?.g as GeoPoint).isEqual(new GeoPoint(1, 2))).toBe(true);
+    expect(clsData?.r).toBe(clsRef);
+  });
+
+  it('normalizes circular values to OdmError(internal) on non-transaction writes without stack overflow', async () => {
+    const adapter = createMemoryAdapter();
+    const circ: Record<string, unknown> = {};
+    circ.self = circ;
+
+    await expect(adapter.createDocument('x/1', circ)).rejects.toMatchObject({
+      code: 'internal',
+      cause: expect.any(RangeError),
+    });
+    await expect(adapter.setDocument('x/2', circ)).rejects.toMatchObject({
+      code: 'internal',
+      cause: expect.any(RangeError),
+    });
+    await adapter.createDocument('x/3', { ok: true });
+    await expect(adapter.updateDocument('x/3', { nested: circ })).rejects.toMatchObject({
+      code: 'internal',
+      cause: expect.any(RangeError),
+    });
+    const batch = adapter.createBatch();
+    batch.set('x/4', { ok: true });
+    await expect(adapter.setDocument('x/4', { arr: arrayUnion(circ) })).rejects.toMatchObject({
+      code: 'internal',
+      cause: expect.any(RangeError),
+    });
+  });
+
+  it('does not commit write to store when onNonNumericIncrement throws', async () => {
+    const hookErr = new Error('hook exploded');
+    const adapter = createMemoryAdapter({
+      onNonNumericIncrement: () => { throw hookErr; },
+    });
+    await adapter.createDocument('d/a', { n: 'legacy' });
+    await expect(adapter.runTransaction(async tx => {
+      tx.update('d/a', { n: increment(1) });
+    })).rejects.toBe(hookErr);
+    expect((await adapter.getDocument('d/a')).data()).toEqual({ n: 'legacy' });
+
+    const batch = adapter.createBatch();
+    batch.update('d/a', { n: increment(2) });
+    await expect(batch.commit()).rejects.toBe(hookErr);
+    expect((await adapter.getDocument('d/a')).data()).toEqual({ n: 'legacy' });
+  });
+});
+
+describe('Round 4 memory adapter regressions', () => {
+  it('preserves sibling fields on dot-update, deleteField, and merge: true for plain { latitude, longitude } and { id, path } objects', async () => {
+    const adapter = createMemoryAdapter();
+    await adapter.createDocument('items/p', {
+      coords: { latitude: 10, longitude: 20 },
+      link: { id: 'l1', path: 'links/l1' },
+    });
+
+    await adapter.updateDocument('items/p', { 'coords.latitude': 30, 'link.id': 'l2' });
+    expect((await adapter.getDocument('items/p')).data()).toEqual({
+      coords: { latitude: 30, longitude: 20 },
+      link: { id: 'l2', path: 'links/l1' },
+    });
+
+    await adapter.setDocument('items/p', { coords: { latitude: 40 }, link: { path: 'links/l2' } }, { merge: true });
+    expect((await adapter.getDocument('items/p')).data()).toEqual({
+      coords: { latitude: 40, longitude: 20 },
+      link: { id: 'l2', path: 'links/l2' },
+    });
+
+    await adapter.updateDocument('items/p', { 'coords.latitude': deleteField(), 'link.id': deleteField() });
+    expect((await adapter.getDocument('items/p')).data()).toEqual({
+      coords: { longitude: 20 },
+      link: { path: 'links/l2' },
+    });
+  });
+
+  it('preserves GeoPoint class instance prototype and methods on clone/read and ignores deleteField/merge into it', async () => {
+    class GeoPoint {
+      constructor(readonly latitude: number, readonly longitude: number) {}
+      isEqual(other: GeoPoint) { return this.latitude === other.latitude && this.longitude === other.longitude; }
+    }
+    const adapter = createMemoryAdapter();
+    const gp = new GeoPoint(37.5, 127.0);
+    await adapter.createDocument('items/gp', { loc: gp });
+    const read = (await adapter.getDocument('items/gp')).data()?.loc;
+    expect(read).toBe(gp);
+    expect(read).toBeInstanceOf(GeoPoint);
+    expect((read as GeoPoint).isEqual(new GeoPoint(37.5, 127.0))).toBe(true);
+
+    // deleteField() into a non-plain GeoPoint instance must not mutate or destroy it.
+    await adapter.updateDocument('items/gp', { 'loc.latitude': deleteField() });
+    expect((await adapter.getDocument('items/gp')).data()?.loc).toBe(gp);
+  });
+
+  it('excludes null values on != queries matching Firestore semantics', async () => {
+    const adapter = createMemoryAdapter();
+    await adapter.createDocument('items/a', { status: 'open' });
+    await adapter.createDocument('items/b', { status: 'closed' });
+    await adapter.createDocument('items/c', { status: null });
+    await adapter.createDocument('items/d', {});
+
+    const notOpen = await adapter.queryCollection('items', [
+      { type: 'where', field: 'status', op: '!=', value: 'open' },
+    ]);
+    expect(notOpen.map(r => r.id)).toEqual(['b']);
+
+    const notNull = await adapter.queryCollection('items', [
+      { type: 'where', field: 'status', op: '!=', value: null },
+    ]);
+    expect(notNull.map(r => r.id).sort()).toEqual(['a', 'b']);
   });
 });

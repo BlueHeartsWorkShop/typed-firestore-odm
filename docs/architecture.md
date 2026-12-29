@@ -55,22 +55,28 @@ The core passes plain data containing ODM sentinels to the adapter. The adapter 
 | `core/archiving.ts` | Transactional archive step shared by references and transactions |
 | `types/object-path.ts` | Field-path read and projection helpers, shared by core and adapters |
 | `types/firestore-values.ts` | Sentinels and `TimestampLike` |
+| `yaml/runtime-schema.ts` | YAML field schema compilation to Standard Schema v1 (`compileFieldSchema`, `compileModelSchemas`, `CompiledModelSchemas`) |
+| `yaml/runtime-db.ts` | YAML runtime database builder and seeder (`defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `SeedOptions`, `SeedResult`, `HookRegistry`, `TransformRegistry`, `RuntimeYamlOptions`, `LoadedModels`, `OdmConfig`, `FieldSpec`, `ModelSpec`, `ModelsConfig`, `SeedEntry`, `YamlScopeSpec`, `SchemaLibrary`) |
 
 `core/collection.ts`, `core/document.ts` and `core/archive-collection.ts` only re-export from these modules.
+
+`codegen/loader.ts`, `codegen/shorthand.ts`, `codegen/yaml-validator.ts` — YAML codegen pipeline components.
 
 ## Entrypoint isolation
 
 | Import | Contents | Imports at runtime |
 | --- | --- | --- |
-| `typed-firestore-odm` | Core, types, schema helpers, converters, adapter **types**, memory adapter | No Firebase SDK, no Zod |
+| `typed-firestore-odm` | Core, types, schema helpers, converters, adapter **types**, memory adapter, **yaml** | No Firebase SDK, no Zod, no `yaml` (runtime `yaml` package required only for `./yaml` entrypoint) |
 | `@blueheartsworkshop/typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin/firestore` |
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase/firestore` |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryTimestamp` (also exported from the root) | No Firebase SDK, no Zod |
+| `@blueheartsworkshop/typed-firestore-odm/yaml` | YAML runtime: `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, compiler utilities | `yaml` (npm package) at runtime; compiles YAML to Standard Schema v1 — no `zod`/`valibot` required |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | Zod schema helpers | `zod` |
 
 - `firebase-admin`, `firebase` and `zod` are optional peer dependencies. Install only what you import.
 - The root entrypoint does **not** re-export `createAdminAdapter` or `createWebAdapter`. A browser bundle therefore cannot pull in the Admin SDK through the root import.
 - Each entrypoint ships as both ESM and CommonJS with type declarations.
+- `src/index.ts` / `dist/index.*` remains **100% free** of `firebase-admin`, `firebase`, `zod`, and `yaml` dependencies.
 
 ## Read data flow
 

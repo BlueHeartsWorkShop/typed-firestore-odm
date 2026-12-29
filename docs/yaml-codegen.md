@@ -1,12 +1,12 @@
 [한국어](./yaml-codegen.ko.md)
 
-# YAML Codegen
+# YAML-First Guide
 
 ![YAML to TypeScript codegen flow](./images/yaml-codegen-flow-en.svg)
 
 Try the [interactive browser playground](./playground.md) to edit YAML and preview generated TypeScript.
 
-Define your Firestore models once in a YAML file and generate typed `defineModel` code from it. The generated TypeScript is plain source: it has no YAML parser at runtime and gets full static typing, including strict dot-path queries and updates.
+Define your Firestore models once in a YAML file, then either run them immediately through the [runtime loader](#runtime-yaml-direct-loader) (zero codegen) or generate typed `defineModel` code from them. The generated TypeScript is plain source: it has no YAML parser at runtime and gets full static typing, including strict dot-path queries and updates.
 
 ## Overview
 
@@ -46,8 +46,10 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 
 | Command / option | Meaning |
 | --- | --- |
-| `init [path]` | Write a starter YAML file. Default path `models.yaml`. `--force` overwrites an existing file. |
-| `generate <input>` | Generate TypeScript from a YAML file. |
+| `init [path] [--config]` | Write a starter YAML file. Default path `models.yaml`. `--force` overwrites an existing file. `--config` also writes `odm.config.yaml`. |
+| `generate [input]` | Generate TypeScript from a YAML file or directory. Without `input`, uses `odm.config.yaml`. |
+| `validate [input]` | Validate the YAML without writing files. |
+| `seed [input] [--dry-run]` | Write the YAML [`seeds`](#seed-data-seeds). |
 | `-o, --out <file>` | Output file. Default: the input path with `.yaml`/`.yml` replaced by `.gen.ts`. |
 | `--schema <library>` | `zod` (default) or `valibot`. Overrides a `schema:` key in the YAML file. |
 | `--indexes <file>` | Also write Firestore indexes from the models' [`indexes`](#indexes). The **whole file is replaced**. Works with `--watch` and `--check`; All input and output paths must be distinct. |
@@ -58,6 +60,90 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 | `-h, --help`, `-v, --version` | Help and version. |
 
 The output file is only rewritten when its content changes, so running `generate` repeatedly does not touch timestamps unnecessarily.
+
+## Runtime YAML Direct Loader
+
+Import from `@blueheartsworkshop/typed-firestore-odm/yaml` to run YAML **without a codegen step**. The entrypoint bundles `yaml` and compiles each field into a native [Standard Schema v1](https://standardschema.dev/) validator, so neither Zod nor Valibot is required. Types are dynamic at runtime; use [static codegen](#cli-reference) when you want compile-time types.
+
+```ts
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+import {
+  buildModelsFromYaml,
+  defineDatabaseFromYaml,
+  loadDatabaseFromFile,
+  seedDatabase,
+} from '@blueheartsworkshop/typed-firestore-odm/yaml';
+
+const adapter = createMemoryAdapter();
+
+// From YAML text
+const db = defineDatabaseFromYaml(yamlText, adapter);
+
+// From a file, or a directory / odm.config.yaml-driven multi-file setup
+const db2 = loadDatabaseFromFile('./models.yaml', adapter);
+
+// Only the models (use with createDatabase, or share across adapters)
+const models = buildModelsFromYaml(yamlText);
+
+await db.collections.users.create({ name: 'Ada', email: 'ada@example.com' }, 'ada');
+const ada = await db.collections.users.doc('ada').getOrThrow();
+```
+
+| Export | Purpose |
+| --- | --- |
+| `defineDatabaseFromYaml(source, adapter, options?)` | Parse YAML text (or a `ModelsConfig`) and return a `createDatabase` database bound to `adapter`; collections live on `db.collections.<name>`. |
+| `loadDatabaseFromFile(path, adapter, options?)` | Same, reading a YAML file or models directory. |
+| `buildModelsFromYaml(source, options?)` | Build the model map without binding an adapter. |
+| `seedDatabase(source, adapter, { mode })` | Write the YAML [`seeds`](#seed-data-seeds). `source` is YAML text or a parsed `ModelsConfig` (for a file, pass `loadModels('./models.yaml').config`). |
+| `loadModels(pathOrDir)` | Load and merge YAML files (resolves `include`) into a parsed `ModelsConfig`. |
+| `loadOdmConfig(pathOrDir?)` | Find and read [`odm.config.yaml`](#multi-yaml-splitting-and-odmconfigyaml). |
+
+The optional `options` (`{ hooks, transforms }`) bind named [hooks and transforms](#hooks-and-transforms-registry).
+
+## Multi-YAML Splitting and `odm.config.yaml`
+
+Split large schemas across files with `include`, or point the loader at a directory:
+
+```yaml
+# models.yaml
+include:
+  - ./models/users.yaml
+  - ./models/billing.yaml
+types:
+  Money: int
+```
+
+```ts
+import { loadModels } from '@blueheartsworkshop/typed-firestore-odm/yaml';
+
+const { config, files } = loadModels('./models'); // every .yaml/.yml in the directory, or one entry file
+```
+
+Each included file is a bare model map or a wrapper object (`models`, `types`, `seeds`, `schema`, `packageName`). Duplicate model, type, or seed keys across files are an error.
+
+`odm.config.yaml` ties input and generated outputs together so `generate`, `validate`, and `seed` need no arguments. It is discovered automatically from the current directory (`odm.config.yml` also works):
+
+```yaml
+# odm.config.yaml
+schema: ./models            # YAML file or models directory (relative to this file)
+out: src/db/models.gen.ts
+schemaLibrary: zod          # zod | valibot
+indexes: firestore.indexes.json
+rules: firestore.rules
+fixtures: src/db/models.fixtures.ts
+importExtension: ''         # '' | '.js' | '.ts' for generated relative imports
+```
+
+Only `schema` is required. `pnpm exec typed-firestore-odm init --config` writes a starter `odm.config.yaml`.
+
+## CLI Reference
+
+| Command | Meaning |
+| --- | --- |
+| `init [path] [--config] [--force]` | Write a starter `models.yaml`; with `--config`, also write `odm.config.yaml`. |
+| `generate [input]` | Generate TypeScript (and indexes, rules, fixtures). Without `input`, uses `odm.config.yaml`. Options: `-o`, `--schema`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
+| `validate [input]` | Parse and validate the YAML (including `include`s) without writing files. Exits 1 on error. |
+| `seed [input] [--dry-run]` | Write the YAML `seeds`; `--dry-run` prints what would be written. |
 
 ## YAML Syntax Reference
 
@@ -557,6 +643,113 @@ models:
     fields:
       id: string   # allowed: the field is stored and read like any other
 ```
+
+### Relations (`ref`)
+
+```yaml
+models:
+  users:
+    fields:
+      name: string
+    subcollections:
+      posts:
+        fields:
+          title: string
+  comments:
+    fields:
+      authorId: ref(users)             # reference to a users document
+      postId: ref(users.posts)         # reference into a subcollection model
+      reviewerId: { type: ref, target: users, optional: true }
+```
+
+`ref(target)` targets a model by its dotted path (`users`, `users.posts`). The expanded form accepts the usual modifiers such as `optional` and `nullable`. An unknown target fails validation with the field path.
+
+### Parameterized scopes (`$param`)
+
+A scope becomes a function when `where` values, `limit`, or `limitToLast` use `$name` placeholders. Parameter names are collected automatically; declare `params` to fix their order or document them.
+
+```yaml
+users:
+  fields: { role: string, age: int }
+  scopes:
+    byRole:
+      where: { role: $role, age: { gte: $minAge } }
+      limit: $max
+      params: [role, minAge, max]    # optional; defaults to the placeholders found
+```
+
+```ts
+await users.scopes.byRole({ role: 'member', minAge: 18, max: 20 }).get();
+```
+
+The runtime loader and generated code expose the same call shape. Static scopes remain zero-argument.
+
+### Hooks and transforms registry
+
+YAML lists handler **names**; you bind the functions at runtime.
+
+```yaml
+users:
+  fields: { email: string }
+  hooks:
+    beforeCreate: [audit]
+    beforeUpdate: [touch]
+  transforms:
+    write: [lowercaseEmail]
+```
+
+Hook names: `beforeCreate`, `afterCreate`, `beforeSet`, `afterSet`, `beforeUpdate`, `afterUpdate`, `beforeDelete`, `afterDelete`, `beforeArchive`, `afterArchive`. The **runtime loader** runs the synchronous pipeline hooks `beforeCreate`, `beforeSet`, and `beforeUpdate`; any other hook name throws `YamlModelError` at startup rather than being silently ignored. Transform stages: `read`, `write`, `create`, `set`, `update`. All hook and transform handlers must be synchronous; a handler that returns a Promise throws `YamlModelError`.
+
+```ts
+const db = loadDatabaseFromFile('./models.yaml', adapter, {
+  hooks: {
+    audit: ctx => console.log('creating', ctx),
+    touch: ctx => console.log('updating', ctx),
+  },
+  transforms: {
+    lowercaseEmail: data => ({ ...data, email: String(data.email).toLowerCase() }),
+  },
+});
+```
+
+A name that is missing from the registry fails when the models are built.
+
+### Seed data (`seeds`)
+
+Seeds can be declared per model or at the file root (keyed by model). Entries have an optional `id`, a `data` map, and nested `subcollections`.
+
+```yaml
+models:
+  users:
+    fields: { name: string }
+    subcollections:
+      posts:
+        fields: { title: string }
+    seeds:
+      - id: ada
+        data: { name: Ada }
+        subcollections:
+          posts:
+            - data: { title: Hello }
+seeds:                      # root-level form: keyed by model
+  users:
+    - id: grace
+      data: { name: Grace }
+```
+
+```ts
+import { loadModels, seedDatabase } from '@blueheartsworkshop/typed-firestore-odm/yaml';
+
+const { config } = loadModels('./models.yaml'); // or pass YAML text directly
+await seedDatabase(config, adapter, { mode: 'set' });    // idempotent upsert (default)
+await seedDatabase(config, adapter, { mode: 'create' }); // fail if a document already exists
+```
+
+```sh
+pnpm exec typed-firestore-odm seed --dry-run   # list the documents without writing
+```
+
+Seed values are validated against the model schemas. Entries without an `id` get an auto-generated ID.
 
 ## Generated Output
 

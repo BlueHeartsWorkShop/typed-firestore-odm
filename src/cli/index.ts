@@ -1,22 +1,39 @@
-import { mkdirSync, readFileSync, realpathSync, watchFile, writeFileSync } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { generateFixtures, generateFirestoreIndexes, generateFirestoreRules, generateTypeScript, parseModelsYaml } from '../codegen';
+import { createMemoryAdapter } from '../adapters/memory';
+import {
+  generateFirestoreIndexes,
+  generateFirestoreRules,
+  generateFixtures,
+  generateTypeScript,
+  loadModels,
+  loadOdmConfig,
+} from '../codegen';
+import type { LoadedModels, OdmConfig } from '../codegen';
+import { seedDatabase } from '../yaml';
 
 const USAGE = `Usage: typed-firestore-odm <command>
 
 Commands:
-  generate <input>   Generate TypeScript models from a YAML file
+  generate [input]   Generate TypeScript models from a YAML file, a YAML
+                     directory, or (no input) odm.config.yaml / models.yaml
     -o, --out <file>     Output file (default: <input>.gen.ts)
     --schema <library>   zod (default) or valibot
     --indexes <file>     Also write Firestore indexes (firestore.indexes.json)
     --rules <path>       Also write Firestore Security Rules
     --fixtures <path>    Also write TypeScript test fixture factories
+    --import-extension   Extension for fixture model imports ('', '.js', or '.ts')
     --watch              Regenerate when the input changes
     --check              Exit 1 if an output is missing or out of date
+  validate [input]   Validate models, rules and indexes without writing files
+  seed [input]       Run YAML seeds (in-memory adapter; use --dry-run to validate)
+    --dry-run            Seed an in-memory adapter only
+    --mode <set|create>  Write mode (default: set)
   init [path]        Write a starter YAML file (default: models.yaml)
-    --force              Overwrite an existing file
+    --config             Also write odm.config.yaml next to it
+    --force              Overwrite existing files
 
 Options:
   -h, --help         Show this help
@@ -32,11 +49,32 @@ models:
       role: enum(admin, member) = member
       createdAt: timestamp?
       updatedAt: timestamp?
+    scopes:
+      byRole:
+        where:
+          role: { eq: $role }
     subcollections:
       posts:
         fields:
           title: string
           tags: string[] = []
+  comments:
+    fields:
+      author: ref(users)
+      body: string
+seeds:
+  users:
+    - id: admin
+      data:
+        email: admin@example.com
+        name: Admin
+        role: admin
+`;
+
+const CONFIG_TEMPLATE = `# typed-firestore-odm config
+schema: models.yaml
+out: models.gen.ts
+schemaLibrary: zod
 `;
 
 function version(): string {
@@ -60,12 +98,226 @@ function readIfExists(file: string): string | undefined {
   }
 }
 
+function isSymbolicLink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function fileIdentity(file: string): string | undefined {
+  try {
+    const stat = statSync(file, { bigint: true });
+    return stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
 const report = (error: unknown): void => console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
 
-function modelsImportPath(models: string, fixtures: string): string {
-  const path = relative(dirname(resolve(fixtures)), resolve(models)).split(sep).join('/')
-    .replace(/\.([cm])ts$/i, '.$1js').replace(/\.tsx?$/i, '');
-  return path.startsWith('../') ? path : `./${path}`;
+const IMPORT_EXTENSIONS = ['', '.js', '.ts'] as const;
+type ImportExtension = (typeof IMPORT_EXTENSIONS)[number];
+
+const CASE_INSENSITIVE_FS = process.platform === 'darwin' || process.platform === 'win32';
+
+function splitRawPath(file: string): { root: string; segments: string[] } {
+  const normalized = process.platform === 'win32' ? file.replace(/\//g, sep) : file;
+  const { root } = parse(normalized);
+  const segments = normalized.slice(root.length).split(sep).filter(Boolean);
+  return { root, segments };
+}
+
+function resolveSymlinks(file: string): string {
+  const MAX_HOPS = 40;
+  const initial = isAbsolute(file) ? file : `${process.cwd()}${sep}${file}`;
+  let { root, segments: pending } = splitRawPath(initial);
+  let resolved: string[] = [];
+  let hops = 0;
+
+  // Walk left-to-right so `link/..` expands `link` before applying `..`.
+  while (pending.length > 0) {
+    const segment = pending.shift()!;
+    if (segment === '.') continue;
+    if (segment === '..') {
+      resolved.pop();
+      continue;
+    }
+    const candidate = `${root}${resolved.join(sep)}${resolved.length > 0 ? sep : ''}${segment}`;
+    let target: string | undefined;
+    try {
+      if (lstatSync(candidate).isSymbolicLink()) {
+        target = readlinkSync(candidate);
+      }
+    } catch {
+      // Missing path or unreadable entry: keep segment lexically and continue.
+    }
+    if (target !== undefined) {
+      if (++hops > MAX_HOPS) {
+        throw new Error(`too many symbolic links while resolving ${file}`);
+      }
+      const targetParts = splitRawPath(target);
+      if (targetParts.root !== '') {
+        root = targetParts.root;
+        resolved = [];
+      }
+      pending = [...targetParts.segments, ...pending];
+      continue;
+    }
+    resolved.push(segment);
+  }
+
+  return `${root}${resolved.join(sep)}`;
+}
+
+function resolveExistingPath(file: string): string {
+  const expanded = resolveSymlinks(file);
+  try {
+    return realpathSync(expanded);
+  } catch {
+    return expanded;
+  }
+}
+
+function canonicalPath(file: string): string {
+  let normalized = resolveExistingPath(file);
+  if (process.platform === 'darwin') normalized = normalized.normalize('NFC');
+  return CASE_INSENSITIVE_FS ? normalized.toLowerCase() : normalized;
+}
+
+function modelsImportPath(models: string, fixtures: string, importExtension?: ImportExtension): string {
+  const path = relative(dirname(resolveSymlinks(fixtures)), resolveSymlinks(models)).split(sep).join('/');
+  const rewritten = importExtension === undefined
+    ? path
+      .replace(/(?:\.d)?\.([cm])ts$/i, (_, prefix: string) => `.${prefix.toLowerCase()}js`)
+      .replace(/(?:\.d\.ts|\.tsx?)$/i, '')
+    : importExtension === ''
+      ? path.replace(/(?:\.d\.[cm]?ts|\.[cm]?tsx?)$/i, '')
+      : path
+        .replace(/(?:\.d)?\.([cm]?)ts$/i, (_, prefix: string) => `.${prefix.toLowerCase()}${importExtension.slice(1)}`)
+        .replace(/\.([cm]?)tsx$/i, (_, prefix: string) => `.${prefix.toLowerCase()}${importExtension.slice(1)}`);
+  return rewritten.startsWith('../') ? rewritten : `./${rewritten}`;
+}
+
+interface ResolvedSource {
+  readonly input: string;
+  readonly isDir: boolean;
+  readonly loaded: LoadedModels;
+  readonly odm?: OdmConfig;
+  readonly configPath?: string;
+}
+
+function resolveSource(target: string | undefined, command: string): ResolvedSource {
+  let input = target;
+  let odm: { config: OdmConfig; configPath: string } | undefined;
+  if (input === undefined) {
+    odm = loadOdmConfig(process.cwd());
+    if (odm !== undefined) input = odm.config.schema;
+    else if (['models.yaml', 'models.yml'].some(f => readIfExists(f) !== undefined)) {
+      input = readIfExists('models.yaml') !== undefined ? 'models.yaml' : 'models.yml';
+    } else {
+      throw new Error(`${command} requires an input file or odm.config.yaml`);
+    }
+  }
+  const resolvedInput = resolveExistingPath(input);
+  const loaded = loadModels(resolvedInput);
+  let isDir = false;
+  try {
+    isDir = statSync(resolvedInput).isDirectory();
+  } catch {
+    // loadModels already reported missing paths.
+  }
+  return {
+    input,
+    isDir,
+    loaded,
+    ...(odm === undefined ? {} : { odm: odm.config, configPath: odm.configPath }),
+  };
+}
+
+function defaultOut(input: string, isDir: boolean): string {
+  if (!isDir) return `${input.replace(/\.ya?ml$/i, '')}.gen.ts`;
+  const trimmed = input.replace(/[\\/]+$/, '');
+  if (trimmed === '' || trimmed === '.' || trimmed === './models') return 'models.gen.ts';
+  return `${trimmed}.gen.ts`;
+}
+
+function rejectGenerateFlags(values: Record<string, unknown>, command: string): void {
+  for (const flag of ['out', 'schema', 'indexes', 'rules', 'fixtures', 'import-extension', 'watch', 'check', 'force', 'config']) {
+    if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by ${command}`);
+  }
+}
+
+function validateCommand(target: string | undefined): number {
+  try {
+    const { loaded } = resolveSource(target, 'validate');
+    const { config } = loaded;
+    const models = Object.values(config.models);
+    generateFirestoreIndexes(config);
+    if (models.some(m => m.rules !== undefined)) generateFirestoreRules(config);
+    const scopes = models.reduce((n, m) => n + Object.keys(m.scopes ?? {}).length, 0);
+    const migrations = models.reduce((n, m) => n + (m.migrations?.length ?? 0), 0);
+    const seeds = countSeeds(config);
+    const extras = [
+      scopes > 0 ? `${scopes} scope(s)` : undefined,
+      migrations > 0 ? `${migrations} migration(s)` : undefined,
+      seeds > 0 ? `${seeds} seed(s)` : undefined,
+    ].filter((x): x is string => x !== undefined);
+    console.log(`Valid: ${models.length} model(s) from ${loaded.files.length} file(s)${extras.length > 0 ? ` (${extras.join(', ')})` : ''}`);
+    return 0;
+  } catch (error) {
+    report(error);
+    return 1;
+  }
+}
+
+function countSeeds(config: LoadedModels['config']): number {
+  let n = 0;
+  for (const entries of Object.values(config.seeds ?? {})) n += entries.length;
+  for (const model of Object.values(config.models)) n += model.seeds?.length ?? 0;
+  return n;
+}
+
+/** Async-aware entry point: handles `seed`, delegates everything else to {@link runCli}. */
+export async function runCliAsync(argv: readonly string[]): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      strict: false,
+    });
+  } catch {
+    return runCli(argv);
+  }
+  if (parsed.positionals[0] !== 'seed' || parsed.values.help || parsed.values.version) return runCli(argv);
+  try {
+    const { values, positionals } = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      options: {
+        'dry-run': { type: 'boolean' },
+        mode: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+        version: { type: 'boolean', short: 'v' },
+      },
+    });
+    if (positionals.length > 2) throw new Error(`unexpected argument "${positionals[2]}"`);
+    const mode = values.mode ?? 'set';
+    if (mode !== 'set' && mode !== 'create') throw new Error(`--mode must be "set" or "create", got "${mode}"`);
+    const { loaded } = resolveSource(positionals[1], 'seed');
+    const result = await seedDatabase(loaded.config, createMemoryAdapter(), { mode });
+    const collections = Object.keys(result.collections).length;
+    console.log(`Seeded ${result.seeded} document(s) across ${collections} collection(s)`);
+    if (!values['dry-run']) {
+      console.log('Note: the CLI seeds an in-memory adapter only (validation). To seed live/emulator Firestore, call seedDatabase(config, createAdminAdapter(db)) from code.');
+    }
+    return 0;
+  } catch (error) {
+    report(error);
+    return 1;
+  }
 }
 
 /** Runs one CLI invocation and returns its exit code. `argv` excludes the node and script paths. */
@@ -80,9 +332,13 @@ export function runCli(argv: readonly string[]): number {
         indexes: { type: 'string' },
         rules: { type: 'string' },
         fixtures: { type: 'string' },
+        'import-extension': { type: 'string' },
         watch: { type: 'boolean' },
         check: { type: 'boolean' },
         force: { type: 'boolean' },
+        config: { type: 'boolean' },
+        'dry-run': { type: 'boolean' },
+        mode: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -100,32 +356,80 @@ export function runCli(argv: readonly string[]): number {
     if (extra.length > 0) throw new Error(`unexpected argument "${extra[0]}"`);
 
     if (command === 'init') {
-      const file = target ?? 'models.yaml';
-      if (!values.force && readIfExists(file) !== undefined) {
-        throw new Error(`${file} already exists (use --force to overwrite)`);
+      const disallowed = ['out', 'schema', 'indexes', 'rules', 'fixtures', 'import-extension', 'watch', 'check', 'dry-run', 'mode'] as const;
+      for (const flag of disallowed) {
+        if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by init`);
       }
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, TEMPLATE);
-      console.log(`Created ${file}`);
+      const file = target ?? 'models.yaml';
+      if (file.trim() === '') throw new Error('init path must not be empty');
+      const files: [string, string][] = [[file, TEMPLATE]];
+      if (values.config) files.push([join(dirname(file), 'odm.config.yaml'), CONFIG_TEMPLATE.replace('schema: models.yaml', `schema: ${basename(file)}`)]);
+      for (const [f] of files) {
+        if (!values.force && (isSymbolicLink(f) || readIfExists(f) !== undefined)) {
+          throw new Error(`${f} already exists (use --force to overwrite)`);
+        }
+      }
+      for (const [f, content] of files) {
+        mkdirSync(dirname(f), { recursive: true });
+        writeFileSync(f, content);
+        console.log(`Created ${f}`);
+      }
       return 0;
     }
 
+    if (command === 'validate') {
+      rejectGenerateFlags(values, 'validate');
+      return validateCommand(target);
+    }
+    if (command === 'seed') {
+      throw new Error('seed is asynchronous; use runCliAsync (the CLI binary does this automatically)');
+    }
+
     if (command !== 'generate') throw new Error(`unknown command "${command}"\n\n${USAGE}`);
-    if (target === undefined) throw new Error('generate requires an input file');
-    const { schema, check, indexes, rules, fixtures } = values;
+    if (values.force !== undefined) throw new Error('option "--force" is not supported by generate');
+    for (const flag of ['config', 'dry-run', 'mode'] as const) {
+      if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by generate`);
+    }
+    if (target !== undefined && target.trim() === '') throw new Error('input path must not be empty');
+    const source = resolveSource(target, 'generate');
+    const cfg = source.odm;
+    const target_ = source.input;
+    const schema = values.schema ?? cfg?.schemaLibrary;
+    const { check } = values;
+    const indexes = values.indexes ?? cfg?.indexes;
+    const rules = values.rules ?? cfg?.rules;
+    const fixtures = values.fixtures ?? cfg?.fixtures;
+    for (const [flag, value] of [['--out', values.out], ['--indexes', indexes], ['--rules', rules], ['--fixtures', fixtures]] as const) {
+      if (value !== undefined && value.trim() === '') throw new Error(`${flag} path must not be empty`);
+    }
+    const explicitImportExtension = values['import-extension'];
+    if (explicitImportExtension !== undefined && !(IMPORT_EXTENSIONS as readonly string[]).includes(explicitImportExtension)) {
+      throw new Error(`--import-extension must be "", ".js", or ".ts", got "${explicitImportExtension}"`);
+    }
+    const importExtension = (explicitImportExtension ?? cfg?.importExtension) as ImportExtension | undefined;
     if (schema !== undefined && schema !== 'zod' && schema !== 'valibot') {
       throw new Error(`--schema must be "zod" or "valibot", got "${schema}"`);
     }
     if (check && values.watch) throw new Error('--check and --watch cannot be combined');
-    const out = values.out ?? `${target.replace(/\.ya?ml$/i, '')}.gen.ts`;
-    const input = resolve(target);
+    const out = values.out ?? cfg?.out ?? defaultOut(target_, source.isDir);
+    const loaded = source.loaded;
+    const watched = [...loaded.files, ...(source.configPath === undefined ? [] : [source.configPath])];
+    const inputPaths = new Set(loaded.files.map(canonicalPath));
+    const inputIds = new Set(loaded.files.map(fileIdentity).filter((x): x is string => x !== undefined));
     const paths = new Set<string>();
+    const identities = new Set<string>();
     for (const file of [out, indexes, rules, fixtures]) {
       if (file === undefined) continue;
-      const path = resolve(file);
-      if (path === input) throw new Error(`${file} would overwrite the input file`);
-      if (paths.has(path)) throw new Error(`output paths must differ: ${file}`);
+      const path = canonicalPath(file);
+      const id = fileIdentity(file);
+      if (inputPaths.has(path) || (id !== undefined && inputIds.has(id))) {
+        throw new Error(`${file} would overwrite the input file`);
+      }
+      if (paths.has(path) || (id !== undefined && identities.has(id))) {
+        throw new Error(`output paths must differ: ${file}`);
+      }
       paths.add(path);
+      if (id !== undefined) identities.add(id);
     }
 
     const emit = (file: string, content: string): number => {
@@ -147,8 +451,8 @@ export function runCli(argv: readonly string[]): number {
     };
 
     const generate = (): number => {
-      const config = parseModelsYaml(readFileSync(target, 'utf8'));
-      const sourceFile = basename(target);
+      const config = loadModels(resolveExistingPath(source.input)).config;
+      const sourceFile = basename(resolveExistingPath(source.input));
       // Build every output before writing, so a generation error leaves no partial update.
       const outputs: [file: string, content: string][] = [[out, generateTypeScript(config, {
         sourceFile,
@@ -157,7 +461,10 @@ export function runCli(argv: readonly string[]): number {
       if (indexes !== undefined) outputs.push([indexes, `${JSON.stringify(generateFirestoreIndexes(config), null, 2)}\n`]);
       if (rules !== undefined) outputs.push([rules, generateFirestoreRules(config, { sourceFile })]);
       if (fixtures !== undefined) {
-        outputs.push([fixtures, generateFixtures(config, { sourceFile, modelsImportPath: modelsImportPath(out, fixtures) })]);
+        outputs.push([fixtures, generateFixtures(config, {
+          sourceFile,
+          modelsImportPath: modelsImportPath(out, fixtures, importExtension),
+        })]);
       }
       // Visit every output so that --check reports all stale files.
       return Math.max(...outputs.map(([file, content]) => emit(file, content)));
@@ -174,8 +481,19 @@ export function runCli(argv: readonly string[]): number {
     };
     regenerate();
     // Poll the input path so a save by atomic rename keeps the watch active.
-    watchFile(input, { interval: 250 }, regenerate);
-    console.log(`Watching ${target}`);
+    for (const file of watched) watchFile(file, { interval: 250 }, regenerate);
+    const cleanup = (): void => {
+      for (const file of watched) unwatchFile(file, regenerate);
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+    };
+    const onSignal = (): void => {
+      cleanup();
+      process.exit(0);
+    };
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
+    console.log(`Watching ${target_}`);
     return 0;
   } catch (error) {
     report(error);
@@ -187,11 +505,16 @@ export function runCli(argv: readonly string[]): number {
 function isMainModule(): boolean {
   const script = process.argv[1];
   if (script === undefined) return false;
+  const self = fileURLToPath(import.meta.url);
   try {
-    return realpathSync(script) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
+    return realpathSync(script) === realpathSync(self);
+  } catch (error) {
+    // Fall back to resolved paths if realpath fails (e.g. broken symlink or permission error).
+    if (resolve(script) === resolve(self)) return true;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    report(error);
     return false;
   }
 }
 
-if (isMainModule()) process.exitCode = runCli(process.argv.slice(2));
+if (isMainModule()) void runCliAsync(process.argv.slice(2)).then(code => { process.exitCode = code; });

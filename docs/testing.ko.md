@@ -253,7 +253,41 @@ it('레거시 문자열 카운터의 조용한 초기화를 감지한다', async
 
 ---
 
-## 3. 테스트 픽스처 생성 (`--fixtures` / `generateFixtures`)
+## 7. YAML 기반 테시드 시딩
+
+YAML `seeds:` 선언은 `seedDatabase`를 통해 `MemoryAdapter` 또는 Firestore Emulator에 선언적으로 로드할 수 있습니다.
+
+```ts
+import { loadModels, seedDatabase } from '@blueheartsworkshop/typed-firestore-odm/yaml';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
+
+const { config } = loadModels('./models.yaml'); // 또는 loadModelsFromFile / loadModelsFromDir
+
+// MemoryAdapter: idempotent upsert (기본 모드)
+const memAdapter = createMemoryAdapter();
+await seedDatabase(config, memAdapter, { mode: 'upsert' });
+
+// MemoryAdapter: 기존 문서 건너뛰기
+await seedDatabase(config, memAdapter, { mode: 'skip-existing' });
+
+// MemoryAdapter: 모든 문서 덮어쓰기
+await seedDatabase(config, memAdapter, { mode: 'overwrite' });
+
+// Firestore Emulator: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 pnpm test:emulator` 실행 시
+const adminAdapter = createAdminAdapter(/* emulator firestore */);
+await seedDatabase(config, adminAdapter, { mode: 'set' });
+```
+
+**CLI 동등 명령어:**
+
+```sh
+# Dry-run: 실제 작성 없이 시드할 문서 목록 출력
+pnpm exec typed-firestore-odm seed --dry-run
+
+# 모드 지정: upsert | skip-existing | overwrite
+pnpm exec typed-firestore-odm seed models.yaml --mode upsert
+```
 
 모델을 생성하는 YAML에서 테스트 픽스처도 생성할 수 있습니다. 다음 모델을 `models.yaml`로 저장합니다.
 

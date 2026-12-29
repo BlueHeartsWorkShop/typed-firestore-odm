@@ -6,7 +6,7 @@ import { createAdminAdapter } from '../../src/adapters/admin';
 import { createWebAdapter } from '../../src/adapters/web';
 import { createEncoder } from '../../src/adapters/shared';
 import {
-  ArchiveCollection, Collection, Document, MemoryTimestamp, arrayRemove, arrayUnion, createConverterPipeline,
+  ArchiveCollection, Collection, Document, MemoryTimestamp, PartialBulkWriteError, arrayRemove, arrayUnion, createConverterPipeline,
   createDatabase, createMemoryAdapter, defineModel, deleteField, increment, isFieldValueSentinel, SchemaValidationError,
   serverTimestamp, transaction,
 } from '../../src/index';
@@ -147,7 +147,7 @@ describe('adapter I/O', () => {
       }));
     const paths = Array.from({ length: 620 }, (_, i) => `items/${i}`);
     paths.push('items//0/', '/parent//a/items//other/', '/items/missing/');
-    const result = createWebAdapter(webDb).getDocuments(paths);
+    const result = createWebAdapter(webDb, { batchGetStrategy: 'inQuery' }).getDocuments(paths);
 
     expect(pending).toHaveLength(20);
     pending.splice(0).reverse().forEach(release => release());
@@ -375,6 +375,7 @@ describe('collection and archive references', () => {
     await expect(items.bulkDelete(['a', ''], { chunkSize: 1 })).rejects.toThrow(/single Firestore path segment/);
     expect(batch).not.toHaveBeenCalled();
 
+    filter.mockClear();
     await items.bulkUpdate(['a', 'b'].map(id => ({ id, data: { score: increment(2) } })), { chunkSize: 1 });
     expect(filter.mock.calls).toHaveLength(2);
     expect(filter).toHaveBeenNthCalledWith(1, { score: increment(2) },
@@ -402,9 +403,10 @@ describe('collection and archive references', () => {
     const raw = query.getRaw();
     expectTypeOf(raw).toEqualTypeOf<Promise<readonly ModelArchivedData<typeof model>[]>>();
     await expect(raw).resolves.toEqual([{ name: 'Alpha', archivedAt }, { name: 'Beta', archivedAt }]);
-    await expect(query.first()).resolves.toEqual({ id: 'a', name: 'Alpha', parent: 'root' });
+    await expect(query.first()).resolves.toEqual({ id: 'a', name: 'Alpha', parent: 'root', archivedAt });
     await expect(query.get()).resolves.toEqual([
-      { id: 'a', name: 'Alpha', parent: 'root' }, { id: 'b', name: 'Beta', parent: 'root' },
+      { id: 'a', name: 'Alpha', parent: 'root', archivedAt },
+      { id: 'b', name: 'Beta', parent: 'root', archivedAt },
     ]);
     const selected = query.select().select('archivedAt');
     expectTypeOf(selected.getRaw()).toEqualTypeOf<Promise<readonly { readonly archivedAt?: TimestampLike }[]>>();
@@ -422,7 +424,7 @@ describe('collection and archive references', () => {
 
     const top = model.archiveCollection(adapter);
     await adapter.setDocument(`${top.path}/a`, { name: 'Alpha', archivedAt });
-    await expect(top.query().first()).resolves.toEqual({ id: 'a', name: 'Alpha', parent: 'top' });
+    await expect(top.query().first()).resolves.toEqual({ id: 'a', name: 'Alpha', parent: 'top', archivedAt });
   });
 
   it('resolves the public ./memory subpath to the standalone ESM adapter', () => {
@@ -601,10 +603,15 @@ describe('adversarial audit regressions', () => {
     const options = { chunkSize: 1, concurrency: 2 };
     const writes = ids.map(id => ({ id, data: { name: id, score: 1 } }));
     const result = method === 'bulkDelete' ? items.bulkDelete(ids, options) : items[method](writes, options);
-    await expect(result).rejects.toBe(error);
-    expect(commit).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledTimes(2));
     finishInFlight();
-    await inFlight;
+    await expect(result).rejects.toBeInstanceOf(PartialBulkWriteError);
+    await expect(result).rejects.toMatchObject({
+      code: 'partial-bulk-write',
+      errors: [error],
+      failedChunks: [expect.objectContaining({ chunkIndex: 0, ids: ['a'], error })],
+    });
+    expect(commit).toHaveBeenCalledTimes(2);
     expect(batches).toHaveBeenCalledTimes(2);
   });
 
@@ -672,7 +679,10 @@ describe('Round 1 deep audit regressions', () => {
       schema: z.object({ name: z.string() }).passthrough(),
       validateOnWrite: false,
     });
-    await expect(NoValidate.collection(adapter).create(circular as never)).rejects.toThrow(RangeError);
+    await expect(NoValidate.collection(adapter).create(circular as never)).rejects.toMatchObject({
+      code: 'internal',
+      cause: expect.any(RangeError),
+    });
 
     // Circular value in createEncoder
     const encoder = createEncoder({

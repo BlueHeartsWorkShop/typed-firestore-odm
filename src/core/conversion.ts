@@ -21,6 +21,7 @@ export function siblingCollectionPath(path: string, name: string): string {
 
 export interface ReadOptions {
   readonly validate?: boolean | undefined;
+  readonly includeDeleted?: boolean | undefined;
 }
 
 export function readRaw(model: AnyModel, snapshot: DocumentSnapshotLike): Record<string, unknown> | undefined {
@@ -49,7 +50,7 @@ export function readModelData<M extends AnyModel>(
   const { id, path } = snapshot;
   // null identifies a known top-level collection without parsing the snapshot path.
   const parentId = knownParentId === undefined ? getDocumentParentId(path) : knownParentId ?? undefined;
-  return model.pipeline.fromFirestoreGet(model.pipeline.fromFirestoreRaw(data), { id, path, parentId }, options) as ModelGetData<M>;
+  return model.pipeline.fromFirestoreGet(data, { id, path, parentId }, options) as ModelGetData<M>;
 }
 
 export type WriteReference = {
@@ -93,12 +94,18 @@ export function prepareSetWrite(reference: WriteReference, input: unknown, optio
   const mergeFields = options?.mergeFields;
   if (mergeFields !== undefined) {
     const { pipeline } = reference.model;
-    const filtered = mergeFields.filter(field => !pipeline.isExcludedPath(field));
+    const filtered = mergeFields.filter(
+      field => !pipeline.isExcludedPath(field) && !pipeline.isExcludedAncestorPath(field),
+    );
     const { updatedAtField } = pipeline;
     const nextMergeFields = pipeline.autoTimestamps &&
-      Object.hasOwn(data, updatedAtField) && !filtered.includes(updatedAtField)
+      Object.hasOwn(data, updatedAtField) &&
+      !filtered.includes(updatedAtField)
       ? [...filtered, updatedAtField]
       : filtered;
+    if (mergeFields.length > 0 && nextMergeFields.length === 0) {
+      return { data: {}, options: { merge: true } };
+    }
     if (nextMergeFields.length !== mergeFields.length ||
         nextMergeFields.some((field, index) => field !== mergeFields[index])) {
       return { data, options: { ...options, mergeFields: nextMergeFields } };

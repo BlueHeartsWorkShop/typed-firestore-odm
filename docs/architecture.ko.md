@@ -55,22 +55,27 @@ core는 ODM sentinel이 담긴 일반 데이터를 adapter에 넘긴다. adapter
 | `core/archiving.ts` | 참조와 트랜잭션이 공유하는 트랜잭션 아카이브 절차 |
 | `types/object-path.ts` | core와 adapter가 공유하는 필드 경로 읽기·프로젝션 헬퍼 |
 | `types/firestore-values.ts` | sentinel과 `TimestampLike` |
+| `yaml/runtime-schema.ts` | YAML 필드 스키마를 Standard Schema v1로 컴파일 (`compileFieldSchema`, `compileModelSchemas`, `CompiledModelSchemas`) |
+| `yaml/runtime-db.ts` | YAML 런타임 데이터베이스 빌더 및 시더 (`defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `SeedOptions`, `SeedResult`, `HookRegistry`, `TransformRegistry`, `RuntimeYamlOptions`, `LoadedModels`, `OdmConfig`, `FieldSpec`, `ModelSpec`, `ModelsConfig`, `SeedEntry`, `YamlScopeSpec`, `SchemaLibrary`) |
 
 `core/collection.ts`, `core/document.ts`, `core/archive-collection.ts`는 위 모듈을 re-export만 한다.
+
+`codegen/loader.ts`, `codegen/shorthand.ts`, `codegen/yaml-validator.ts` — YAML 코드젠 파이프라인 구성 요소.
 
 ## Entrypoint 분리
 
 | Import | 내용 | 런타임 import |
 | --- | --- | --- |
-| `typed-firestore-odm` | core, types, schema 헬퍼, converters, adapter **타입**, memory adapter | Firebase SDK와 Zod 없음 |
+| `typed-firestore-odm` | core, types, schema 헬퍼, converters, adapter **타입**, memory adapter, **yaml** | Firebase SDK와 Zod 없음. `yaml` 런타임 패키지는 `./yaml` entrypoint에서만 필요함 (Standard Schema v1로 컴파일) |
 | `@blueheartsworkshop/typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin/firestore` |
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase/firestore` |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryTimestamp`(루트에서도 export) | Firebase SDK와 Zod 없음 |
-| `@blueheartsworkshop/typed-firestore-odm/zod` | Zod 스키마 헬퍼 | `zod` |
+| `@blueheartsworkshop/typed-firestore-odm/yaml` | YAML 런타임: `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, 컴파일러 유틸리티 | `yaml` npm 패키지 런타임; YAML을 Standard Schema v1로 컴파일 — `zod`/`valibot` 필요 없음 |
 
-- `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency다. import하는 것만 설치하면 된다.
+- `firebase-admin`, `firebase` 및 `zod`는 선택적 peer dependency다. import하는 것만 설치하면 된다.
 - 루트 entrypoint는 `createAdminAdapter`와 `createWebAdapter`를 re-export **하지 않는다**. 따라서 루트 import만으로는 브라우저 번들에 Admin SDK가 들어가지 않는다.
 - 모든 entrypoint는 타입 선언과 함께 ESM과 CommonJS로 배포된다.
+- `src/index.ts` / `dist/index.*`는 **100%** `firebase-admin`, `firebase`, `zod`, `yaml` dependencies가-free 상태를 유지한다.
 
 ## 읽기 데이터 흐름
 

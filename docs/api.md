@@ -14,6 +14,188 @@ Related manuals: [Architecture](./architecture.md) · [Converters](./converters.
 - [`@blueheartsworkshop/typed-firestore-odm/admin`](#typed-firestore-odmadmin)
 - [`@blueheartsworkshop/typed-firestore-odm/web`](#typed-firestore-odmweb)
 - [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod)
+- [`@blueheartsworkshop/typed-firestore-odm/yaml`](#typed-firestore-odmyaml)
+- [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen)
+- [Troubleshooting FAQ](#troubleshooting-faq)
+
+## `@blueheartsworkshop/typed-firestore-odm/yaml`
+
+YAML-first declarative ODM configuration. Define models, collections, and databases from YAML text or files. Every section documents signatures, parameter constraints & defaults, thrown errors, I/O / RPC cost, and edge cases.
+
+### Quick navigation
+
+- [`@blueheartsworkshop/typed-firestore-odm/yaml`](#yaml-section)
+  - [`defineDatabaseFromYaml`](#definedatabasefromyaml) · [`loadDatabaseFromFile`](#loaddatabasefromfile) · [`buildModelsFromYaml`](#buildmodelsfromyaml) · [`seedDatabase`](#seeddatabase)
+  - [compileFieldSchema / compileModelSchemas](#compilefieldschema-compilemodelschemas)
+  - [Loader/parser utilities](#loaderparser-utilities)
+  - [Types](#types)
+
+### Signatures are abbreviated for readability. In them, `M` is a model type and `Data` is `Record<string, unknown>`.
+
+#### `defineDatabaseFromYaml`
+
+```ts
+function defineDatabaseFromYaml(
+  yamlOrModels: string | ModelsConfig,
+  adapter: FirestoreAdapter,
+  options?: RuntimeYamlOptions,
+): Database<Record<string, AnyModel>>;
+```
+
+Builds the models and returns a live `Database` (`db.collections.users`, `db.models`, …).
+
+| Parameter | Type | Default | Constraint / Notes |
+| --- | --- | --- | --- |
+| `yamlOrModels` | `string \| ModelsConfig` | — | YAML text string or parsed `ModelsConfig` object |
+| `adapter` | `FirestoreAdapter` | required | Shared adapter instance |
+| `options` | `RuntimeYamlOptions` | `{}` | Hooks and transforms registries |
+
+#### `loadDatabaseFromFile`
+
+```ts
+function loadDatabaseFromFile(
+  inputPath: string,
+  adapter: FirestoreAdapter,
+  options?: RuntimeYamlOptions,
+): Database<Record<string, AnyModel>>;
+```
+
+Loads a YAML file (with `include`s) or a directory of YAML files and builds a live `Database`.
+
+| Parameter | Type | Default | Constraint / Notes |
+| --- | --- | --- | --- |
+| `inputPath` | `string` | — | Path to a YAML file or directory |
+| `adapter` | `FirestoreAdapter` | required | Shared adapter instance |
+| `options` | `RuntimeYamlOptions` | `{}` | Hooks and transforms registries |
+
+#### `buildModelsFromYaml`
+
+```ts
+function buildModelsFromYaml(
+  yamlOrModels: string | ModelsConfig,
+  options?: RuntimeYamlOptions,
+): Record<string, AnyModel>;
+```
+
+Builds live `Model` instances straight from YAML text or a parsed config.
+
+| Parameter | Type | Default | Constraint / Notes |
+| --- | --- | --- | --- |
+| `yamlOrModels` | `string \| ModelsConfig` | — | YAML text string or parsed `ModelsConfig` object |
+| `options` | `RuntimeYamlOptions` | `{}` | Hooks and transforms registries |
+
+#### `seedDatabase`
+
+```ts
+function seedDatabase(
+  source: string | ModelsConfig,
+  adapter: FirestoreAdapter,
+  options?: SeedOptions,
+): Promise<SeedResult>;
+```
+
+Writes root-level `seeds` and model-level `seeds` (with nested `subcollections`) into the adapter.
+
+| Parameter | Type | Default | Constraint / Notes |
+| --- | --- | --- | --- |
+| `source` | `string \| ModelsConfig` | — | YAML text string or parsed `ModelsConfig` object |
+| `adapter` | `FirestoreAdapter` | required | Shared adapter instance |
+| `options` | `SeedOptions` | `{}` | `mode`: `'set'` or `'create'` |
+
+| Return value | Type | Notes |
+| --- | --- | --- |
+| `seeded` | `number` | Number of documents successfully seeded |
+| `collections` | `Readonly<Record<string, number>>` | Count per top-level collection |
+
+#### `compileFieldSchema` / `compileModelSchemas`
+
+```ts
+function compileFieldSchema(spec: FieldSpec): StandardSchemaV1<unknown, unknown>;
+function compileModelSchemas(model: ModelSpec): CompiledModelSchemas;
+```
+
+| Return value | Type | Notes |
+| --- | --- | --- |
+| `compileFieldSchema(spec)` | `CompiledModelSchemas` | Compiled schemas for `base`, `get`, `create`, `set`, plus `fieldSchemas` and `unknownUpdatePath` |
+| `compileModelSchemas(modelSpec)` | `CompiledModelSchemas` | Same as above, built from a `ModelSpec` |
+
+#### Loader/parser utilities
+
+Re-exported from `@blueheartsworkshop/typed-firestore-odm/codegen`:
+
+| Function | Signature | Notes |
+| --- | --- | --- |
+| `loadModels` | `(pathOrDir: string) => LoadedModels` | Auto-detects file or directory. Loads `*.yaml` / `*.yml` files |
+| `loadModelsFromFile` | `(entryPath: string) => LoadedModels` | Loads a single YAML file, following `include`s |
+| `loadModelsFromDir` | `(dirPath: string) => LoadedModels` | Loads every `*.yaml` / `*.yml` file in a directory |
+| `loadOdmConfig` | `(configPathOrDir?: string) => { config: OdmConfig; configPath: string } \| undefined` | Loads `odm.config.yaml|yml` from a file path, directory, or CWD |
+| `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | Validates and normalizes YAML text into `ModelsConfig` |
+| `YamlModelError` | `class extends Error` | Optional `path`; the message is prefixed with it |
+
+#### Types
+
+| Type | Notes |
+| --- | --- |
+| `HookRegistry` | `Readonly<Record<string, (...args: any[]) => any>>` — declared hook names mapped to handlers |
+| `TransformRegistry` | `Readonly<Record<string, (...args: any[]) => any>>` — declared transform names mapped to handlers |
+| `RuntimeYamlOptions` | `{ readonly hooks?: HookRegistry; readonly transforms?: TransformRegistry }` — options passed to YAML build functions |
+| `LoadedModels` | `{ readonly config: ModelsConfig; readonly files: readonly string[] }` — loaded config plus source file list |
+| `OdmConfig` | `{ readonly schema: string; readonly out?: string; readonly schemaLibrary?: SchemaLibrary; readonly indexes?: string; readonly rules?: string; readonly fixtures?: string; readonly importExtension?: '' | '.js' | '.ts' }` — ODM config from `odm.config.yaml` |
+| `FieldSpec` | `FieldModifiers & (string \| number \| boolean \| date \| timestamp \| unknown \| enum \| ref \| array \| record \| object \| union)` — individual YAML field specification |
+| `ModelSpec` | Full model specification (see codegen `types.ts` for all fields) — collection ID, fields, archive, injectId, scopes, hooks, transforms, seeds, etc. |
+| `ModelsConfig` | `{ readonly schema?: SchemaLibrary; readonly packageName?: string; readonly models: Readonly<Record<string, ModelSpec>>; readonly seeds?: Readonly<Record<string, readonly SeedEntry[]>> }` — merged config from loaded YAML files |
+| `SeedEntry` | `{ readonly id?: string; readonly data: Readonly<Record<string, unknown>>; readonly subcollections?: Readonly<Record<string, readonly SeedEntry[]>> }` — a seed document entry |
+| `YamlScopeSpec` | Parameterized query spec for YAML scopes; supports `$name` placeholders auto-collected from spec |
+| `SchemaLibrary` | `'zod' \mid 'valibot'` — schema library used at codegen time |
+
+> **Note:** `./yaml` requires `yaml` at runtime (npm package `yaml`). It compiles YAML schemas to Standard Schema v1 directly, **without requiring `zod` or `valibot` at runtime**. The runtime uses Standard Schema v1 validation exclusively.
+
+---
+
+## `@blueheartsworkshop/typed-firestore-odm/codegen`
+
+Build-time YAML → TypeScript generation. See [YAML Codegen](./yaml-codegen.md).
+
+| Export | Signature | Notes |
+| --- | --- | --- |
+| `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | Validates and normalizes. Throws `YamlModelError` |
+| `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | TypeScript source |
+| `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | Parse, then generate |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | `{ indexes, fieldOverrides? }` from every model's `indexes`, including subcollections; identical entries are deduplicated |
+| `generateIndexesFromYaml` | `(yamlText: string) => string` | The same as formatted `firestore.indexes.json` text |
+| `generateFirestoreRules` | `(config: ModelsConfig, options?: GenerateRulesOptions) => string` | Firestore Rules source. |
+| `generateRulesFromYaml` | `(yamlText: string, options?: GenerateRulesOptions) => string` | Parse YAML and generate rules. |
+| `generateFixtures` | `(config: ModelsConfig, options?: GenerateFixturesOptions) => string` | TypeScript fixture factories. |
+| `generateFixturesFromYaml` | `(yamlText: string, options?: GenerateFixturesOptions) => string` | Parse YAML and generate fixtures. |
+| `YamlModelError` | `class extends Error` | Optional `path`; the message is prefixed with it |
+
+Types: `SchemaLibrary`, `StringFormat`, `FieldSpec`, `TimestampsSpec`, `ModelSpec`, `ModelRulesSpec`, `ModelsConfig`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreFieldOverride`, `FirestoreFieldOverrideIndex`, `FirestoreIndexesConfig`, `ModelRulesSpec`, `YamlScopeSpec`, `GenerateRulesOptions`, `GenerateFixturesOptions`, `ModelHooksSpec`, `ModelTransformsSpec`, `SeedEntry`, `ref(target)`, `$param` scopes.
+
+- New multi-YAML loaders: `loadModels`, `loadModelsFromFile`, `loadModelsFromDir`, `loadOdmConfig`
+- New YAML types: `ModelHooksSpec`, `ModelTransformsSpec`, `SeedEntry`, `ref(target)`, `$param` scopes
+
+---
+
+## `@blueheartsworkshop/typed-firestore-odm/memory`
+
+```ts
+// import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';  // or from '@blueheartsworkshop/typed-firestore-odm'
+function createMemoryAdapter(options?: MemoryAdapterOptions): MemoryAdapter;
+```
+
+- `kind`: `'memory'`. In-process Map-based persistence.
+- Exported from the root `@blueheartsworkshop/typed-firestore-odm` as `createMemoryAdapter`.
+- No Firebase SDK, no Zod dependency.
+
+### Quick navigation
+
+- [`typed-firestore-odm`](#typed-firestore-odm)
+  - [`defineModel`](#definemodel) · [`defineSchema`](#defineschema) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
+  - [Transactions and batches](#transactions-and-batches) · [Converter pipeline](#converter-pipeline) · [Standard Schema helpers](#standard-schema-helpers) · [FieldValue sentinels](#fieldvalue-sentinels) · [Type utilities](#type-utilities) · [Path utilities](#path-utilities) · [Memory adapter](#memory-adapter) · [Adapter types](#adapter-types)
+- [`@blueheartsworkshop/typed-firestore-odm/admin`](#typed-firestore-odmadmin)
+- [`@blueheartsworkshop/typed-firestore-odm/web`](#typed-firestore-odmweb)
+- [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod)
+- [`@blueheartsworkshop/typed-firestore-odm/yaml`](#typed-firestore-odmyaml)
 - [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen)
 - [Troubleshooting FAQ](#troubleshooting-faq)
 

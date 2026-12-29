@@ -1,210 +1,153 @@
 import { parse } from 'yaml';
-import type { CoerceTarget, MigrationOp, MigrationStep } from '../converters/migrations';
-import { isValidPathSegment } from '../types/paths';
-import { isSafeFieldName, isSafeTopLevelFieldName } from '../types/plain-object';
+import { softDeleteField } from '../converters/soft-delete';
+import { isSafeFieldName } from '../types/plain-object';
+import {
+  FORMATS,
+  PRIMITIVES,
+  refTarget,
+  RESERVED_TYPE_NAMES,
+  TYPE_KEYS,
+  asMap,
+  assertKeys,
+  compact,
+  dynamicField,
+  enumValues,
+  fail,
+  isMap,
+  isOneOf,
+  optional,
+  parseShorthand,
+  withDefault,
+} from './shorthand';
+import type { Fields, Resolve, YamlMap } from './shorthand';
+import {
+  RULE_OPERATIONS,
+  SCOPE_KEYS,
+  collectionId,
+  metadataField,
+  parseHooks,
+  parseIndexes,
+  parseMigrations,
+  parseRules,
+  parseScopes,
+  parseSeedEntries,
+  parseSoftDelete,
+  parseTimestamps,
+  parseTransforms,
+  parseUnknownUpdatePath,
+  parseValidateOnUpdate,
+  positiveInt,
+  stringList,
+} from './yaml-validator';
 import { YamlModelError } from './types';
-import type {
-  FieldSpec,
-  FirestoreIndexField,
-  IndexSpec,
-  ModelRulesSpec,
-  ModelSpec,
-  ModelsConfig,
-  TimestampsSpec,
-  ValidateOnUpdateSpec,
-  YamlScopeSpec,
-} from './types';
+import type { FieldSpec, ModelSpec, ModelsConfig, SeedEntry } from './types';
 
-type YamlMap = Record<string, unknown>;
-type Fields = Readonly<Record<string, FieldSpec>>;
-/** Looks up a named type from the `types:` block. */
-type Resolve = (name: string) => FieldSpec | undefined;
+export { parseLiteral, parseShorthand, parseType, split, unquote } from './shorthand';
+export {
+  parseHooks,
+  parseSeedEntries,
+  parseTransforms,
+  parseIndexField,
+  parseIndexes,
+  parseMigrations,
+  parseRules,
+  parseScopes,
+  parseSoftDelete,
+  parseTimestamps,
+  parseUnknownUpdatePath,
+  parseValidateOnUpdate,
+  validateRuleExpr,
+} from './yaml-validator';
 
-const PRIMITIVES = ['string', 'number', 'int', 'boolean', 'date', 'timestamp', 'unknown'] as const;
-const FORMATS = ['email', 'url', 'uuid'] as const;
 const MODEL_KEYS = [
   'name', 'fields', 'archive', 'archiveCollectionName', 'injectId', 'immutableFields',
   'ignoreAttributesAtUpdate', 'parentalIdField', 'validateOnGet', 'validateOnWrite',
   'validateOnUpdate', 'unknownUpdatePath', 'scopes', 'timestamps', 'subcollections', 'indexes', 'rules',
-  'schemaVersion', 'versionField', 'migrations', 'softDelete',
+  'schemaVersion', 'versionField', 'migrations', 'softDelete', 'hooks', 'transforms', 'seeds',
 ];
-const FIELD_KEYS = ['type', 'optional', 'nullable', 'default', 'immutable', 'ignoreOnUpdate', 'validateOnUpdate',
-  'readOnly', 'writeOnly', 'createOnly', 'index', 'ttl'];
-const TYPE_KEYS: Record<string, readonly string[]> = {
-  string: ['format', 'min', 'max', 'trim', 'lowercase', 'uppercase', 'pattern'],
-  number: ['min', 'max'], int: ['min', 'max'],
-  boolean: [], date: [], timestamp: [], unknown: [],
-  enum: ['values'], array: ['item', 'min', 'max'], record: ['value'], object: ['fields'],
-  union: ['discriminator', 'variants'],
-};
-const RESERVED_TYPE_NAMES = [...Object.keys(TYPE_KEYS), 'null'];
-const QUERY_SCOPES = ['COLLECTION', 'COLLECTION_GROUP'] as const;
-const INDEX_MODES = ['asc', 'desc', 'array'] as const;
-const RULE_OPERATIONS = ['read', 'write', 'create', 'update', 'delete'] as const;
-const SCOPE_KEYS = ['where', 'orderBy', 'select', 'limit', 'limitToLast'];
-const WHERE_OPERATORS = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'in', 'notIn', 'arrayContains', 'arrayContainsAny'];
-const UNKNOWN_UPDATE_PATHS = ['allow', 'strip', 'error'] as const;
-const COERCE_TARGETS = ['number', 'int', 'string', 'boolean', 'date'] as const satisfies readonly CoerceTarget[];
+const FIELD_KEYS = [
+  'type', 'optional', 'nullable', 'default', 'immutable', 'ignoreOnUpdate', 'validateOnUpdate',
+  'readOnly', 'writeOnly', 'createOnly', 'index', 'ttl',
+];
 
-function fail(message: string, path: string): never {
-  throw new YamlModelError(message, path);
+const MAP_MODEL_KEYS = ['fields', 'subcollections', 'scopes'];
+const TIMESTAMP_KEYS = ['enabled', 'createdAtField', 'updatedAtField', 'archivedAtField'];
+const SOFT_DELETE_KEYS = ['enabled', 'field'];
+const MAX_SCHEMA_DEPTH = 64;
+const MAX_EXPANDED_SCHEMA_NODES = 4096;
+
+interface SchemaBudget {
+  remaining: number;
 }
 
-const isMap = (value: unknown): value is YamlMap =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const explicitImmutableMap = new WeakMap<ModelSpec, readonly string[]>();
+const explicitIgnoreMap = new WeakMap<ModelSpec, readonly string[]>();
 
-const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
-  (list as readonly unknown[]).includes(value);
-
-function asMap(value: unknown, path: string): YamlMap {
-  if (!isMap(value)) fail('expected a mapping', path);
-  if (Object.hasOwn(value, '__proto__')) fail('"__proto__" is not an allowed key', path);
-  return value;
+/** Returns the YAML-declared `immutableFields` (excluding paths synthesized from nested field flags), if parsed by `parseModelsYaml`. */
+export function explicitImmutableFieldsOf(model: ModelSpec): readonly string[] | undefined {
+  return explicitImmutableMap.get(model);
 }
 
-function assertKeys(map: YamlMap, allowed: readonly string[], path: string): void {
-  for (const key of Object.keys(map)) {
-    if (!allowed.includes(key)) fail(`unknown option "${key}"`, `${path}.${key}`);
+/** Returns the YAML-declared `ignoreAttributesAtUpdate` (excluding paths synthesized from nested field flags), if parsed by `parseModelsYaml`. */
+export function explicitIgnoreAttributesAtUpdateOf(model: ModelSpec): readonly string[] | undefined {
+  return explicitIgnoreMap.get(model);
+}
+
+function consumeSchemaNodes(budget: SchemaBudget, count: number, path: string): void {
+  budget.remaining -= count;
+  if (budget.remaining < 0) {
+    fail(`schema exceeds maximum expanded node count of ${MAX_EXPANDED_SCHEMA_NODES}`, path);
   }
 }
 
-function optional<T>(map: YamlMap, key: string, type: 'boolean' | 'string' | 'number', path: string): T | undefined {
-  const value = map[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== type || (type === 'number' && !Number.isFinite(value))) {
-    fail(`expected a ${type}`, `${path}.${key}`);
-  }
-  return value as T;
-}
-
-/** Drops undefined entries so results satisfy exactOptionalPropertyTypes. */
-function compact<T extends object>(object: { [K in keyof T]: T[K] | undefined }): T {
-  return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined)) as T;
-}
-
-/** Whether `value` is assignable to the schema's output type, so the generated default compiles. */
-function matches(spec: FieldSpec, value: unknown): boolean {
-  if (value === null) return spec.nullable === true || spec.kind === 'unknown';
-  switch (spec.kind) {
-    case 'string': return typeof value === 'string';
-    case 'number': return Number.isFinite(value);
-    case 'int': return Number.isInteger(value);
-    case 'boolean': return typeof value === 'boolean';
-    case 'enum': return isOneOf(spec.values, value);
-    case 'unknown': return true;
-    case 'array': return Array.isArray(value) && value.every(item => matches(spec.item, item));
-    case 'record': return isMap(value) && Object.values(value).every(item => matches(spec.value, item));
-    case 'object': return isMap(value) && matchesFields(spec.fields, value);
-    case 'union': {
-      if (!isMap(value)) return false;
-      const { [spec.discriminator]: tag, ...rest } = value;
-      const fields = typeof tag === 'string' && Object.hasOwn(spec.variants, tag) ? spec.variants[tag] : undefined;
-      return fields !== undefined && matchesFields(fields, rest);
+function fieldDepth(spec: FieldSpec, cache: WeakMap<FieldSpec, number> = new WeakMap()): number {
+  const cached = cache.get(spec);
+  if (cached !== undefined) return cached;
+  let deepest = 0;
+  if (spec.kind === 'array') deepest = fieldDepth(spec.item, cache);
+  else if (spec.kind === 'record') deepest = fieldDepth(spec.value, cache);
+  else if (spec.kind === 'object') {
+    for (const child of Object.values(spec.fields)) deepest = Math.max(deepest, fieldDepth(child, cache));
+  } else if (spec.kind === 'union') {
+    for (const variant of Object.values(spec.variants)) {
+      for (const child of Object.values(variant)) deepest = Math.max(deepest, fieldDepth(child, cache));
     }
-    default: return false; // date and timestamp have no literal form
   }
+  const depth = deepest + 1;
+  cache.set(spec, depth);
+  return depth;
 }
 
-function matchesFields(fields: Fields, value: YamlMap): boolean {
-  return Object.keys(value).every(key => Object.hasOwn(fields, key)) &&
-    Object.entries(fields).every(([key, field]) => Object.hasOwn(value, key)
-      ? matches(field, value[key])
-      : field.optional === true && field.default === undefined);
-}
-
-function withDefault(spec: FieldSpec, value: unknown, path: string): FieldSpec {
-  if (value === undefined) return spec;
-  if (!matches(spec, value)) fail(`default ${JSON.stringify(value)} does not match type "${spec.kind}"`, path);
-  return { ...spec, default: value };
-}
-
-/** Splits on `separator` outside quotes and parentheses. */
-function split(text: string, separator: ',' | '='): string[] {
-  const parts = [''];
-  let depth = 0;
-  let quote = '';
-  for (const char of text) {
-    if (quote) quote = char === quote ? '' : quote;
-    else if (char === '"' || char === "'") quote = char;
-    else if (char === '(') depth++;
-    else if (char === ')') depth--;
-    else if (char === separator && depth === 0) {
-      parts.push('');
-      continue;
+function fieldNodeCount(spec: FieldSpec, cache: WeakMap<FieldSpec, number>): number {
+  const cached = cache.get(spec);
+  if (cached !== undefined) return cached;
+  const limit = MAX_EXPANDED_SCHEMA_NODES;
+  let total = 1;
+  const add = (n: number): void => {
+    total = total > limit ? limit + 1 : total + n;
+  };
+  if (spec.kind === 'array') {
+    add(fieldNodeCount(spec.item, cache));
+  } else if (spec.kind === 'record') {
+    add(fieldNodeCount(spec.value, cache));
+  } else if (spec.kind === 'object') {
+    for (const child of Object.values(spec.fields)) {
+      add(fieldNodeCount(child, cache));
+      if (total > limit) break;
     }
-    parts[parts.length - 1] += char;
+  } else if (spec.kind === 'union') {
+    for (const variant of Object.values(spec.variants)) {
+      add(1);
+      for (const child of Object.values(variant)) {
+        add(fieldNodeCount(child, cache));
+        if (total > limit) break;
+      }
+      if (total > limit) break;
+    }
   }
-  return parts.map(part => part.trim());
-}
-
-const unquote = (text: string): string | undefined => /^(["'])(.*)\1$/.exec(text)?.[2];
-
-function parseLiteral(text: string, spec: FieldSpec, path: string): unknown {
-  const quoted = unquote(text);
-  if (quoted !== undefined) return quoted;
-  if (text === 'null') return null;
-  if (text === '[]') return [];
-  const bare = /^[\p{ID_Start}_][\p{ID_Continue}-]*$/u.test(text);
-  const numeric = /^-?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(text);
-  if (!bare && !numeric) fail(`invalid default literal "${text}"`, path);
-  // `enum(true, false) = true` and `string = 1` mean the string, not the boolean or number.
-  if (spec.kind === 'string' || spec.kind === 'enum') return text;
-  if (text === 'true' || text === 'false') return text === 'true';
-  return numeric ? Number(text) : text;
-}
-
-function parseShorthand(text: string, path: string, resolve: Resolve): FieldSpec {
-  const [type = '', literal, ...rest] = split(text, '=');
-  if (rest.length > 0) fail(`more than one default in "${text}"`, path);
-  const spec = parseType(type, path, resolve);
-  return literal === undefined ? spec : withDefault(spec, parseLiteral(literal, spec, path), path);
-}
-
-function parseType(text: string, path: string, resolve: Resolve): FieldSpec {
-  let type = text.trim();
-  const modifiers: { optional?: true; nullable?: true } = {};
-  for (;;) {
-    const nullable = /\|\s*null$/.exec(type);
-    if (type.endsWith('?')) {
-      modifiers.optional = true;
-      type = type.slice(0, -1).trim();
-    } else if (nullable) {
-      modifiers.nullable = true;
-      type = type.slice(0, nullable.index).trim();
-    } else break;
-  }
-  if (type.endsWith('[]')) {
-    const itemPath = `${path}.item`;
-    return { kind: 'array', item: dynamicField(parseType(type.slice(0, -2), itemPath, resolve), itemPath), ...modifiers };
-  }
-  if (isOneOf(PRIMITIVES, type)) return { kind: type, ...modifiers };
-
-  const [, call, argument = ''] = /^(\w+)\s*\((.*)\)$/.exec(type) ?? [];
-  if (call === 'string') {
-    const format = argument.trim();
-    if (!isOneOf(FORMATS, format)) fail(`unknown string format "${format}"`, path);
-    return { kind: 'string', format, ...modifiers };
-  }
-  if (call === 'enum') {
-    const values = split(argument, ',').map(value => unquote(value) ?? value);
-    return { kind: 'enum', values: enumValues(values, path), ...modifiers };
-  }
-  if (call === 'record') {
-    const valuePath = `${path}.value`;
-    return { kind: 'record', value: dynamicField(parseType(argument, valuePath, resolve), valuePath), ...modifiers };
-  }
-  const named = resolve(type);
-  if (named) return { ...named, ...modifiers };
-  return fail(`unknown type "${text}"`, path);
-}
-
-function enumValues(values: unknown, path: string): string[] {
-  if (!Array.isArray(values) || values.length === 0 || values.some(v => v === '' || v === null || typeof v === 'object')) {
-    fail('enum needs a non-empty list of scalar values', path);
-  }
-  const strings = values.map(String);
-  if (new Set(strings).size !== strings.length) fail('enum values must be unique', path);
-  return strings;
+  const bounded = Math.min(total, limit + 1);
+  cache.set(spec, bounded);
+  return bounded;
 }
 
 function checkPattern(pattern: string | undefined, path: string): string | undefined {
@@ -221,15 +164,19 @@ function parseUnion(
   map: YamlMap,
   path: string,
   resolve: Resolve,
+  ancestors: Set<object>,
+  depth: number,
+  budget: SchemaBudget,
+  sizeCache: WeakMap<FieldSpec, number>,
 ): { discriminator: string; variants: Record<string, Fields> } {
   const { discriminator } = map;
-  if (typeof discriminator !== 'string' || discriminator === '' || discriminator === '__proto__') {
-    fail('expected a non-empty field name', `${path}.discriminator`);
+  if (!isSafeFieldName(discriminator)) {
+    fail('expected a non-empty field name without reserved names', `${path}.discriminator`);
   }
   const entries = Object.entries(asMap(map.variants, `${path}.variants`));
   if (entries.length === 0) fail('union needs at least one variant', `${path}.variants`);
   const variants = Object.fromEntries(entries.map(([tag, value]) => {
-    const fields = parseFields(value, `${path}.variants.${tag}`, resolve);
+    const fields = parseFields(value, `${path}.variants.${tag}`, resolve, ancestors, depth, budget, sizeCache);
     if (Object.hasOwn(fields, discriminator)) {
       fail('a variant cannot redeclare the discriminator', `${path}.variants.${tag}.${discriminator}`);
     }
@@ -248,90 +195,163 @@ function checkStages(
   if (writeOnly === true && createOnly === true) fail('writeOnly and createOnly cannot be combined', path);
 }
 
-function dynamicField(spec: FieldSpec, path: string): FieldSpec {
-  if (spec.index === false) fail('index exemptions require a static field path', `${path}.index`);
-  if (spec.ttl === true) fail('TTL requires a static field path', `${path}.ttl`);
-  return spec;
-}
-
-function parseField(value: unknown, path: string, resolve: Resolve): FieldSpec {
-  if (typeof value === 'string') return parseShorthand(value, path, resolve);
-  const map = asMap(value, path);
-  // A non-string `type` is a nested field that happens to be called "type".
-  if (typeof map.type !== 'string') return { kind: 'object', fields: parseFields(map, path, resolve) };
-
-  const kind = map.type;
-  const keys = Object.hasOwn(TYPE_KEYS, kind) ? TYPE_KEYS[kind] : undefined;
-  const named = keys ? undefined : resolve(kind);
-  if (!keys && !named) fail(`unknown type "${kind}"`, `${path}.type`);
-  assertKeys(map, [...FIELD_KEYS, ...(keys ?? [])], path);
-
-  const modifiers = compact<{
-    optional?: boolean;
-    nullable?: boolean;
-    immutable?: boolean;
-    ignoreOnUpdate?: boolean;
-    validateOnUpdate?: boolean;
-    readOnly?: boolean;
-    writeOnly?: boolean;
-    createOnly?: boolean;
-    index?: boolean;
-    ttl?: boolean;
-  }>({
-    optional: optional(map, 'optional', 'boolean', path),
-    nullable: optional(map, 'nullable', 'boolean', path),
-    immutable: optional(map, 'immutable', 'boolean', path),
-    ignoreOnUpdate: optional(map, 'ignoreOnUpdate', 'boolean', path),
-    validateOnUpdate: optional(map, 'validateOnUpdate', 'boolean', path),
-    readOnly: optional(map, 'readOnly', 'boolean', path),
-    writeOnly: optional(map, 'writeOnly', 'boolean', path),
-    createOnly: optional(map, 'createOnly', 'boolean', path),
-    index: optional(map, 'index', 'boolean', path),
-    ttl: optional(map, 'ttl', 'boolean', path),
-  });
-  checkStages({ ...named, ...modifiers }, path);
-  if (modifiers.ttl === true && !['timestamp', 'date'].includes(named?.kind ?? kind)) {
-    fail('ttl is only allowed on timestamp or date fields', `${path}.ttl`);
-  }
-  if (named) return withDefault({ ...named, ...modifiers }, map.default, `${path}.default`);
-
-  const min = optional<number>(map, 'min', 'number', path);
-  const max = optional<number>(map, 'max', 'number', path);
-  if (min !== undefined && max !== undefined && min > max) fail('min is greater than max', path);
-  if (map.format !== undefined && !isOneOf(FORMATS, map.format)) {
-    fail(`unknown string format "${String(map.format)}"`, `${path}.format`);
-  }
-
-  const spec = compact<FieldSpec>({
-    kind,
-    format: map.format,
-    min,
-    max,
-    trim: optional(map, 'trim', 'boolean', path),
-    lowercase: optional(map, 'lowercase', 'boolean', path),
-    uppercase: optional(map, 'uppercase', 'boolean', path),
-    pattern: checkPattern(optional<string>(map, 'pattern', 'string', path), `${path}.pattern`),
-    values: kind === 'enum' ? enumValues(map.values, `${path}.values`) : undefined,
-    item: kind === 'array' ? dynamicField(parseField(map.item, `${path}.item`, resolve), `${path}.item`) : undefined,
-    value: kind === 'record' ? dynamicField(parseField(map.value, `${path}.value`, resolve), `${path}.value`) : undefined,
-    fields: kind === 'object' ? parseFields(map.fields, `${path}.fields`, resolve) : undefined,
-    ...(kind === 'union' ? parseUnion(map, path, resolve) : {}),
-    ...modifiers,
-  } as never);
-  return withDefault(spec, map.default, `${path}.default`);
-}
-
-function parseFields(value: unknown, path: string, resolve: Resolve): Record<string, FieldSpec> {
+function parseFieldEntries(
+  map: YamlMap,
+  path: string,
+  resolve: Resolve,
+  ancestors: Set<object>,
+  depth: number,
+  budget: SchemaBudget,
+  sizeCache: WeakMap<FieldSpec, number>,
+): Record<string, FieldSpec> {
   return Object.fromEntries(
-    Object.entries(asMap(value, path)).map(([key, field]) => [key, parseField(field, `${path}.${key}`, resolve)]),
+    Object.entries(map).map(([key, field]) => {
+      if (!isSafeFieldName(key)) fail(`unsafe field name "${key}"`, `${path}.${key}`);
+      return [
+        key,
+        parseField(field, `${path}.${key}`, resolve, ancestors, depth, budget, sizeCache),
+      ];
+    }),
   );
 }
 
+function parseField(
+  value: unknown,
+  path: string,
+  resolve: Resolve,
+  ancestors: Set<object> = new Set(),
+  depth = 0,
+  budget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES },
+  sizeCache: WeakMap<FieldSpec, number> = new WeakMap(),
+): FieldSpec {
+  if (depth > MAX_SCHEMA_DEPTH) fail(`schema exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, path);
+  if (typeof value === 'string') {
+    const spec = parseShorthand(value, path, resolve);
+    if (depth + fieldDepth(spec) - 1 > MAX_SCHEMA_DEPTH) fail(`schema exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, path);
+    consumeSchemaNodes(budget, fieldNodeCount(spec, sizeCache), path);
+    return spec;
+  }
+  const map = asMap(value, path);
+  if (ancestors.has(map)) fail('circular YAML alias in field definition', path);
+  ancestors.add(map);
+  try {
+    // A non-string `type` is a nested field that happens to be called "type".
+    if (typeof map.type !== 'string') {
+      consumeSchemaNodes(budget, 1, path);
+      return { kind: 'object', fields: parseFieldEntries(map, path, resolve, ancestors, depth + 1, budget, sizeCache) };
+    }
+
+    const kind = map.type;
+    const keys = Object.hasOwn(TYPE_KEYS, kind) ? TYPE_KEYS[kind] : undefined;
+    const named = keys ? undefined : resolve(kind);
+    if (!keys && !named) fail(`unknown type "${kind}"`, `${path}.type`);
+    assertKeys(map, [...FIELD_KEYS, ...(keys ?? [])], path);
+
+    const modifiers = compact<{
+      optional?: boolean;
+      nullable?: boolean;
+      immutable?: boolean;
+      ignoreOnUpdate?: boolean;
+      validateOnUpdate?: boolean;
+      readOnly?: boolean;
+      writeOnly?: boolean;
+      createOnly?: boolean;
+      index?: boolean;
+      ttl?: boolean;
+    }>({
+      optional: optional(map, 'optional', 'boolean', path),
+      nullable: optional(map, 'nullable', 'boolean', path),
+      immutable: optional(map, 'immutable', 'boolean', path),
+      ignoreOnUpdate: optional(map, 'ignoreOnUpdate', 'boolean', path),
+      validateOnUpdate: optional(map, 'validateOnUpdate', 'boolean', path),
+      readOnly: optional(map, 'readOnly', 'boolean', path),
+      writeOnly: optional(map, 'writeOnly', 'boolean', path),
+      createOnly: optional(map, 'createOnly', 'boolean', path),
+      index: optional(map, 'index', 'boolean', path),
+      ttl: optional(map, 'ttl', 'boolean', path),
+    });
+    checkStages({ ...named, ...modifiers }, path);
+    if (modifiers.ttl === true && !['timestamp', 'date'].includes(named?.kind ?? kind)) {
+      fail('ttl is only allowed on timestamp or date fields', `${path}.ttl`);
+    }
+    if (named) {
+      if (depth + fieldDepth(named) - 1 > MAX_SCHEMA_DEPTH) fail(`schema exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, path);
+      consumeSchemaNodes(budget, fieldNodeCount(named, sizeCache), path);
+      return withDefault({ ...named, ...modifiers }, map.default, `${path}.default`);
+    }
+
+    consumeSchemaNodes(budget, 1, path);
+
+    const min = optional<number>(map, 'min', 'number', path);
+    const max = optional<number>(map, 'max', 'number', path);
+    if ((kind === 'string' || kind === 'array') && min !== undefined && min < 0) {
+      fail('min must not be negative', `${path}.min`);
+    }
+    if ((kind === 'string' || kind === 'array') && max !== undefined && max < 0) {
+      fail('max must not be negative', `${path}.max`);
+    }
+    if (min !== undefined && max !== undefined && min > max) fail('min is greater than max', path);
+    if (
+      (kind === 'int' || kind === 'string' || kind === 'array') &&
+      min !== undefined &&
+      max !== undefined &&
+      Math.ceil(min) > Math.floor(max)
+    ) {
+      fail(kind === 'int' ? 'no integer in the specified bounds' : 'no integer length in the specified bounds', path);
+    }
+    if (map.format !== undefined && !isOneOf(FORMATS, map.format)) {
+      fail(`unknown string format "${String(map.format)}"`, `${path}.format`);
+    }
+
+    const spec = compact<FieldSpec>({
+      kind,
+      format: map.format,
+      min,
+      max,
+      trim: optional(map, 'trim', 'boolean', path),
+      lowercase: optional(map, 'lowercase', 'boolean', path),
+      uppercase: optional(map, 'uppercase', 'boolean', path),
+      pattern: checkPattern(optional<string>(map, 'pattern', 'string', path), `${path}.pattern`),
+      target: kind === 'ref' ? refTarget(map.target, `${path}.target`) : undefined,
+      values: kind === 'enum' ? enumValues(map.values, `${path}.values`) : undefined,
+      item: kind === 'array' ? dynamicField(parseField(map.item, `${path}.item`, resolve, ancestors, depth + 1, budget, sizeCache), `${path}.item`) : undefined,
+      value: kind === 'record' ? dynamicField(parseField(map.value, `${path}.value`, resolve, ancestors, depth + 1, budget, sizeCache), `${path}.value`) : undefined,
+      fields: kind === 'object' ? parseFields(map.fields, `${path}.fields`, resolve, ancestors, depth + 1, budget, sizeCache) : undefined,
+      ...(kind === 'union' ? parseUnion(map, path, resolve, ancestors, depth + 1, budget, sizeCache) : {}),
+      ...modifiers,
+    } as never);
+    return withDefault(spec, map.default, `${path}.default`);
+  } finally {
+    ancestors.delete(map);
+  }
+}
+
+function parseFields(
+  value: unknown,
+  path: string,
+  resolve: Resolve,
+  ancestors: Set<object> = new Set(),
+  depth = 0,
+  budget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES },
+  sizeCache: WeakMap<FieldSpec, number> = new WeakMap(),
+): Record<string, FieldSpec> {
+  if (depth > MAX_SCHEMA_DEPTH) fail(`schema exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, path);
+  const map = asMap(value, path);
+  if (ancestors.has(map)) fail('circular YAML alias in fields mapping', path);
+  ancestors.add(map);
+  try {
+    return parseFieldEntries(map, path, resolve, ancestors, depth + 1, budget, sizeCache);
+  } finally {
+    ancestors.delete(map);
+  }
+}
+
 /** Parses the `types:` block. Types resolve on demand, so they may reference each other in any order. */
-function parseTypes(value: unknown): Resolve {
+function parseTypes(value: unknown, sizeCache: WeakMap<FieldSpec, number>): Resolve {
   const definitions = value === undefined ? {} : asMap(value, 'types');
   const resolved = new Map<string, FieldSpec>();
   const stack: string[] = [];
+  const rawTypeBudget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES };
   const resolve: Resolve = name => {
     if (!Object.hasOwn(definitions, name)) return undefined;
     const cached = resolved.get(name);
@@ -340,8 +360,11 @@ function parseTypes(value: unknown): Resolve {
       const cycle = [...stack.slice(stack.indexOf(name)), name].join(' -> ');
       fail(`circular type reference: ${cycle}`, `types.${name}`);
     }
+    if (stack.length >= MAX_SCHEMA_DEPTH) fail(`type composition exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, `types.${name}`);
+    consumeSchemaNodes(rawTypeBudget, 1, `types.${name}`);
     stack.push(name);
-    const spec = parseField(definitions[name], `types.${name}`, resolve);
+    const typeBudget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES };
+    const spec = parseField(definitions[name], `types.${name}`, resolve, new Set(), 0, typeBudget, sizeCache);
     stack.pop();
     resolved.set(name, spec);
     return spec;
@@ -357,346 +380,361 @@ function parseTypes(value: unknown): Resolve {
   return resolve;
 }
 
-/** Dot-paths of fields carrying `flag`. Array items and record values have no static path. */
-export function flaggedPaths(fields: Fields, flag: 'immutable' | 'ignoreOnUpdate' | 'createOnly', prefix = ''): string[] {
+/** Segment arrays of fields carrying `flag`, preserving literal dotted keys. Array items and record values have no static path. */
+export function flaggedPathSegments(
+  fields: Fields,
+  flag: 'immutable' | 'ignoreOnUpdate' | 'createOnly' | 'readOnly',
+  prefix: readonly string[] = [],
+): string[][] {
   return Object.entries(fields).flatMap(([key, spec]) => {
-    const path = `${prefix}${key}`;
+    const path = [...prefix, key];
     const nested = spec.kind === 'object' ? [spec.fields] : spec.kind === 'union' ? Object.values(spec.variants) : [];
     return [
       ...(spec[flag] === true ? [path] : []),
-      ...nested.flatMap(child => flaggedPaths(child, flag, `${path}.`)),
+      ...nested.flatMap(child => flaggedPathSegments(child, flag, path)),
     ];
   });
+}
+
+/** Dot-paths of fields carrying `flag`. Array items and record values have no static path. */
+export function flaggedPaths(
+  fields: Fields,
+  flag: 'immutable' | 'ignoreOnUpdate' | 'createOnly' | 'readOnly',
+  prefix = '',
+): string[] {
+  const initial = prefix === '' ? [] : [prefix.replace(/\.$/, '')];
+  return flaggedPathSegments(fields, flag, initial).map(segments => segments.join('.'));
 }
 
 const mergePaths = (declared: string[] | undefined, flagged: string[]): string[] | undefined =>
   flagged.length === 0 ? declared : [...new Set([...(declared ?? []), ...flagged])];
 
-function collectionId(value: unknown, path: string): string {
-  if (typeof value !== 'string' || !isValidPathSegment(value)) {
-    fail('expected a valid single Firestore collection name (non-empty, no "/" or "\\0", not "." or "..", and not matching /^__.*__$/)', path);
-  }
-  return value;
-}
-
-function stringList(value: unknown, path: string): string[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) fail('expected a list of strings', path);
-  return value;
-}
-
-export function parseIndexField(spec: string, path: string): FirestoreIndexField {
-  const [fieldPath = '', mode = 'asc', ...rest] = spec.trim().split(/\s+/);
-  if (fieldPath === '' || rest.length > 0 || !isOneOf(INDEX_MODES, mode)) {
-    fail(`invalid index field "${spec}"; expected "<fieldPath> [asc|desc|array]"`, path);
-  }
-  if (mode === 'array') return { fieldPath, arrayConfig: 'CONTAINS' };
-  return { fieldPath, order: mode === 'desc' ? 'DESCENDING' : 'ASCENDING' };
-}
-
-function indexFields(value: unknown, path: string): string[] {
-  const fields = stringList(value, path);
-  if (fields === undefined || fields.length === 0) fail('expected a non-empty list of fields', path);
-  fields.forEach((field, index) => parseIndexField(field, `${path}.${index}`));
-  return fields;
-}
-
-function parseIndexes(value: unknown, path: string): IndexSpec[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) fail('expected a list of indexes', path);
-  return value.map((entry: unknown, index): IndexSpec => {
-    const at = `${path}.${index}`;
-    if (Array.isArray(entry)) return indexFields(entry, at);
-    const map = asMap(entry, at);
-    assertKeys(map, ['fields', 'queryScope'], at);
-    const fields = indexFields(map.fields, `${at}.fields`);
-    const { queryScope } = map;
-    if (queryScope === undefined) return { fields };
-    if (!isOneOf(QUERY_SCOPES, queryScope)) fail('expected "COLLECTION" or "COLLECTION_GROUP"', `${at}.queryScope`);
-    return { fields, queryScope };
-  });
-}
-
-function parseTimestamps(value: unknown, path: string): TimestampsSpec | undefined {
-  if (value === undefined || typeof value === 'boolean') return value;
+function parseModel(
+  key: string,
+  value: unknown,
+  path: string,
+  resolve: Resolve,
+  isSubcollection = false,
+  ancestors: Set<object> = new Set(),
+  depth = 0,
+  budget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES },
+  sizeCache: WeakMap<FieldSpec, number> = new WeakMap(),
+): ModelSpec {
+  if (depth > MAX_SCHEMA_DEPTH) fail(`schema exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, path);
+  consumeSchemaNodes(budget, 1, path);
   const map = asMap(value, path);
-  const fields = ['createdAtField', 'updatedAtField', 'archivedAtField'];
-  assertKeys(map, ['enabled', ...fields], path);
-  optional(map, 'enabled', 'boolean', path);
-  metadataField(map.createdAtField, `${path}.createdAtField`);
-  metadataField(map.updatedAtField, `${path}.updatedAtField`);
-  optional(map, 'archivedAtField', 'string', path);
-  return map as TimestampsSpec;
-}
+  if (ancestors.has(map)) fail('circular YAML alias in model definition', path);
+  ancestors.add(map);
+  try {
+    assertKeys(map, MODEL_KEYS, path);
+    const archive = map.archiveCollectionName ?? map.archive;
+    const parentalIdField = map.parentalIdField === false
+      ? false
+      : metadataField(map.parentalIdField, `${path}.parentalIdField`, true);
 
-function parseValidateOnUpdate(value: unknown, path: string): ValidateOnUpdateSpec | undefined {
-  if (value === undefined || typeof value === 'boolean' || value === 'strict') return value;
-  return fail("expected a boolean or 'strict'", path);
-}
-
-function nonEmptyField(value: unknown, path: string): string {
-  if (typeof value !== 'string' || value.trim() === '') fail('expected a non-empty field path', path);
-  return value;
-}
-
-function checkLiteralValue(value: unknown, path: string, name: string, ancestors = new Set<object>()): void {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) fail('expected a finite number', path);
-    return;
-  }
-  if (typeof value !== 'object') fail('expected a YAML literal', path);
-  if (ancestors.has(value)) fail(`circular ${name} value`, path);
-  ancestors.add(value);
-  const entries = Object.entries(Array.isArray(value) ? value : asMap(value, path));
-  for (const [key, child] of entries) checkLiteralValue(child, `${path}.${key}`, name, ancestors);
-  ancestors.delete(value);
-}
-
-function parseScopeWhere(value: unknown, path: string): NonNullable<YamlScopeSpec['where']> {
-  const where = asMap(value, path);
-  for (const [field, condition] of Object.entries(where)) {
-    const at = `${path}.${field}`;
-    nonEmptyField(field, at);
-    if (!isMap(condition)) {
-      checkLiteralValue(condition, at, 'scope');
-      continue;
+    const fields = map.fields === undefined ? {} : parseFields(map.fields, `${path}.fields`, resolve, ancestors, depth + 1, budget, sizeCache);
+    // The pipeline strips `id` before validating writes, so a declared one would break `create`.
+    if (map.injectId !== false && Object.hasOwn(fields, 'id')) {
+      fail('"id" is injected automatically; remove it or set injectId: false', `${path}.fields.id`);
     }
-    const operators = Object.entries(asMap(condition, at));
-    if (operators.length === 0) fail('expected at least one operator', at);
-    for (const [op, operand] of operators) {
-      const operandPath = `${at}.${op}`;
-      if (!WHERE_OPERATORS.includes(op)) fail(`unknown operator "${op}"; expected one of ${WHERE_OPERATORS.join(', ')}`, operandPath);
-      if (['in', 'notIn', 'arrayContainsAny'].includes(op) && (!Array.isArray(operand) || operand.length === 0)) {
-        fail('expected a non-empty list of values', operandPath);
+
+    const timestamps = parseTimestamps(map.timestamps, `${path}.timestamps`);
+    const schemaVersion = map.schemaVersion === undefined ? undefined : positiveInt(map.schemaVersion, `${path}.schemaVersion`);
+    const versionField = metadataField(map.versionField, `${path}.versionField`, true);
+    const softDelete = parseSoftDelete(map.softDelete, `${path}.softDelete`);
+    const declaredImmutable = stringList(map.immutableFields, `${path}.immutableFields`);
+    const declaredIgnore = stringList(map.ignoreAttributesAtUpdate, `${path}.ignoreAttributesAtUpdate`);
+    const flaggedImmutable = flaggedPaths(fields, 'immutable');
+    const flaggedIgnore = flaggedPaths(fields, 'ignoreOnUpdate');
+    const timestampsEnabled = timestamps === undefined
+      ? true
+      : typeof timestamps === 'boolean'
+        ? timestamps
+        : timestamps.enabled !== false;
+    const createdAtField = typeof timestamps === 'object' ? (timestamps.createdAtField ?? 'createdAt') : 'createdAt';
+    const updatedAtField = typeof timestamps === 'object' ? (timestamps.updatedAtField ?? 'updatedAt') : 'updatedAt';
+    const archivedAtField = typeof timestamps === 'object' ? (timestamps.archivedAtField ?? 'archivedAt') : 'archivedAt';
+
+    // Reject collisions across enabled metadata fields so Rules types/nullability cannot silently overwrite each other.
+    const metadataEntries: Array<[label: string, field: string]> = [];
+    if (timestampsEnabled) {
+      metadataEntries.push(['timestamps.createdAtField', createdAtField]);
+      metadataEntries.push(['timestamps.updatedAtField', updatedAtField]);
+      metadataEntries.push(['timestamps.archivedAtField', archivedAtField]);
+    }
+    if (schemaVersion !== undefined || versionField !== undefined || (Array.isArray(map.migrations) && map.migrations.length > 0)) {
+      metadataEntries.push(['versionField', versionField ?? 'schemaVersion']);
+    }
+    const deletedAt = softDeleteField(softDelete);
+    if (deletedAt !== undefined) {
+      metadataEntries.push(['softDelete.field', deletedAt]);
+    }
+    if (map.injectId !== false) metadataEntries.push(['injectId', 'id']);
+    if (parentalIdField !== false) {
+      metadataEntries.push(['parentalIdField', parentalIdField ?? 'parentalId']);
+    }
+    const seenMetadata = new Map<string, string>();
+    for (const [label, name] of metadataEntries) {
+      const previous = seenMetadata.get(name);
+      if (previous !== undefined) {
+        fail(`metadata field "${name}" collides between ${previous} and ${label}`, `${path}.${label}`);
       }
-      checkLiteralValue(operand, operandPath, 'scope');
+      seenMetadata.set(name, label);
+    }
+
+    const flaggedCreateOnly = flaggedPaths(fields, 'createOnly');
+    const immutableBase = declaredImmutable === undefined && (flaggedImmutable.length > 0 || flaggedCreateOnly.length > 0) && timestampsEnabled
+      ? [createdAtField]
+      : declaredImmutable;
+
+    const spec = compact<ModelSpec>({
+      name: collectionId(map.name ?? key, `${path}.name`),
+      fields,
+      archiveCollectionName: archive === undefined ? undefined : collectionId(archive, `${path}.archive`),
+      injectId: optional(map, 'injectId', 'boolean', path),
+      immutableFields: mergePaths(immutableBase, [...flaggedImmutable, ...flaggedCreateOnly]),
+      ignoreAttributesAtUpdate: mergePaths(declaredIgnore, flaggedIgnore),
+      parentalIdField,
+      validateOnGet: optional(map, 'validateOnGet', 'boolean', path),
+      validateOnWrite: optional(map, 'validateOnWrite', 'boolean', path),
+      validateOnUpdate: parseValidateOnUpdate(map.validateOnUpdate, `${path}.validateOnUpdate`),
+      unknownUpdatePath: parseUnknownUpdatePath(map.unknownUpdatePath, map.validateOnUpdate, `${path}.unknownUpdatePath`),
+      scopes: parseScopes(map.scopes, `${path}.scopes`),
+      timestamps,
+      schemaVersion,
+      versionField,
+      migrations: parseMigrations(map.migrations, `${path}.migrations`, schemaVersion),
+      softDelete,
+      subcollections: map.subcollections === undefined
+        ? undefined
+        : parseModels(map.subcollections, `${path}.subcollections`, resolve, true, ancestors, depth + 1, budget, sizeCache),
+      indexes: parseIndexes(map.indexes, `${path}.indexes`),
+      rules: parseRules(map.rules, `${path}.rules`),
+      hooks: parseHooks(map.hooks, `${path}.hooks`),
+      transforms: parseTransforms(map.transforms, `${path}.transforms`),
+      seeds: map.seeds === undefined ? undefined : parseSeedEntries(map.seeds, `${path}.seeds`),
+    });
+    if (declaredImmutable !== undefined) {
+      explicitImmutableMap.set(spec, declaredImmutable);
+    } else if (flaggedImmutable.length > 0 || flaggedCreateOnly.length > 0) {
+      explicitImmutableMap.set(spec, timestampsEnabled ? [createdAtField] : []);
+    }
+    if (declaredIgnore !== undefined) {
+      explicitIgnoreMap.set(spec, declaredIgnore);
+    } else if (flaggedIgnore.length > 0) {
+      explicitIgnoreMap.set(spec, []);
+    }
+    return spec;
+  } finally {
+    ancestors.delete(map);
+  }
+}
+
+function parseModels(
+  value: unknown,
+  path: string,
+  resolve: Resolve,
+  isSubcollection = false,
+  ancestors: Set<object> = new Set(),
+  depth = 0,
+  budget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES },
+  sizeCache: WeakMap<FieldSpec, number> = new WeakMap(),
+): Record<string, ModelSpec> {
+  if (depth > MAX_SCHEMA_DEPTH) fail(`schema exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, path);
+  const map = asMap(value, path || '<root>');
+  if (ancestors.has(map)) fail('circular YAML alias in models mapping', path || '<root>');
+  ancestors.add(map);
+  try {
+    for (const key of Object.keys(map)) {
+      if (!isSafeFieldName(key)) fail(`unsafe model key "${key}"`, path ? `${path}.${key}` : key);
+    }
+    return Object.fromEntries(
+      Object.entries(map).map(([key, model]) => [
+        key,
+        parseModel(key, model, path ? `${path}.${key}` : key, resolve, isSubcollection, ancestors, depth + 1, budget, sizeCache),
+      ]),
+    );
+  } finally {
+    ancestors.delete(map);
+  }
+}
+
+/**
+ * Detects whether a root `{ models: { ... } }` document actually defines a single
+ * bare collection literally named `models` rather than a wrapper envelope.
+ */
+function isBareModelsCollection(value: unknown): boolean {
+  if (!isMap(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length === 0) return false;
+  if (keys.some(k => MODEL_KEYS.includes(k) && value[k] !== null && value[k] !== undefined && !isMap(value[k]))) {
+    return true;
+  }
+  if (!keys.every(k => MODEL_KEYS.includes(k))) return false;
+  if (Object.hasOwn(value, 'fields') && isMap(value.fields)) {
+    const fieldEntries = Object.entries(value.fields);
+    const isFieldSpecMap = (k: string, v: YamlMap): boolean => {
+      if (typeof v.type !== 'string') return false;
+      if (k !== 'fields') return true;
+      return (Object.hasOwn(TYPE_KEYS, v.type) && !isOneOf(PRIMITIVES, v.type)) ||
+        Object.keys(v).some(fk =>
+          fk !== 'type' && (
+            (!isMap(v[fk]) && typeof v[fk] !== 'string') ||
+            (v.type === 'string' && typeof v[fk] === 'string' && (
+              (fk === 'format' && isOneOf(FORMATS, v[fk])) ||
+              (fk === 'pattern' && !isOneOf(PRIMITIVES, v[fk]))
+            )) ||
+            (fk === 'default' && typeof v[fk] === 'string' && !isOneOf(PRIMITIVES, v[fk]))
+          ),
+        );
+    };
+    if (fieldEntries.length > 0 && fieldEntries.some(([k, v]) =>
+      !isMap(v) ||
+      !MAP_MODEL_KEYS.includes(k) ||
+      isFieldSpecMap(k, v),
+    )) {
+      return true;
+    }
+    if (fieldEntries.length === 0 && keys.length === 1) {
+      return true;
     }
   }
-  return where;
-}
-
-function orderDirection(value: unknown, path: string): 'asc' | 'desc' {
-  if (value === 'asc' || value === 'desc') return value;
-  return fail('expected "asc" or "desc"', path);
-}
-
-function parseScopeOrderBy(value: unknown, path: string): NonNullable<YamlScopeSpec['orderBy']> {
-  if (!Array.isArray(value)) {
-    return Object.fromEntries(Object.entries(asMap(value, path)).map(([field, direction]) => {
-      const at = `${path}.${field}`;
-      return [nonEmptyField(field, at), orderDirection(direction, at)];
-    }));
-  }
-  return value.map((entry, i) => {
-    const at = `${path}.${i}`;
-    const map = asMap(entry, at);
-    assertKeys(map, ['field', 'direction'], at);
-    const field = nonEmptyField(map.field, `${at}.field`);
-    return map.direction === undefined ? { field } : { field, direction: orderDirection(map.direction, `${at}.direction`) };
-  });
-}
-
-function positiveInt(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) fail('expected a positive integer', path);
-  return value;
-}
-
-function migrationPath(value: unknown, path: string): string {
-  const field = nonEmptyField(value, path);
-  if (field.split('.').some(segment => segment.trim() === '')) fail('field path contains an empty segment', path);
-  return field;
-}
-
-function parseMigrationOp(value: unknown, path: string): MigrationOp {
-  const map = asMap(value, path);
-  switch (map.op) {
-    case 'rename':
-    case 'copy':
-      assertKeys(map, ['op', 'from', 'to'], path);
-      return {
-        op: map.op,
-        from: migrationPath(map.from, `${path}.from`),
-        to: migrationPath(map.to, `${path}.to`),
-      };
-    case 'default':
-      assertKeys(map, ['op', 'field', 'value'], path);
-      checkLiteralValue(map.value, `${path}.value`, 'migration default');
-      return { op: map.op, field: migrationPath(map.field, `${path}.field`), value: map.value };
-    case 'coerce':
-      assertKeys(map, ['op', 'field', 'to'], path);
-      if (!isOneOf(COERCE_TARGETS, map.to)) fail('expected a number, int, string, boolean or date target', `${path}.to`);
-      return { op: map.op, field: migrationPath(map.field, `${path}.field`), to: map.to };
-    case 'drop':
-      assertKeys(map, ['op', 'field'], path);
-      return { op: map.op, field: migrationPath(map.field, `${path}.field`) };
-    default: return fail('expected a rename, copy, default, coerce or drop operation', `${path}.op`);
-  }
-}
-
-function parseMigrations(value: unknown, path: string, schemaVersion: number | undefined): MigrationStep[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) fail('expected a list of migration steps', path);
-  let previousVersion = 0;
-  return value.map((entry, index) => {
-    const at = `${path}.${index}`;
-    const map = asMap(entry, at);
-    assertKeys(map, ['toVersion', 'ops'], at);
-    const toVersion = positiveInt(map.toVersion, `${at}.toVersion`);
-    if (toVersion <= previousVersion) fail('migration versions must be strictly ascending', `${at}.toVersion`);
-    if (schemaVersion !== undefined && toVersion > schemaVersion) {
-      fail('migration version must not exceed schemaVersion', `${at}.toVersion`);
+  if (Object.hasOwn(value, 'timestamps') && isMap(value.timestamps)) {
+    const tsEntries = Object.entries(value.timestamps);
+    if (tsEntries.length > 0 && tsEntries.every(([k, v]) => TIMESTAMP_KEYS.includes(k) && !isMap(v))) {
+      return true;
     }
-    previousVersion = toVersion;
-    if (!Array.isArray(map.ops)) fail('expected a list of migration operations', `${at}.ops`);
-    return { toVersion, ops: map.ops.map((op, i) => parseMigrationOp(op, `${at}.ops.${i}`)) };
-  });
-}
-
-function metadataField(value: unknown, path: string, topLevel = false): string | undefined {
-  if (value === undefined) return undefined;
-  if (topLevel) {
-    if (!isSafeTopLevelFieldName(value)) fail('expected a non-empty field name without dots or reserved names', path);
-  } else if (!isSafeFieldName(value)) {
-    fail('expected a non-empty field name without reserved names', path);
   }
-  return value;
-}
-
-function parseSoftDelete(value: unknown, path: string): ModelSpec['softDelete'] {
-  if (value === undefined || typeof value === 'boolean') return value;
-  const map = asMap(value, path);
-  assertKeys(map, ['enabled', 'field'], path);
-  return compact({
-    enabled: optional<boolean>(map, 'enabled', 'boolean', path),
-    field: metadataField(map.field, `${path}.field`, true),
-  });
-}
-
-function parseScopes(value: unknown, path: string): Record<string, YamlScopeSpec> | undefined {
-  if (value === undefined) return undefined;
-  return Object.fromEntries(Object.entries(asMap(value, path)).map(([name, scope]) => {
-    const at = `${path}.${name}`;
-    const map = asMap(scope, at);
-    assertKeys(map, SCOPE_KEYS, at);
-    const select = stringList(map.select, `${at}.select`);
-    if (select?.length === 0) fail('expected a non-empty list of fields', `${at}.select`);
-    select?.forEach((field, i) => nonEmptyField(field, `${at}.select.${i}`));
-    return [name, compact<YamlScopeSpec>({
-      where: map.where === undefined ? undefined : parseScopeWhere(map.where, `${at}.where`),
-      orderBy: map.orderBy === undefined ? undefined : parseScopeOrderBy(map.orderBy, `${at}.orderBy`),
-      select,
-      limit: map.limit === undefined ? undefined : positiveInt(map.limit, `${at}.limit`),
-      limitToLast: map.limitToLast === undefined ? undefined : positiveInt(map.limitToLast, `${at}.limitToLast`),
-    })];
-  }));
-}
-
-function parseUnknownUpdatePath(value: unknown, validateOnUpdate: unknown, path: string): ModelSpec['unknownUpdatePath'] {
-  if (value === undefined) return undefined;
-  if (!isOneOf(UNKNOWN_UPDATE_PATHS, value)) return fail('expected "allow", "strip" or "error"', path);
-  if (validateOnUpdate === 'strict' && value !== 'error') {
-    fail(`conflicts with validateOnUpdate: strict, which implies "error"; remove it or use "error"`, path);
-  }
-  return value;
-}
-
-function parseRules(value: unknown, path: string): ModelRulesSpec | undefined {
-  if (value === undefined) return undefined;
-  const map = asMap(value, path);
-  assertKeys(map, RULE_OPERATIONS, path);
-  return Object.fromEntries(Object.entries(map).map(([operation, expression]) => {
-    if (typeof expression !== 'string' || expression.trim() === '') {
-      fail('expected a non-empty Rules expression string', `${path}.${operation}`);
+  if (Object.hasOwn(value, 'softDelete') && isMap(value.softDelete)) {
+    const sdEntries = Object.entries(value.softDelete);
+    if (sdEntries.length > 0 && sdEntries.every(([k, v]) => SOFT_DELETE_KEYS.includes(k) && !isMap(v))) {
+      return true;
     }
-    return [operation, expression.trim()];
-  }));
-}
-
-function parseModel(key: string, value: unknown, path: string, resolve: Resolve): ModelSpec {
-  const map = asMap(value, path);
-  assertKeys(map, MODEL_KEYS, path);
-  const archive = map.archiveCollectionName ?? map.archive;
-  const parentalIdField = map.parentalIdField === false
-    ? false
-    : metadataField(map.parentalIdField, `${path}.parentalIdField`);
-
-  const fields = map.fields === undefined ? {} : parseFields(map.fields, `${path}.fields`, resolve);
-  // The pipeline strips `id` before validating writes, so a declared one would break `create`.
-  if (map.injectId !== false && Object.hasOwn(fields, 'id')) {
-    fail('"id" is injected automatically; remove it or set injectId: false', `${path}.fields.id`);
   }
-
-  const timestamps = parseTimestamps(map.timestamps, `${path}.timestamps`);
-  const schemaVersion = map.schemaVersion === undefined ? undefined : positiveInt(map.schemaVersion, `${path}.schemaVersion`);
-  const declaredImmutable = stringList(map.immutableFields, `${path}.immutableFields`);
-  const flaggedImmutable = flaggedPaths(fields, 'immutable');
-  const timestampsEnabled = timestamps === undefined
-    ? true
-    : typeof timestamps === 'boolean'
-      ? timestamps
-      : timestamps.enabled !== false;
-  const createdAtField = typeof timestamps === 'object' ? (timestamps.createdAtField ?? 'createdAt') : 'createdAt';
-  const flaggedCreateOnly = flaggedPaths(fields, 'createOnly');
-  const immutableBase = declaredImmutable === undefined && (flaggedImmutable.length > 0 || flaggedCreateOnly.length > 0) && timestampsEnabled
-    ? [createdAtField]
-    : declaredImmutable;
-
-  return compact<ModelSpec>({
-    name: collectionId(map.name ?? key, `${path}.name`),
-    fields,
-    archiveCollectionName: archive === undefined ? undefined : collectionId(archive, `${path}.archive`),
-    injectId: optional(map, 'injectId', 'boolean', path),
-    immutableFields: mergePaths(immutableBase, [...flaggedImmutable, ...flaggedCreateOnly]),
-    ignoreAttributesAtUpdate: mergePaths(
-      stringList(map.ignoreAttributesAtUpdate, `${path}.ignoreAttributesAtUpdate`),
-      flaggedPaths(fields, 'ignoreOnUpdate'),
-    ),
-    parentalIdField,
-    validateOnGet: optional(map, 'validateOnGet', 'boolean', path),
-    validateOnWrite: optional(map, 'validateOnWrite', 'boolean', path),
-    validateOnUpdate: parseValidateOnUpdate(map.validateOnUpdate, `${path}.validateOnUpdate`),
-    unknownUpdatePath: parseUnknownUpdatePath(map.unknownUpdatePath, map.validateOnUpdate, `${path}.unknownUpdatePath`),
-    scopes: parseScopes(map.scopes, `${path}.scopes`),
-    timestamps,
-    schemaVersion,
-    versionField: metadataField(map.versionField, `${path}.versionField`, true),
-    migrations: parseMigrations(map.migrations, `${path}.migrations`, schemaVersion),
-    softDelete: parseSoftDelete(map.softDelete, `${path}.softDelete`),
-    subcollections: map.subcollections === undefined
-      ? undefined
-      : parseModels(map.subcollections, `${path}.subcollections`, resolve),
-    indexes: parseIndexes(map.indexes, `${path}.indexes`),
-    rules: parseRules(map.rules, `${path}.rules`),
-  });
+  if (Object.hasOwn(value, 'subcollections') && isMap(value.subcollections)) {
+    const subEntries = Object.entries(value.subcollections);
+    if (subEntries.length > 0 && subEntries.every(([k, v]) =>
+      !MODEL_KEYS.includes(k) && isMap(v) && Object.keys(v).every(mk => MODEL_KEYS.includes(mk)),
+    )) {
+      return true;
+    }
+  }
+  if (Object.hasOwn(value, 'rules') && isMap(value.rules)) {
+    const ruleEntries = Object.entries(value.rules);
+    if (ruleEntries.length > 0 && ruleEntries.every(([k, v]) => isOneOf(RULE_OPERATIONS, k) && typeof v === 'string')) {
+      return true;
+    }
+  }
+  if (Object.hasOwn(value, 'scopes') && isMap(value.scopes)) {
+    const scopeEntries = Object.entries(value.scopes);
+    if (
+      scopeEntries.length > 0 &&
+      scopeEntries.every(([k, v]) =>
+        !MODEL_KEYS.includes(k) && isMap(v) && Object.keys(v).every(sk => SCOPE_KEYS.includes(sk)),
+      ) &&
+      scopeEntries.some(([, v]) => Object.keys(v as YamlMap).length > 0)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
-function parseModels(value: unknown, path: string, resolve: Resolve): Record<string, ModelSpec> {
-  return Object.fromEntries(
-    Object.entries(asMap(value, path || '<root>')).map(([key, model]) => [
-      key,
-      parseModel(key, model, path ? `${path}.${key}` : key, resolve),
-    ]),
-  );
-}
+const WRAPPER_KEYS = ['schema', 'packageName', 'types', 'models', 'seeds'];
 
-/** Accepts either a bare model map or `{ schema?, packageName?, types?, models }`. */
+/** Accepts either a bare model map or `{ schema?, packageName?, types?, models, seeds? }`. */
 export function parseModelsYaml(yamlText: string): ModelsConfig {
   let document: unknown;
   try {
-    document = parse(yamlText);
+    document = parse(yamlText, { maxAliasCount: 50, uniqueKeys: true });
   } catch (error) {
     throw new YamlModelError(`invalid YAML: ${(error as Error).message}`);
   }
+  return parseModelsObject(document);
+}
+
+/**
+ * Parses an already-loaded YAML document. `forceWrapped` treats the root as a
+ * `{ schema?, packageName?, types?, models, seeds? }` envelope (used by the multi-file loader).
+ */
+function resolveRefTarget(target: string, models: Readonly<Record<string, ModelSpec>>): boolean {
+  let level: Readonly<Record<string, ModelSpec>> | undefined = models;
+  for (const segment of target.split('.')) {
+    if (level === undefined) return false;
+    const found: ModelSpec | undefined = Object.hasOwn(level, segment)
+      ? level[segment]
+      : Object.values(level).find(model => model.name === segment);
+    if (found === undefined) return false;
+    level = found.subcollections;
+  }
+  return true;
+}
+
+function checkRefs(spec: FieldSpec, path: string, models: Readonly<Record<string, ModelSpec>>): void {
+  switch (spec.kind) {
+    case 'ref':
+      if (!resolveRefTarget(spec.target, models)) fail(`unknown ref target "${spec.target}"`, path);
+      break;
+    case 'array':
+      checkRefs(spec.item, `${path}[]`, models);
+      break;
+    case 'record':
+      checkRefs(spec.value, `${path}.*`, models);
+      break;
+    case 'object':
+      for (const [k, child] of Object.entries(spec.fields)) checkRefs(child, `${path}.${k}`, models);
+      break;
+    case 'union':
+      for (const [v, variant] of Object.entries(spec.variants)) {
+        for (const [k, child] of Object.entries(variant)) checkRefs(child, `${path}.${v}.${k}`, models);
+      }
+      break;
+    default:
+  }
+}
+
+function validateRefTargets(models: Readonly<Record<string, ModelSpec>>, prefix: string): void {
+  const walk = (level: Readonly<Record<string, ModelSpec>>, base: string): void => {
+    for (const [key, model] of Object.entries(level)) {
+      for (const [f, spec] of Object.entries(model.fields)) checkRefs(spec, `${base}${key}.fields.${f}`, models);
+      if (model.subcollections) walk(model.subcollections, `${base}${key}.subcollections.`);
+    }
+  };
+  walk(models, prefix);
+}
+
+export function parseModelsObject(document: unknown, forceWrapped = false): ModelsConfig {
   const root = asMap(document, '<root>');
-  const wrapped = Object.hasOwn(root, 'models') &&
-    Object.keys(root).every(key => ['schema', 'packageName', 'types', 'models'].includes(key));
+  if (!forceWrapped && Object.hasOwn(root, 'include')) {
+    const include = root.include;
+    if (typeof include === 'string' || (Array.isArray(include) && include.every(item => typeof item === 'string'))) {
+      fail('"include" needs file context; use loadModelsFromFile for YAML files with `include`', 'include');
+    }
+  }
+  const hasWrapperMeta = ['schema', 'packageName', 'types', 'seeds'].some(key => Object.hasOwn(root, key));
+  const wrapped = forceWrapped || (Object.hasOwn(root, 'models') &&
+    Object.keys(root).every(key => WRAPPER_KEYS.includes(key)) &&
+    (hasWrapperMeta || !isBareModelsCollection(root.models)));
   const { schema, packageName, types } = wrapped ? root : ({} as YamlMap);
   if (schema !== undefined && schema !== 'zod' && schema !== 'valibot') fail('expected "zod" or "valibot"', 'schema');
   if (packageName !== undefined && typeof packageName !== 'string') fail('expected a string', 'packageName');
 
-  const resolve = parseTypes(types);
-  const models = wrapped ? parseModels(root.models, 'models', resolve) : parseModels(root, '', resolve);
+  const sizeCache = new WeakMap<FieldSpec, number>();
+  const resolve = parseTypes(types, sizeCache);
+  const modelBudget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES };
+  const models = wrapped
+    ? parseModels(root.models, 'models', resolve, false, new Set([root]), 0, modelBudget, sizeCache)
+    : parseModels(root, '', resolve, false, new Set(), 0, modelBudget, sizeCache);
   if (Object.keys(models).length === 0) fail('define at least one model', wrapped ? 'models' : '<root>');
-  return compact<ModelsConfig>({ schema, packageName, models });
+  validateRefTargets(models, wrapped ? 'models.' : '');
+  let seeds: Record<string, readonly SeedEntry[]> | undefined;
+  if (wrapped && root.seeds !== undefined) {
+    const seedMap = asMap(root.seeds, 'seeds');
+    seeds = {};
+    for (const [key, entries] of Object.entries(seedMap)) {
+      if (!Object.hasOwn(models, key)) fail(`unknown model "${key}"`, `seeds.${key}`);
+      seeds[key] = parseSeedEntries(entries, `seeds.${key}`);
+    }
+  }
+  return compact<ModelsConfig>({ schema, packageName, models, seeds });
 }

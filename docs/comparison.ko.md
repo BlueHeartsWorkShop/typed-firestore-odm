@@ -28,6 +28,7 @@
 | Top-down 선언형 스키마, 쿼리, 배치/트랜잭션 편의성 | **매우 적합** | `defineSchema`로 중첩 계층을 한 번에 선언하고, `doc.sub.*`로 하위 컬렉션을 탐색하며, `db.groups.*`가 중첩 컬렉션 그룹을 재귀 수집합니다. `find`/`findOne`/`query(spec)`와 `scopes`가 기존 체이닝 쿼리 빌더를 보완합니다. |
 | TypeScript와 Firestore 인덱스를 생성하는 선언적 모델 카탈로그 | **매우 적합** | `typed-firestore-odm init` / `generate`가 YAML(`types:`, `union`, 문자열 제약, 인라인 `immutable`/`ignoreOnUpdate`, `indexes`)을 일반 `defineModel` 코드와 `firestore.indexes.json`(`--indexes`)으로 변환합니다. `--watch`는 로컬 편집을 지원하고 `--check`는 CI에서 최신 상태를 강제합니다. [YAML 코드 생성](./yaml-codegen.ko.md)을 참고하세요. |
 | 모델과 쿼리를 위한 빠른 네트워크 없는 단위 테스트 | **매우 적합** | `createMemoryAdapter()`는 에뮬레이터 없이 프로세스 안에서 모델을 실행합니다. 쿼리 의미가 근사된 test double이므로 실제 SDK 동작은 에뮬레이터 테스트로 검증하세요. |
+| Zero-codegen 런타임 YAML 로딩 | **매우 적합** | `@blueheartsworkshop/typed-firestore-odm/yaml`을 임포트하여 codegen 단계 없이 런타임에 모델·컬렉션·seeds·hooks·transforms를 로드합니다. `yaml` 패키지는 코드젠 엔트리포인트에 번들되며 각 필드를 네이티브 Standard Schema v1 검증기로 컴파일합니다. |
 | 실시간 `onSnapshot` 리스너 | **Raw Web/Admin SDK와 함께 사용** | `typed-firestore-odm`은 리스너나 스냅샷 API를 제공하지 않습니다. 같은 `Firestore` 인스턴스에서 Raw `onSnapshot` 호출을 유지하고 타입 지정 쓰기/쿼리에 ODM을 사용하세요. 둘은 같은 문서에서 공존할 수 있습니다. |
 | 오프라인 IndexedDB 영속성 및 오프라인 우선 클라이언트 쓰기 | **Raw Web SDK와 함께 사용** | ODM은 오프라인 캐시 제어를 제공하지 않으며 Web `create()`는 서버 연결이 필요한 트랜잭션에서 실행됩니다. 오프라인 영속성, 로컬 캐시 동작, 리스너 기반 UI는 Web SDK의 책임으로 남습니다. |
 | 클래스, 데코레이터, class-validator 기반의 Admin 전용 앱 | **Fireorm 고려** | Fireorm의 클래스/데코레이터 모델이 기존 클래스 기반 도메인 계층에 더 잘 맞을 수 있습니다. 데코레이터보다 스키마 우선 Standard Schema 모델과 컨버터 파이프라인이 중요할 때 이 ODM을 선택하세요. |

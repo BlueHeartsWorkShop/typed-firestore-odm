@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+### 추가
+
+- 코어 엔트리포인트의 제로 의존성(`yaml`, `zod`, `firebase-admin`, `firebase` 미포함)을 유지하면서 YAML 모델을 런타임에서 직접 로드하는 `@blueheartsworkshop/typed-firestore-odm/yaml` 서브패스(`defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `compileFieldSchema`, `compileModelSchemas`)를 추가했습니다.
+- YAML 모델링 문법을 확장했습니다: 정의된 모델 대상 실존 검증이 포함된 `ref(target)` 관계, 매개변수 스코프(`$param`), 이름 기반 `hooks`/`transforms` 레지스트리, 선언형 `seeds`, 다중 파일 `include`·디렉토리 로딩·`odm.config.yaml`(`loadModels`, `loadModelsFromFile`, `loadModelsFromDir`, `loadOdmConfig`).
+- CLI(`typed-firestore-odm`)를 확장했습니다: `init --config`, `generate [input]`, `validate`, `seed --dry-run/--mode`.
+
+### 수정
+
+- YAML shorthand 및 Firestore Security Rules 정규식 처리를 ReDoS로부터 강화했습니다(`shorthand.ts`, `rules.ts`).
+- 부분 업데이트(touched-path) 검증에서 Zod v4 `int` / `int32` / `uint32` 포맷을 지원하도록 수정했습니다(`touched-validation.ts`).
+- 컨버터 파이프라인의 intersection 필드 제거 시 `versionOverride` 전달 및 union/discriminatedUnion 멤버 해석을 보완하고, `toFirestoreRestore`의 `Timestamp`↔`Date` 호환성을 수정했습니다(`pipeline.ts`).
+- VitePress YAML 플레이그라운드가 Node 내장 모듈 없이 브라우저 호환 모듈만 가져오도록 수정해 `pnpm docs:build`가 정상 번들링되도록 했습니다.
+
+### 변경
+
+- 영문·한국어 문서 전체(`README`, `docs/yaml-codegen`, `docs/api`, `docs/architecture`, `docs/recipes`, `docs/testing`, `docs/comparison`, `docs/playground`, VitePress 홈·설정, `llms.txt`)를 `0.5.0` 기준으로 업데이트했습니다.
+
 ## [0.4.2] - 2026-12-28
 
 ### 수정

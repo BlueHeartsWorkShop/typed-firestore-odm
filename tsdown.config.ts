@@ -29,7 +29,33 @@ export default [
     dts: true,
     clean: false,
     sourcemap: true,
-    deps: { alwaysBundle: ['yaml'] },
+    deps: {
+      alwaysBundle: ['yaml'],
+      neverBundle: [
+        'firebase-admin',
+        'firebase-admin/firestore',
+        'firebase',
+        'firebase/firestore',
+        'zod',
+      ],
+    },
+  }),
+  defineConfig({
+    entry: { 'yaml/index': 'src/yaml/index.ts' },
+    format: ['esm', 'cjs'],
+    dts: true,
+    clean: false,
+    sourcemap: true,
+    deps: {
+      alwaysBundle: ['yaml'],
+      neverBundle: [
+        'firebase-admin',
+        'firebase-admin/firestore',
+        'firebase',
+        'firebase/firestore',
+        'zod',
+      ],
+    },
   }),
   defineConfig({
     entry: { cli: 'src/cli/index.ts' },
@@ -37,6 +63,15 @@ export default [
     dts: false,
     clean: false,
     banner: { js: '#!/usr/bin/env node' },
-    deps: { alwaysBundle: ['yaml'] },
+    deps: {
+      alwaysBundle: ['yaml'],
+      neverBundle: [
+        'firebase-admin',
+        'firebase-admin/firestore',
+        'firebase',
+        'firebase/firestore',
+        'zod',
+      ],
+    },
   }),
 ];

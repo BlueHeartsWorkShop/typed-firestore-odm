@@ -220,6 +220,64 @@ await db.transaction(async tx => {
 
 `transforms` convert a single field in each direction; `hooks` work on the whole document for one lifecycle step.
 
+## 10. YAML-First runtime loading & seeding
+
+Load and seed Firestore data directly from YAML without a codegen step, using the `@blueheartsworkshop/typed-firestore-odm/yaml` subpath.
+
+```yaml
+# models.yaml
+schema: zod
+models:
+  users:
+    fields:
+      email: string(email)
+      displayName: string
+  posts:
+    fields:
+      title: string
+      likes: int = 0
+    parent: users
+```
+
+```ts
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+import {
+  defineDatabaseFromYaml,
+  loadDatabaseFromFile,
+  seedDatabase,
+  buildModelsFromYaml,
+} from '@blueheartsworkshop/typed-firestore-odm/yaml';
+
+const adapter = createMemoryAdapter();
+
+// From YAML text
+const db = defineDatabaseFromYaml(yamlText, adapter);
+
+// From a file (supports `include` and `odm.config.yaml`)
+const db2 = loadDatabaseFromFile('./models.yaml', adapter);
+
+// Build model map without binding an adapter
+const models = buildModelsFromYaml(yamlText);
+
+// Seed data — idempotent upsert (default mode: 'set')
+await seedDatabase(yamlText, adapter, { mode: 'set' });
+
+// Seed with 'create' mode — fail if a document already exists
+// await seedDatabase(yamlText, adapter, { mode: 'create' });
+```
+
+**CLI equivalents:**
+
+```sh
+# Dry-run: list what would be seeded without writing
+pnpm exec typed-firestore-odm seed --dry-run
+
+# Validate the YAML without writing files
+pnpm exec typed-firestore-odm validate models.yaml
+```
+
+Recipe 1 (YAML Codegen, write filters, and CI) now also briefly notes `typed-firestore-odm validate` and `typed-firestore-odm seed --dry-run` as CI-friendly YAML workflow commands.
+
 ```ts
 const Product = defineModel({
   name: 'products',

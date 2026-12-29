@@ -145,7 +145,7 @@ describe.each(['Zod v4', 'Valibot'] as const)('ODM lifecycle with %s', vendor =>
     expect(await doc.getOrThrow()).toMatchObject({ tags: ['keep', 'new'] });
     await doc.delete();
     expect(await doc.exists()).toBe(false);
-    await expect(doc.update({ score: 1 })).rejects.toThrow('Document does not exist: users/ada');
+    await expect(doc.update({ score: 1 })).rejects.toThrow('Document not found: users/ada');
     expect(await collection.getAll()).toEqual([]);
   });
 
@@ -325,7 +325,7 @@ describe.each(['Zod v4', 'Valibot'] as const)('ODM lifecycle with %s', vendor =>
     batch.create(collection.doc('grace'), userInput);
     batch.delete(existing);
     batch.update(collection.doc('missing'), { score: 10 });
-    await expect(batch.commit()).rejects.toThrow('Document does not exist: users/missing');
+    await expect(batch.commit()).rejects.toThrow('Document not found: users/missing');
     expect(adapter.dump()).toEqual(before);
   });
 });

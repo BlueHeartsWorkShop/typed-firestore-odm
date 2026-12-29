@@ -1,11 +1,13 @@
-export { parseModelsYaml } from './parser';
+export { parseModelsYaml, parseModelsObject } from './parser';
+export { loadModels, loadModelsFromFile, loadModelsFromDir, loadOdmConfig } from './loader';
+export type { LoadedModels, OdmConfig } from './loader';
 export {
   generateTypeScript,
   generateFromYaml,
   generateFirestoreIndexes,
   generateIndexesFromYaml,
 } from './generator';
-export { generateFirestoreRules, generateRulesFromYaml } from './rules';
+export { generateFirestoreRules, generateRulesFromYaml, validateRuleExpr } from './rules';
 export type { GenerateRulesOptions } from './rules';
 export { generateFixtures, generateFixturesFromYaml } from './fixtures';
 export type { GenerateFixturesOptions } from './fixtures';
@@ -18,6 +20,11 @@ export type {
   ModelSpec,
   ModelRulesSpec,
   YamlScopeSpec,
+  ModelHookName,
+  ModelHooksSpec,
+  ModelTransformStage,
+  ModelTransformsSpec,
+  SeedEntry,
   ModelsConfig,
   GenerateOptions,
   IndexQueryScope,

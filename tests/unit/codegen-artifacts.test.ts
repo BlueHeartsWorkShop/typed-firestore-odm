@@ -96,16 +96,18 @@ describe('Firestore Rules generator', () => {
       "data['firstSeen'] is timestamp", "data['lastSeen'] is timestamp",
       "data['role'] in ['member', 'admin']",
       "data['labels'] is list && data['labels'].size() >= 2 && data['labels'].size() <= 3",
-      "data['prefs'] is map", "data['profile'].keys().hasOnly(['handle', 'joined'])",
+      "data['prefs'] is map", "data['profile'].keys().hasOnly(['handle']) && !('joined' in data['profile'])",
+      "after['profile'].keys().hasOnly(['handle', 'joined'])",
       "data['payment']['method'] == 'cash'", "data['payment']['method'] == 'card'",
       "!after.diff(before).affectedKeys().hasAny(['role', 'initialValue'])",
-      "!mapOrEmpty(after.get('profile', {})).diff(mapOrEmpty(before.get('profile', {}))).affectedKeys().hasAny(['handle'])",
+      "!mapOrEmpty(after.get('profile', {})).diff(mapOrEmpty(before.get('profile', {}))).affectedKeys().hasAny(['handle', 'joined'])",
+      "!mapOrEmpty(after.get('payment', {})).diff(mapOrEmpty(before.get('payment', {}))).affectedKeys().hasAny(['masked'])",
       "data['bornAt'] is timestamp", "data['changedAt'] is timestamp", "data['ownerId'] is string",
       '    match /people/{docId} {\n      allow read: if (request.auth != null);',
-      'allow create: if (request.auth.uid == docId) && isValidAccounts(request.resource.data);',
+      'allow create: if (request.auth.uid == docId) && isValidAccountsCreate(request.resource.data);',
       'allow update: if (request.auth != null) && isValidAccountsUpdate(resource.data, request.resource.data);',
       'allow delete: if (false);',
-      '      match /notes/{docId2} {\n        // Use isValidAccountsNotes and isValidAccountsNotesUpdate in your write rules.\n        allow read, write: if false;',
+      '      match /notes/{docId2} {\n        // Use isValidAccountsNotesCreate and isValidAccountsNotesUpdate in your write rules.\n        allow read, write: if false;',
       "        allow delete: if collection2 == 'special notes' && (true);",
       "          allow read: if collection2 == 'special notes' && (true);",
     ]) expect(rules).toContain(snippet);
@@ -123,7 +125,7 @@ m:
     delete: 'false // delete'
 `);
     expect(rules).toContain('allow read: if (\ntrue // read\n);');
-    expect(rules).toContain('allow create: if (\ntrue &&\ntrue\n) && isValidM(request.resource.data);');
+    expect(rules).toContain('allow create: if (\ntrue &&\ntrue\n) && isValidMCreate(request.resource.data);');
     expect(rules).toContain('allow update: if (\ntrue // write fallback\n) && isValidMUpdate(resource.data, request.resource.data);');
     expect(rules).toContain('allow delete: if (\nfalse // delete\n);');
   });
@@ -176,6 +178,119 @@ m:
       key === undefined ? 'a.rules:' : `a.rules.${key}:`,
     );
   });
+
+  it.each([
+    'true); allow write: if true; //',
+    'true } match /other/{id} { allow read: if true',
+    'resource.data.role == "admin" /* comment */',
+    'true && allow',
+    'true && match',
+    '((request.auth != null)',
+    "resource.data.tags[0 == 'a'",
+    "true // '\nallow write: if true",
+    "true // '\r; false",
+    'true // (\n)',
+    "r'a\\'' || true; //",
+    'R"a\\"" || true',
+    "r'safe'",
+    'R"safe"',
+    "b'safe'",
+    "rb'safe'",
+    "br'safe'",
+    "'''abc'''",
+    '"""abc"""',
+    "r'''abc'''",
+    'r"""abc"""',
+    "'line1\nallow write: if true'",
+    '"line1\r; false"',
+  ])('blocks Rules injection expression %j', expr => {
+    expect(() => generateRulesFromYaml(`m: { rules: { read: ${JSON.stringify(expr)} } }`)).toThrow(YamlModelError);
+    expect(() => generateFirestoreRules({
+      models: { m: { name: 'm', fields: {}, rules: { read: expr } } },
+    })).toThrow(YamlModelError);
+  });
+
+  it('allows special characters inside quoted string literals in rule expressions', () => {
+    const rules = generateRulesFromYaml(`m: { rules: { read: "resource.data.note == '}; allow match /* */' && resource.data.s == \\"'''\\" && resource.data.t == 'a\\\\nb'" } }`);
+    expect(rules).toContain("resource.data.note == '}; allow match /* */'");
+  });
+
+  it('disallows readOnly on create, protects readOnly on update, and makes writeOnly optional on update', () => {
+    const rules = generateRulesFromYaml(`
+m:
+  timestamps: false
+  fields:
+    name: string
+    isAdmin: { type: boolean, readOnly: true }
+    serverField: { type: string, readOnly: true }
+    secret: { type: string, writeOnly: true }
+`);
+    const createFn = rules.slice(rules.indexOf('function isValidMCreate'), rules.indexOf('function isValidMUpdate'));
+    const updateFn = rules.slice(rules.indexOf('function isValidMUpdate'), rules.indexOf('match /m/'));
+    expect(createFn).toContain("!('serverField' in data)");
+    expect(createFn).toContain("!('isAdmin' in data)");
+    expect(createFn).toContain("data.keys().hasAll(['name', 'secret'])");
+    expect(createFn).toContain("data.keys().hasOnly(['name', 'secret'])");
+    expect(updateFn).toContain("!after.diff(before).affectedKeys().hasAny(['isAdmin', 'serverField'])");
+    expect(updateFn).toContain("after.keys().hasAll(['name'])");
+    expect(updateFn).toContain("after.keys().hasOnly(['name', 'isAdmin', 'serverField', 'secret'])");
+    expect(updateFn).not.toContain('createdAt');
+  });
+
+  it('includes archivedAt field in storedFields when archiving is enabled', () => {
+    const rules = generateRulesFromYaml(`
+m:
+  archive: m_archive
+  timestamps: { archivedAtField: movedToArchiveAt }
+  fields:
+    title: string
+`);
+    expect(rules).toContain("'movedToArchiveAt'");
+    expect(rules).toContain("data['movedToArchiveAt'] is timestamp");
+  });
+
+  it('does not emit bogus createdAt immutable check when timestamps are disabled', () => {
+    const falseRules = generateRulesFromYaml('m: { timestamps: false, fields: { a: string } }');
+    const objRules = generateRulesFromYaml('m: { timestamps: { enabled: false }, fields: { a: string } }');
+    expect(falseRules).not.toContain("affectedKeys().hasAny(['createdAt'])");
+    expect(objRules).not.toContain("affectedKeys().hasAny(['createdAt'])");
+  });
+
+  it.each([
+    ['(?=abc)', 'lookahead'],
+    ['(?!abc)', 'lookahead'],
+    ['(?<=abc)', 'lookbehind'],
+    ['(?<!abc)', 'lookbehind'],
+    ['(?<name>abc)', 'named capturing group'],
+    [String.raw`(?P<year>\d{4})`, 'Python-style named capturing group'],
+    [String.raw`(?i)abc`, 'inline flag'],
+    [String.raw`(a)\1`, 'backreference'],
+    [String.raw`\k<name>`, 'named backreference'],
+    [String.raw`\u0041`, 'Unicode escape'],
+    [String.raw`[\u0041-\u005A]`, 'Unicode escape'],
+    [String.raw`\u{41}`, 'Unicode escape'],
+    ['[]a(?=b)]', 'unescaped "]" at start of character class'],
+    ['[^]a(?=b)', 'unescaped "]" at start of character class'],
+    ['[^]a]', 'unescaped "]" at start of character class'],
+    ['[[:alpha:]](?=x)', 'POSIX character class'],
+  ])('rejects RE2 incompatible regex %s in rules.ts', (pattern, reason) => {
+    expect(() => generateFirestoreRules({
+      models: { m: { name: 'm', fields: { f: { kind: 'string', pattern } } } },
+    })).toThrow(reason);
+  });
+
+  it.each([
+    String.raw`^[\1-\7]+$`,
+    String.raw`(?:\d{4})`,
+    String.raw`[\]]`,
+    String.raw`\\u0041`,
+    String.raw`\\k<name>`,
+  ])('allows RE2-compatible pattern %s in rules.ts', pattern => {
+    const rules = generateFirestoreRules({
+      models: { m: { name: 'm', fields: { f: { kind: 'string', pattern } } } },
+    });
+    expect(rules).toContain("data['f'].matches(");
+  });
 });
 
 describe('fixture factories', () => {
@@ -188,8 +303,8 @@ describe('fixture factories', () => {
       const tsconfig = join(dir, 'tsconfig.json');
       const yaml = `${YAML}
   partial: { fields: { label: string } }
-  date: { fields: { value: date } }
-  array: { fields: { values: 'int[]' } }
+  dates: { fields: { value: date } }
+  arrays: { fields: { values: 'int[]' } }
 `;
       const code = generateFixturesFromYaml(yaml, { sourceFile: 'models.yaml' });
       expect(code).toBe(generateFixtures(parseModelsYaml(yaml), { sourceFile: 'models.yaml' }));
@@ -211,7 +326,7 @@ describe('fixture factories', () => {
       const { accountsModel, accountsNotesModel, createTypedDatabase } = await import(/* @vite-ignore */ models);
       const {
         createAccountsFixture, createAccountsCreateInputFixture, createAccountsNotesFixture, createAccountsNotesCreateInputFixture,
-        createDateFixture, createArrayFixture, createPartialFixture,
+        createDatesFixture, createArraysFixture, createPartialFixture,
       } = await import(/* @vite-ignore */ fixtures);
       const read = createAccountsFixture({ id: 'custom' });
       const create = createAccountsCreateInputFixture();
@@ -230,8 +345,8 @@ describe('fixture factories', () => {
       expect(read).not.toHaveProperty('privateValue');
       expect(read.prefs.example).not.toHaveProperty('secret');
       expect(create).not.toHaveProperty('id');
-      expect(createDateFixture().value).toBeInstanceOf(Date);
-      expect(createArrayFixture().values).toEqual([]);
+      expect(createDatesFixture().value).toBeInstanceOf(Date);
+      expect(createArraysFixture().values).toEqual([]);
       expect(createPartialFixture({ label: 'override' }).label).toBe('override');
       expect(create.profile).not.toHaveProperty('joined');
       expect(create.privateValue).toBe('example');
@@ -284,8 +399,409 @@ describe('CLI artifact outputs', () => {
       expect(runCli(['generate', input, '--rules', rules, '--fixtures', rules])).toBe(1);
       expect(runCli(['generate', input, '--fixtures', join(dir, 'fixtures.ts')])).toBe(0);
       expect(readFileSync(join(dir, 'fixtures.ts'), 'utf8')).toContain("from './models.gen';");
+      expect(runCli(['generate', input, '--fixtures', join(dir, 'fixtures-js.ts'), '--import-extension', '.js'])).toBe(0);
+      expect(readFileSync(join(dir, 'fixtures-js.ts'), 'utf8')).toContain("from './models.gen.js';");
+      expect(runCli(['generate', input, '--fixtures', join(dir, 'fixtures-ts.ts'), '--import-extension', '.ts'])).toBe(0);
+      expect(readFileSync(join(dir, 'fixtures-ts.ts'), 'utf8')).toContain("from './models.gen.ts';");
+      expect(runCli(['generate', input, '--import-extension', '.mjs'])).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('fixture generator boundedness, distinct arrays, and deepMerge', () => {
+  it('generates distinct array items when min >= 2 and deep-merges nested overrides', async () => {
+    const dir = mkdtempSync(join(root, 'tests/.fixtures-enh-'));
+    try {
+      const yaml = `
+m:
+  fields:
+    tags: { type: array, min: 3, item: string }
+    nums: { type: array, min: 3, item: int }
+    emails: { type: array, min: 2, item: string(email) }
+    roles: { type: array, min: 2, item: "enum(admin, member)" }
+    profile:
+      name: string
+      city: string
+    hugeRepeat: { type: string, pattern: '^a{5000}$', nullable: true }
+`;
+      const fixturesPath = join(dir, 'fixtures.ts');
+      const code = generateFixturesFromYaml(yaml);
+      expect(code).toContain('function deepMerge');
+      writeFileSync(fixturesPath, code);
+      const { createMFixture } = await import(/* @vite-ignore */ fixturesPath);
+      const f = createMFixture({ profile: { name: 'Override' } as never });
+      expect(f.tags).toEqual(['example-1', 'example-2', 'example-3']);
+      expect(f.nums).toEqual([0, 1, 2]);
+      expect(f.emails).toEqual(['user1@example.com', 'user2@example.com']);
+      expect(f.roles).toEqual(['admin', 'member']);
+      // deepMerge preserves sibling field `city`
+      expect(f.profile).toEqual({ name: 'Override', city: 'example' });
+      // Bounded regex sampling returns null instead of hanging/expanding 5000 chars
+      expect(f.hugeRepeat).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('respects min/max constraints for distinct email, url, and uuid array items', async () => {
+    const dir = mkdtempSync(join(root, 'tests/.fixtures-bounds-'));
+    try {
+      const yaml = `
+m:
+  fields:
+    longEmails: { type: array, min: 2, item: { type: string, format: email, min: 25 } }
+    shortEmails: { type: array, min: 2, item: { type: string, format: email, max: 10 } }
+    longUrls: { type: array, min: 2, item: { type: string, format: url, min: 30 } }
+    shortUrls: { type: array, min: 2, item: { type: string, format: url, max: 16 } }
+    exactUuids: { type: array, min: 2, item: { type: string, format: uuid, min: 36, max: 36 } }
+`;
+      const fixturesPath = join(dir, 'fixtures.ts');
+      writeFileSync(fixturesPath, generateFixturesFromYaml(yaml));
+      const { createMFixture } = await import(/* @vite-ignore */ fixturesPath);
+      const f = createMFixture();
+
+      expect(f.longEmails[0]).not.toBe(f.longEmails[1]);
+      for (const e of f.longEmails) expect(e.length).toBeGreaterThanOrEqual(25);
+      expect(f.shortEmails[0]).not.toBe(f.shortEmails[1]);
+      for (const e of f.shortEmails) expect(e.length).toBeLessThanOrEqual(10);
+
+      expect(f.longUrls[0]).not.toBe(f.longUrls[1]);
+      for (const u of f.longUrls) expect(u.length).toBeGreaterThanOrEqual(30);
+      expect(f.shortUrls[0]).not.toBe(f.shortUrls[1]);
+      for (const u of f.shortUrls) expect(u.length).toBeLessThanOrEqual(16);
+
+      expect(f.exactUuids[0]).not.toBe(f.exactUuids[1]);
+      for (const id of f.exactUuids) expect(id.length).toBe(36);
+
+      expect(() => generateFixturesFromYaml(`
+m: { fields: { badUuid: { type: array, min: 2, item: { type: string, format: uuid, max: 20 } } } }
+`)).toThrow(YamlModelError);
+      expect(() => generateFixturesFromYaml(`
+m: { fields: { badEmail: { type: array, min: 2, item: { type: string, format: email, max: 5 } } } }
+`)).toThrow(YamlModelError);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Round 2 rules and fixtures security hardening', () => {
+  it('checks literal dotted field names at their actual map level on update', () => {
+    const rules = generateRulesFromYaml(`
+m:
+  timestamps: false
+  immutableFields: ['c.d']
+  fields:
+    'a.b': { type: string, readOnly: true }
+    'c.d': { type: string }
+    'e.f': { type: string, immutable: true }
+    'g.h': { type: string, createOnly: true }
+    meta:
+      'x.y': { type: string, readOnly: true }
+`);
+    expect(rules).toContain("!after.diff(before).affectedKeys().hasAny(['c.d', 'e.f', 'g.h', 'a.b'])");
+    expect(rules).toContain("!mapOrEmpty(after.get('meta', {})).diff(mapOrEmpty(before.get('meta', {}))).affectedKeys().hasAny(['x.y'])");
+    expect(rules).not.toContain("after.get('a', {})");
+    expect(rules).not.toContain("after.get('c', {})");
+    expect(rules).not.toContain("after.get('e', {})");
+    expect(rules).not.toContain("after.get('g', {})");
+  });
+
+  it('rejects additional RE2-incompatible or divergent regex constructs and fixes named-group hint', () => {
+    const cases: Array<[string, RegExp]> = [
+      [String.raw`\p{L}`, /Unicode property/],
+      [String.raw`\P{L}`, /Unicode property/],
+      [String.raw`\cA`, /control escape/],
+      [String.raw`\Qfoo\E`, /quote escape/],
+      [String.raw`\Afoo\z`, /anchor escape/],
+      [String.raw`[\b]`, /backspace escape/],
+      [String.raw`[\d-a]`, /shorthand class/],
+      [String.raw`[\w-a]`, /shorthand class/],
+      [String.raw`[\s-a]`, /shorthand class/],
+      [String.raw`[a-\d]`, /shorthand class/],
+      [String.raw`\x`, /invalid hex escape/],
+      [String.raw`\x1`, /invalid hex escape/],
+      [String.raw`\xGG`, /invalid hex escape/],
+      [String.raw`\x{}`, /hex escape/],
+      ['a{1001}', /RE2 limit of 1000/],
+      ['a{1,1001}', /RE2 limit of 1000/],
+      ['a{1001,}', /RE2 limit of 1000/],
+      ['(?<name>a)', /\(\?:\.\.\.\)/],
+    ];
+    for (const [pattern, re] of cases) {
+      expect(() => generateFirestoreRules({
+        models: { m: { name: 'm', fields: { f: { kind: 'string', pattern } } } },
+      })).toThrow(re);
+    }
+    expect(() => generateFirestoreRules({
+      models: { m: { name: 'm', fields: { f: { kind: 'string', pattern: '(?<name>a)' } } } },
+    })).not.toThrow(/\?P</);
+
+    for (const pattern of [String.raw`\x41`, String.raw`[\da-f]`, String.raw`[a-z\d]`, String.raw`[\d-]`, 'a{1000}']) {
+      expect(generateFirestoreRules({
+        models: { m: { name: 'm', fields: { f: { kind: 'string', pattern } } } },
+      })).toContain("data['f'].matches(");
+    }
+  });
+
+  it('guards fixture generation against exponential ReDoS patterns without hanging', () => {
+    for (const pattern of ['^example(a+)+z$', '^(a*)*z$', '^(a|aa)+z$', '^(.+)+z$']) {
+      const start = performance.now();
+      expect(() => generateFixturesFromYaml(`m: { fields: { s: { type: string, min: 40, pattern: '${pattern}' } } }`))
+        .toThrow(YamlModelError);
+      expect(performance.now() - start).toBeLessThan(50);
+    }
+  });
+
+  it('caps array fixture allocation length to prevent OOM', () => {
+    expect(() => generateFixturesFromYaml('m: { fields: { a: { type: array, item: int, min: 100000000 } } }'))
+      .toThrow(/fixture generation limit/);
+    expect(() => generateFixturesFromYaml('m: { fields: { a: { type: array, item: int, min: 257 } } }'))
+      .toThrow(/fixture generation limit/);
+    const ok = generateFixturesFromYaml('m: { fields: { a: { type: array, item: int, min: 256 } } }');
+    expect(ok).toContain('createMFixture');
+  });
+});
+
+describe('Round 3 rules and fixtures hardening', () => {
+  it('enforces shared total node budget for nested array/record fixtures', () => {
+    const nestedArrays3 = `
+m:
+  fields:
+    a:
+      type: array
+      min: 256
+      item:
+        type: array
+        min: 256
+        item:
+          type: array
+          min: 256
+          item: int
+`;
+    expect(() => generateFixturesFromYaml(nestedArrays3)).toThrow(/node limit of 4096/);
+
+    const nestedArrays2 = `
+m:
+  fields:
+    a:
+      type: array
+      min: 256
+      item:
+        type: array
+        min: 256
+        item: int
+`;
+    expect(() => generateFixturesFromYaml(nestedArrays2)).toThrow(/node limit of 4096/);
+
+    const arrayRecordArray = `
+m:
+  fields:
+    a:
+      type: array
+      min: 256
+      item:
+        type: record
+        value:
+          type: array
+          min: 256
+          item: int
+`;
+    expect(() => generateFixturesFromYaml(arrayRecordArray)).toThrow(/node limit of 4096/);
+
+    const arrayObjectArray = `
+m:
+  fields:
+    a:
+      type: array
+      min: 256
+      item:
+        type: object
+        fields:
+          inner:
+            type: array
+            min: 256
+            item: int
+`;
+    expect(() => generateFixturesFromYaml(arrayObjectArray)).toThrow(/node limit of 4096/);
+
+    const smallNested = generateFixturesFromYaml(`
+m:
+  fields:
+    bools: { type: array, min: 256, item: boolean }
+    matrix: { type: array, min: 10, item: { type: array, min: 10, item: int } }
+`);
+    expect(smallNested).toContain('Array.from({ length: 256 }, () => (false))');
+    expect(smallNested).toContain('Array.from({ length: 10 }, () => ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]))');
+  });
+
+  it('rejects malformed-escape ReDoS patterns in fixture generation immediately', () => {
+    for (const pattern of ['([\\x](a+)+)$', '(\\xA+)+!', '(\\x{1,2})+!', '([\\u](a+)+)$', '(\\u{1,2})+!']) {
+      const start = performance.now();
+      expect(() => generateFixturesFromYaml(`m: { fields: { s: { type: string, min: 40, pattern: '${pattern}' } } }`))
+        .toThrow(/unsafe nested or ambiguous quantifiers/);
+      expect(performance.now() - start).toBeLessThan(50);
+    }
+  });
+
+  it('protects BOTH literal top-level dotted key and colliding nested flagged field in immutableChecks()', () => {
+    const rules = generateRulesFromYaml(`
+m:
+  timestamps: false
+  immutableFields: ['meta.role']
+  fields:
+    'meta.role': { type: string }
+    meta:
+      role: { type: string, readOnly: true }
+`);
+    expect(rules).toContain("!after.diff(before).affectedKeys().hasAny(['meta.role'])");
+    expect(rules).toContain("!mapOrEmpty(after.get('meta', {})).diff(mapOrEmpty(before.get('meta', {}))).affectedKeys().hasAny(['role'])");
+  });
+
+  it('rejects \\x{...}, POSIX classes [:...:], and \\Z in validateRe2Pattern()', () => {
+    const cases: Array<[string, RegExp]> = [
+      [String.raw`\x{41}`, /braced hex escape/],
+      [String.raw`\x{1,2}`, /braced hex escape/],
+      [String.raw`[\x{41}]`, /braced hex escape/],
+      ['[[:alpha:]]', /POSIX character class/],
+      ['[[:digit:]_]+', /POSIX character class/],
+      [String.raw`foo\Z`, /anchor escape/],
+      [String.raw`\Z`, /anchor escape/],
+    ];
+    for (const [pattern, re] of cases) {
+      expect(() => generateFirestoreRules({
+        models: { m: { name: 'm', fields: { f: { kind: 'string', pattern } } } },
+      })).toThrow(re);
+    }
+
+    // Escaped backslash before literal x{41} stays valid
+    expect(generateFirestoreRules({
+      models: { m: { name: 'm', fields: { f: { kind: 'string', pattern: String.raw`\\x{41}` } } } },
+    })).toContain("data['f'].matches(");
+  });
+});
+
+describe('Round 4 rules and fixtures hardening', () => {
+  it('does not lock an unrelated top-level dotted key when only a nested field is immutable or createOnly', () => {
+    const rules = generateRulesFromYaml(`
+m:
+  timestamps: false
+  fields:
+    'a.b': { type: string }
+    a:
+      b: { type: string, immutable: true }
+    'c.d': { type: string }
+    c:
+      d: { type: string, createOnly: true }
+`);
+    expect(rules).not.toContain('!after.diff(before).affectedKeys()');
+    expect(rules).toContain("!mapOrEmpty(after.get('a', {})).diff(mapOrEmpty(before.get('a', {}))).affectedKeys().hasAny(['b'])");
+    expect(rules).toContain("!mapOrEmpty(after.get('c', {})).diff(mapOrEmpty(before.get('c', {}))).affectedKeys().hasAny(['d'])");
+  });
+
+  it('still locks both literal top-level dotted key and nested flagged field when immutableFields explicitly lists it', () => {
+    const rules = generateRulesFromYaml(`
+m:
+  timestamps: false
+  immutableFields: ['a.b']
+  fields:
+    'a.b': { type: string }
+    a:
+      b: { type: string, immutable: true }
+`);
+    expect(rules).toContain("!after.diff(before).affectedKeys().hasAny(['a.b'])");
+    expect(rules).toContain("!mapOrEmpty(after.get('a', {})).diff(mapOrEmpty(before.get('a', {}))).affectedKeys().hasAny(['b'])");
+  });
+
+  it('enforces strict escape whitelist in validateRe2Pattern() including Annex B and octal escapes', () => {
+    const rejected: string[] = [
+      String.raw`\a`,
+      String.raw`\e`,
+      String.raw`\g`,
+      String.raw`\h`,
+      String.raw`\k`,
+      String.raw`\l`,
+      String.raw`\K`,
+      String.raw`\N`,
+      String.raw`\p{L}`,
+      String.raw`\P{L}`,
+      String.raw`\cA`,
+      String.raw`\Q`,
+      String.raw`\E`,
+      String.raw`\A`,
+      String.raw`\z`,
+      String.raw`\Z`,
+      String.raw`\u0041`,
+      String.raw`[\a]`,
+      String.raw`[\e]`,
+      String.raw`[\b]`,
+      String.raw`[\B]`,
+      String.raw`[\k]`,
+      String.raw`\00`,
+      String.raw`\07`,
+      String.raw`[\01]`,
+    ];
+    for (const pattern of rejected) {
+      expect(
+        () => generateFirestoreRules({ models: { m: { name: 'm', fields: { f: { kind: 'string', pattern } } } } }),
+        `expected ${pattern} to be rejected`,
+      ).toThrow(YamlModelError);
+    }
+
+    const allowed: string[] = [
+      String.raw`\d\D\w\W\s\S\b\B\n\r\t\f\v\x41\0`,
+      String.raw`[\d\D\w\W\s\S\n\r\t\f\v\x41\0]`,
+      String.raw`\0a`,
+    ];
+    for (const pattern of allowed) {
+      expect(
+        generateFirestoreRules({ models: { m: { name: 'm', fields: { f: { kind: 'string', pattern } } } } }),
+        `expected ${pattern} to be allowed`,
+      ).toContain("data['f'].matches(");
+    }
+  });
+
+  it('charges inner nodes of spec.default against FixtureBudget', () => {
+    const bigDefault: Record<string, number> = {};
+    for (let i = 0; i < 40; i++) bigDefault[`k${i}`] = i;
+
+    // 256 * (1 + 40) = 10,496 > MAX_FIXTURE_NODES (4096)
+    expect(() => generateFixtures({
+      models: {
+        m: {
+          name: 'm',
+          fields: {
+            items: {
+              kind: 'array',
+              min: 256,
+              item: {
+                kind: 'record',
+                value: { kind: 'int' },
+                default: bigDefault,
+              },
+            },
+          },
+        },
+      },
+    })).toThrow(/node limit of 4096/);
+
+    // Direct huge default object (> 4096 nodes) also throws
+    const hugeDefault: Record<string, number> = {};
+    for (let i = 0; i < 4100; i++) hugeDefault[`k${i}`] = i;
+    expect(() => generateFixtures({
+      models: {
+        m: {
+          name: 'm',
+          fields: {
+            blob: {
+              kind: 'unknown',
+              default: hugeDefault,
+            },
+          },
+        },
+      },
+    })).toThrow(/node limit of 4096/);
   });
 });

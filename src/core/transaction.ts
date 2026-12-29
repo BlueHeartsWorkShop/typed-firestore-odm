@@ -1,6 +1,6 @@
 import type { AdapterBatch, AdapterTransaction, FirestoreAdapter, SetOptions } from '../adapters/types';
 import { archiveDocumentInTransaction } from './archiving';
-import { prepareSetWrite, readModel, readRaw, softDeleteUpdate, writeData } from './conversion';
+import { prepareSetWrite, readModelData, readRaw, softDeleteUpdate, writeData } from './conversion';
 import type { MergeSetOptions, ReadOptions } from './conversion';
 import { DocumentNotFoundError } from './errors';
 import type { ArchiveCollection, Document } from './references';
@@ -57,7 +57,16 @@ export class TypedTransaction extends TypedWrites {
 
   async get<M extends AnyModel>(doc: Document<M>, options?: ReadOptions): Promise<ModelGetData<M> | undefined> {
     this.requireSameAdapter(doc);
-    return readModel(doc.model, await this.tx.get(doc.path), options, doc.parentId ?? null);
+    const snapshot = await this.tx.get(doc.path);
+    const raw = snapshot.exists ? snapshot.data() : undefined;
+    if (raw === undefined) return undefined;
+    const includeDeleted = options?.includeDeleted ?? doc.defaultIncludeDeleted;
+    const { deletedAtField } = doc.model.pipeline;
+    if (!includeDeleted && deletedAtField !== undefined &&
+      Object.hasOwn(raw, deletedAtField) && raw[deletedAtField] != null) {
+      return undefined;
+    }
+    return readModelData(doc.model, snapshot, raw, options, doc.parentId ?? null);
   }
 
   async getOrThrow<M extends AnyModel>(doc: Document<M>, options?: ReadOptions): Promise<ModelGetData<M>> {

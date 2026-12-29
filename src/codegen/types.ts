@@ -47,6 +47,8 @@ export type FieldSpec = FieldModifiers &
     | ({ readonly kind: 'number' | 'int' } & Bounds)
     | { readonly kind: 'boolean' | 'date' | 'timestamp' | 'unknown' }
     | { readonly kind: 'enum'; readonly values: readonly string[] }
+    /** Reference to a document ID in another collection (dot-separated collection path, e.g. `users.posts`). */
+    | { readonly kind: 'ref'; readonly target: string }
     | ({ readonly kind: 'array'; readonly item: FieldSpec } & Bounds)
     | { readonly kind: 'record'; readonly value: FieldSpec }
     | { readonly kind: 'object'; readonly fields: Readonly<Record<string, FieldSpec>> }
@@ -110,11 +112,39 @@ export type TimestampsSpec =
 /** `true` validates touched paths on update; `'strict'` also rejects unknown update paths. */
 export type ValidateOnUpdateSpec = boolean | 'strict';
 
-/** Static `QuerySpec` subset usable from YAML. */
-export type YamlScopeSpec = Pick<
-  QuerySpec<Record<string, unknown>, readonly string[]>,
-  'where' | 'orderBy' | 'select' | 'limit' | 'limitToLast'
->;
+/**
+ * `QuerySpec` subset usable from YAML. Where values (and `limit`/`limitToLast`) may be `"$name"` placeholders,
+ * which turn the scope into a function of `params`.
+ */
+export interface YamlScopeSpec
+  extends Omit<
+    Pick<QuerySpec<Record<string, unknown>, readonly string[]>, 'where' | 'orderBy' | 'select' | 'limit' | 'limitToLast'>,
+    'limit' | 'limitToLast'
+  > {
+  readonly limit?: number | string;
+  readonly limitToLast?: number | string;
+  /** Parameter names of a parameterized scope; auto-collected from `$name` placeholders when omitted. */
+  readonly params?: readonly string[];
+}
+
+export type ModelHookName =
+  | 'beforeCreate' | 'afterCreate'
+  | 'beforeSet' | 'afterSet'
+  | 'beforeUpdate' | 'afterUpdate'
+  | 'beforeDelete' | 'afterDelete'
+  | 'beforeArchive' | 'afterArchive';
+/** Hook name to registry keys of handlers. */
+export type ModelHooksSpec = Readonly<Partial<Record<ModelHookName, readonly string[]>>>;
+
+export type ModelTransformStage = 'read' | 'write' | 'create' | 'set' | 'update';
+/** Stage to registry keys of transform handlers. */
+export type ModelTransformsSpec = Readonly<Partial<Record<ModelTransformStage, readonly string[]>>>;
+
+export interface SeedEntry {
+  readonly id?: string;
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly subcollections?: Readonly<Record<string, readonly SeedEntry[]>>;
+}
 
 export interface ModelRulesSpec {
   readonly read?: string;
@@ -146,12 +176,17 @@ export interface ModelSpec {
   readonly subcollections?: Readonly<Record<string, ModelSpec>>;
   readonly indexes?: readonly IndexSpec[];
   readonly rules?: ModelRulesSpec;
+  readonly hooks?: ModelHooksSpec;
+  readonly transforms?: ModelTransformsSpec;
+  readonly seeds?: readonly SeedEntry[];
 }
 
 export interface ModelsConfig {
   readonly schema?: SchemaLibrary;
   readonly packageName?: string;
   readonly models: Readonly<Record<string, ModelSpec>>;
+  /** Seed documents keyed by model key. */
+  readonly seeds?: Readonly<Record<string, readonly SeedEntry[]>>;
 }
 
 export interface GenerateOptions {

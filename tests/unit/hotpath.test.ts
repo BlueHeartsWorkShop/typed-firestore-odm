@@ -238,10 +238,11 @@ describe('hotpath optimizations', () => {
         {
           id: '1',
           a: { b: { c: 'drop' } }, // becomes emptied -> omitted
-          audit: { createdBy: 'u1', updatedBy: 'u2' },
+          audit: { createdBy: 'u1', updatedBy: 'u2' }, // whole-map ancestor of ignored path -> omitted on update
           'a.b.c': 'drop-dot',
           'a.b.c.d': 'drop-dot-child',
           'audit.createdBy': 'drop-audit-dot',
+          'audit.kept': 'keep-dot',
           emptyObj: {},
           sibling,
           ts,
@@ -251,7 +252,7 @@ describe('hotpath optimizations', () => {
       );
 
       expect(output).toEqual({
-        audit: { updatedBy: 'u2' },
+        'audit.kept': 'keep-dot',
         emptyObj: {},
         sibling,
         ts,
@@ -260,13 +261,28 @@ describe('hotpath optimizations', () => {
       expect(output.sibling).toBe(sibling);
     });
 
-    it('preserves explicitly empty nested map when exclusion prefix exists', () => {
+    it('strips empty nested map on update when it would overwrite a nested immutable field, but preserves it on merge', () => {
       const pipeline = createConverterPipeline({
         immutableFields: ['id', 'a.b'],
         timestamps: { enabled: false },
       });
-      const output = pipeline.toFirestoreUpdate({ a: {} }, { mode: 'update' });
-      expect(output).toEqual({ a: {} });
+      const input = { a: {} };
+      const updateOutput = pipeline.toFirestoreUpdate(input, { mode: 'update' });
+      expect(updateOutput).toEqual({});
+      const mergeOutput = pipeline.toFirestoreSet(input, { mode: 'set' }, { merge: true });
+      expect(mergeOutput).toEqual({ a: {} });
+    });
+
+    it('returns the exact same reference lazily when nested exclusions match nothing', () => {
+      const pipeline = createConverterPipeline({
+        immutableFields: ['id', 'a.b'],
+        timestamps: { enabled: false },
+      });
+      const input = { a: { c: 1 }, name: 'Alice' };
+      const stripped = (pipeline as unknown as {
+        stripUpdateFields(data: Record<string, unknown>): Record<string, unknown>;
+      }).stripUpdateFields(input);
+      expect(stripped).toBe(input);
     });
   });
 });

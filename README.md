@@ -9,7 +9,7 @@
 
 [Docs (EN)](https://blueheartsworkshop.github.io/typed-firestore-odm/) · [문서 (KO)](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/) · [한국어](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/README.ko.md) · [API Reference](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md) · [Architecture](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/architecture.md) · [Queries & Performance](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/queries-and-performance.md) · [Transactions & Errors](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/transactions-and-errors.md) · [Testing](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/testing.md)
 
-Type-safe Firestore ODM for TypeScript. Validate and transform documents with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more), and run the same model on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
+**YAML-First, Prisma-style Firestore ODM for TypeScript.** Declare your models once in `models.yaml` and run them immediately with zero codegen via `@blueheartsworkshop/typed-firestore-odm/yaml` (no Zod or Valibot required), or optionally generate static TypeScript, Zod/Valibot schemas, `firestore.indexes.json`, `firestore.rules`, and test fixtures. Prefer code? The TypeScript-first API validates with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more). Every model runs on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
 ## v0.4.0 Release Highlights (2026-12-28)
 
@@ -34,7 +34,8 @@ Type-safe Firestore ODM for TypeScript. Validate and transform documents with [S
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | No peer dependency |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
 | `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError` (YAML → TypeScript models) | No peer dependency (`yaml` is bundled) |
-| `typed-firestore-odm` (CLI) | `init`, `generate <input>` with `-o`, `--schema`, `--indexes`, `--watch`, `--check` | No peer dependency |
+| `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `loadModels`, `loadOdmConfig` (zero-codegen runtime YAML ODM) | No peer dependency (`yaml` is bundled; Zod/Valibot **not** required) |
+| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `seed [input] --dry-run`, `odm.config.yaml` auto-discovery; `generate` supports `-o`, `--schema`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check` | No peer dependency |
 
 The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, or `zod`. All three are optional peer dependencies, so you install only what you use. The only runtime dependency is `@standard-schema/spec`.
 
@@ -42,6 +43,9 @@ The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, 
 
 | Feature | What you get |
 | --- | --- |
+| YAML-First declarative ODM | Prisma-style `models.yaml`: fields, `ref(...)`, timestamps, soft delete, scopes (static and `$param`), subcollections, hooks, transforms, and seed data in one file |
+| Zero-codegen runtime | `defineDatabaseFromYaml` / `loadDatabaseFromFile` build live models with a built-in Standard Schema compiler. No Zod, no build step |
+| Optional static codegen | `typed-firestore-odm generate` emits TypeScript types, Zod/Valibot schemas, indexes, Security Rules, and fixtures |
 | Standard Schema v1 | Bring Zod v4, Valibot, ArkType, or any other compliant library. Validation must be synchronous. |
 | Declarative API | `defineSchema`, `doc.sub`, `find` / `findOne`, scopes, transforms, and hooks |
 | Converter pipeline | Six modes (`raw`, `get`, `create`, `set`, `update`, `archive`) plus a restore conversion |
@@ -61,6 +65,68 @@ pnpm add firebase         # web client
 Requires Node.js 20 or later. Both ESM and CommonJS builds are shipped.
 
 ## Quick Start
+
+Start from YAML (recommended), or use the [TypeScript-first API](#alternative-typescript-first-definemodel--zodvalibot) if you prefer code.
+
+### Step 1: Write `models.yaml`
+
+```yaml
+# models.yaml
+models:
+  users:
+    timestamps: true
+    softDelete: true
+    fields:
+      name: string
+      email: string(email)
+      role: enum(admin, member) = member
+      invitedBy: { type: ref, target: users, optional: true }
+    scopes:
+      admins: { where: { role: admin } }                  # static scope
+      byRole: { where: { role: $role }, limit: 20 }       # parameterized scope
+    subcollections:
+      posts:
+        fields:
+          title: string
+          tags: string[] = []
+    seeds:
+      - id: ada
+        data: { name: Ada, email: ada@example.com, role: admin }
+        subcollections:
+          posts:
+            - data: { title: Hello, tags: [intro] }
+```
+
+`pnpm exec typed-firestore-odm init` writes a starter file for you. See the [YAML-First Guide](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md) for the full syntax.
+
+### Step 2A: Run it with zero codegen
+
+```ts
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+import { loadDatabaseFromFile, loadModels, seedDatabase } from '@blueheartsworkshop/typed-firestore-odm/yaml';
+
+const adapter = createMemoryAdapter();
+const db = loadDatabaseFromFile('./models.yaml', adapter); // or defineDatabaseFromYaml(yamlText, adapter)
+await seedDatabase(loadModels('./models.yaml').config, adapter);               // inserts the `seeds:` documents
+
+const users = db.collections.users;
+const grace = await users.create({ name: 'Grace', email: 'grace@example.com' }, 'grace');
+const admins = await users.scopes.admins().get();
+const members = await users.scopes.byRole({ role: 'member' }).get();
+await grace.softDelete();
+```
+
+The runtime compiles YAML fields into Standard Schema validators itself. Nothing to install besides this package, and there is no generation step.
+
+### Step 2B: Optional static TypeScript codegen (Prisma-style)
+
+```sh
+npx typed-firestore-odm generate            # uses odm.config.yaml, or pass models.yaml
+```
+
+This emits fully typed `defineModel` code with dot-path typing and Zod (or Valibot) schemas, plus `firestore.indexes.json`, `firestore.rules`, and test fixtures when configured in `odm.config.yaml`.
+
+### Alternative: TypeScript-first (`defineModel` + Zod/Valibot)
 
 ```ts
 import { z } from 'zod';
@@ -373,12 +439,13 @@ const projected = await db.collections.users
 const totalVisits = await db.collections.users.sum('profile.visits');
 ```
 
-## YAML Codegen
+## YAML-First Guide
 
-Define models in a YAML file and generate typed `defineModel` code from it, with no YAML parser at runtime:
+Define models in a YAML file, run them directly through the `/yaml` entrypoint, or generate typed `defineModel` code from them with no YAML parser at runtime:
 
 ```sh
 pnpm exec typed-firestore-odm init
+pnpm exec typed-firestore-odm validate models.yaml
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --check
 ```
 
@@ -398,7 +465,7 @@ models:
 
 YAML also supports reusable `types:`, discriminated `union` fields, inline `immutable` / `ignoreOnUpdate`, and `indexes` written to `firestore.indexes.json` with `--indexes`.
 
-Generated models are plain `defineModel` results, so they keep full dot-path typing and can be extended with `.extend({ writeFilters })`. See [YAML Codegen](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md) for the full syntax.
+Generated models are plain `defineModel` results, so they keep full dot-path typing and can be extended with `.extend({ writeFilters })`. See [YAML-First Guide](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md) for the full syntax.
 
 ## Performance & I/O Features
 
@@ -479,7 +546,7 @@ Measured with `pnpm bench` (Vitest v5.1.2, Node.js `v26.15.0`, Apple M6 `arm64`)
 | Queries & Performance | Composite indexes, billing/RPC costs, cursor pagination, streaming, and bulk write tuning | [queries-and-performance.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/queries-and-performance.md) | [queries-and-performance.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/queries-and-performance.ko.md) |
 | Transactions & Errors | Transactions, atomicity, error catalog, and soft-delete recovery | [transactions-and-errors.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/transactions-and-errors.md) | [transactions-and-errors.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/transactions-and-errors.ko.md) |
 | Testing | Memory vs Emulator verification matrix, test isolation, and benchmarking | [testing.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/testing.md) | [testing.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/testing.ko.md) |
-| YAML Codegen | YAML model syntax, `generate`/`init` CLI, CI `--check`, and programmatic API | [yaml-codegen.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md) | [yaml-codegen.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.ko.md) |
+| YAML-First Guide | Runtime YAML loader, `odm.config.yaml`, `ref`, `$param` scopes, hooks, seeds, YAML model syntax, CLI, and programmatic API | [yaml-codegen.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md) | [yaml-codegen.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.ko.md) |
 | Recipes | Practical patterns for common Firestore workflows | [recipes.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/recipes.md) | [recipes.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/recipes.ko.md) |
 | Releasing | Release checklist, verification, and bilingual doc policy | [releasing.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/releasing.md) | [releasing.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/releasing.ko.md) |
 | Changelog | Version history and release notes | [CHANGELOG.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/CHANGELOG.md) | [CHANGELOG.ko.md](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/CHANGELOG.ko.md) |

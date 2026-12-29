@@ -186,7 +186,8 @@ describe('converter archive and restore', () => {
 
     const disabled = createConverterPipeline({ timestamps: { enabled: false } });
     expect(disabled.toFirestoreArchive({ id: 'caller', title: 'note' }, archiveContext)).toEqual({ title: 'note' });
-    expect(disabled.toFirestoreRestore({ archivedAt: true, title: 'note' }, createContext)).toEqual({ title: 'note' });
+    // R5: with timestamps disabled, a user-owned `archivedAt` is not library metadata and is preserved.
+    expect(disabled.toFirestoreRestore({ archivedAt: true, title: 'note' }, createContext)).toEqual({ archivedAt: true, title: 'note' });
   });
 });
 
@@ -259,7 +260,6 @@ describe('nested protected fields', () => {
   });
 
   describe.each([
-    { mode: 'update', convert: (data: Record<string, unknown>) => pipeline.toFirestoreUpdate(data, updateContext) },
     { mode: 'set', convert: (data: Record<string, unknown>) => pipeline.toFirestoreSet(data, setContext) },
     {
       mode: 'merge set',
@@ -293,7 +293,7 @@ describe('nested protected fields', () => {
       })).toStrictEqual({ 'profile.name': 'Ada', 'a.b': { d: 2 }, updatedAt });
     });
 
-    it('does not recurse into non-map values', () => {
+    it('strips non-map replacements of immutable and ignored ancestors', () => {
       const values = {
         profile: [{ email: 'x' }],
         a: { b: new Date(0) },
@@ -303,11 +303,41 @@ describe('nested protected fields', () => {
       };
       const output = convert(values);
 
-      expect(output.profile).toBe(values.profile);
-      expect((output.a as { b: unknown }).b).toBe(values.a.b);
-      expect((output.meta as { internal: unknown }).internal).toBe(values.meta.internal);
+      expect(output).not.toHaveProperty('profile');
+      expect(output).not.toHaveProperty('a');
+      expect(output).not.toHaveProperty('meta');
       expect(output.bytes).toBe(values.bytes);
       expect(output.at).toBe(values.at);
+    });
+  });
+
+  describe('update', () => {
+    const updatedAt = serverTimestamp();
+
+    it('strips whole-map replacements of immutable and ignored ancestors while keeping dot-notation siblings', () => {
+      const input = {
+        profile: { email: 'new@example.com', name: 'Ada' },
+        meta: { internal: { flag: true, n: 1 } },
+      };
+      const original = structuredClone(input);
+
+      expect(pipeline.toFirestoreUpdate(input, updateContext)).toEqual({
+        updatedAt,
+      });
+      expect(input).toEqual(original);
+      expect(pipeline.toFirestoreUpdate({ 'profile.email': 'x', 'profile.name': 'Ada', 'meta.internal.flag': true, 'meta.internal.n': 1 }, updateContext))
+        .toStrictEqual({ 'profile.name': 'Ada', 'meta.internal.n': 1, updatedAt });
+    });
+
+    it('strips empty map, deleteField(), and non-map replacements of immutable and ignored ancestors', () => {
+      expect(pipeline.toFirestoreUpdate({ profile: {}, 'a.b': { d: 2 }, meta: { internal: {} } }, updateContext))
+        .toStrictEqual({ updatedAt });
+      expect(pipeline.toFirestoreUpdate({ profile: deleteField(), 'a.b': deleteField(), meta: deleteField() }, updateContext))
+        .toStrictEqual({ updatedAt });
+      expect(pipeline.toFirestoreUpdate({ profile: [{ email: 'x' }], a: new Date(0), meta: { internal: increment(1) } }, updateContext))
+        .toStrictEqual({ updatedAt });
+      expect(pipeline.toFirestoreUpdate({ profile: 'scalar', a: null, meta: 'scalar' }, updateContext))
+        .toStrictEqual({ updatedAt });
     });
   });
 });
@@ -382,5 +412,537 @@ describe('schema transforms alongside FieldValue sentinels', () => {
     const input = { name: ' Ada ', used: increment(5), limit: 1 };
 
     expect(() => create(base, input)).toThrow(SchemaValidationError);
+  });
+
+  it('throws TypeError immediately when deleteField() is inside an array', () => {
+    const base = z.object({ tags: z.array(z.string()) });
+    expect(() => create(base, { tags: ['a', deleteField()] })).toThrow(TypeError);
+  });
+
+  it('supports toFirestoreRestore with migrate and validate options', () => {
+    const p = createConverterPipeline({
+      schemas: { base: z.object({ name: z.string().trim().min(1) }) },
+      schemaVersion: 2,
+      timestamps: false,
+      migrations: [{ toVersion: 2, ops: [{ op: 'rename', from: 'oldName', to: 'name' }] }],
+    });
+    expect(p.toFirestoreRestore({ oldName: '  Ada  ', archivedAt: 'old' }, createContext, {
+      migrate: true,
+      validate: true,
+    })).toEqual({ name: 'Ada', schemaVersion: 2 });
+    expect(() => p.toFirestoreRestore({ name: '   ', archivedAt: 'old' }, createContext, {
+      validate: true,
+    })).toThrow(SchemaValidationError);
+  });
+});
+
+describe('Round 2 pipeline & sentinel regressions', () => {
+  it('forces deletedAtField to null on restore when softDelete is enabled', () => {
+    const p = createConverterPipeline({ softDelete: true, timestamps: false });
+    expect(p.toFirestoreRestore({ name: 'Ada', deletedAt: new Date(0), archivedAt: new Date(1) }, createContext))
+      .toEqual({ name: 'Ada', archivedAt: new Date(1), deletedAt: null });
+
+    const custom = createConverterPipeline({ softDelete: { field: 'removedAt' }, timestamps: false });
+    expect(custom.toFirestoreRestore({ name: 'Ada', removedAt: new Date(0) }, createContext))
+      .toEqual({ name: 'Ada', removedAt: null });
+  });
+
+  it('preserves future schemaVersion on restore with migrate: true and preserves original version with migrate: false, validate: true', () => {
+    const stripping = z.object({ name: z.string().trim() });
+    const p = createConverterPipeline({
+      schemas: { base: stripping },
+      schemaVersion: 2,
+      onFutureVersion: 'passthrough',
+      timestamps: false,
+    });
+    expect(p.toFirestoreRestore({ name: '  Ada  ', schemaVersion: 5 }, createContext, { migrate: true, validate: true }))
+      .toEqual({ name: 'Ada', schemaVersion: 5 });
+    expect(p.toFirestoreRestore({ name: '  Ada  ', schemaVersion: 2 }, createContext, { migrate: false, validate: true }))
+      .toEqual({ name: 'Ada', schemaVersion: 2 });
+    expect(p.toFirestoreRestore({ name: '  Ada  ', schemaVersion: 1 }, createContext, { migrate: false, validate: true }))
+      .toEqual({ name: 'Ada', schemaVersion: 1 });
+    expect(p.toFirestoreRestore({ name: '  Ada  ', schemaVersion: undefined }, createContext, { migrate: false, validate: true }))
+      .toEqual({ name: 'Ada' });
+
+    const ro = createConverterPipeline({
+      schemas: { base: stripping },
+      schemaVersion: 2,
+      onFutureVersion: 'readonly',
+      timestamps: false,
+    });
+    expect(ro.toFirestoreRestore({ name: '  Ada  ', schemaVersion: 4 }, createContext, { migrate: true, validate: true }))
+      .toEqual({ name: 'Ada', schemaVersion: 4 });
+  });
+
+  it('deletionStamp prefers schema output and never falls back to deleteField() or arbitrary values', () => {
+    const stripping = z.object({ name: z.string() });
+    const p = createConverterPipeline({ schemas: { base: stripping }, softDelete: true, timestamps: false });
+    const date = new Date(1000);
+    const ts = { seconds: 1, nanoseconds: 0, toDate: () => date, toMillis: () => 1000 };
+    const st = serverTimestamp();
+
+    expect(p.toFirestoreCreate({ name: 'a', deletedAt: date }, createContext).deletedAt).toBe(date);
+    expect(p.toFirestoreCreate({ name: 'a', deletedAt: ts }, createContext).deletedAt).toBe(ts);
+    expect(p.toFirestoreCreate({ name: 'a', deletedAt: st }, createContext).deletedAt).toBe(st);
+    expect(p.toFirestoreCreate({ name: 'a', deletedAt: null }, createContext).deletedAt).toBeNull();
+    expect(p.toFirestoreCreate({ name: 'a', deletedAt: deleteField() }, createContext).deletedAt).toBeNull();
+    expect(p.toFirestoreCreate({ name: 'a', deletedAt: 'corrupt' }, createContext).deletedAt).toBeNull();
+    expect(p.toFirestoreCreate({ name: 'a', deletedAt: increment(1) }, createContext).deletedAt).toBeNull();
+    expect(p.toFirestoreSet({ name: 'a', deletedAt: 'corrupt' }, setContext).deletedAt).toBeNull();
+
+    const keeps = z.object({ name: z.string(), deletedAt: z.string().transform(() => 'schema-marker') });
+    const pKeeps = createConverterPipeline({ schemas: { base: keeps }, softDelete: true, timestamps: false });
+    expect(pKeeps.toFirestoreCreate({ name: 'a', deletedAt: 'input' }, createContext).deletedAt).toBe('schema-marker');
+  });
+
+  it('rejects non-finite increment() operands unconditionally even with z.any() or passthrough schemas', () => {
+    for (const schema of [z.any(), z.object({ count: z.any() }).passthrough()]) {
+      const p = createConverterPipeline({ schemas: { base: schema }, timestamps: false });
+      for (const bad of [NaN, Infinity, -Infinity]) {
+        expect(() => p.toFirestoreCreate({ count: increment(bad) }, createContext)).toThrow(SchemaValidationError);
+        expect(() => p.toFirestoreSet({ count: increment(bad) }, setContext)).toThrow(SchemaValidationError);
+      }
+    }
+  });
+
+  it('rejects invalid nested sentinels inside arrayUnion()/arrayRemove() on create and set', () => {
+    const p = createConverterPipeline({ schemas: { base: z.any() }, timestamps: false });
+    expect(() => p.toFirestoreCreate({ tags: arrayUnion(deleteField()) }, createContext)).toThrow(SchemaValidationError);
+    expect(() => p.toFirestoreCreate({ tags: arrayUnion(increment(NaN)) }, createContext)).toThrow(SchemaValidationError);
+    expect(() => p.toFirestoreCreate({ tags: arrayUnion({ nested: serverTimestamp() }) }, createContext)).toThrow(SchemaValidationError);
+    expect(() => p.toFirestoreCreate({ tags: arrayRemove(arrayUnion('a')) }, createContext)).toThrow(SchemaValidationError);
+    expect(() => p.toFirestoreSet({ tags: arrayRemove({ deep: [deleteField()] }) }, setContext)).toThrow(SchemaValidationError);
+  });
+
+  it('applies nested arrayRemove() per-element and empty-array fallbacks identically to top-level in validateWrite', () => {
+    const schema = z.object({
+      name: z.string().trim(),
+      limited: z.array(z.string()).max(1),
+      nonEmpty: z.array(z.string()).min(1, '최소 1개'),
+    });
+    const p = createConverterPipeline({ schemas: { base: schema }, timestamps: false });
+    const rem = arrayRemove('a', 'b');
+    const emptyRem = arrayRemove();
+    const out = p.toFirestoreCreate({ name: '  Ada  ', limited: rem, nonEmpty: emptyRem }, createContext);
+    expect(out.name).toBe('Ada');
+    expect(out.limited).toBe(rem);
+    expect(out.nonEmpty).toBe(emptyRem);
+
+    expect(() => p.toFirestoreCreate({ name: 'Ada', limited: arrayRemove('a', 123 as never), nonEmpty: ['x'] }, createContext))
+      .toThrow(SchemaValidationError);
+
+    const strSchema = z.object({ label: z.string().min(1, '최소 1개') });
+    const pStr = createConverterPipeline({ schemas: { base: strSchema }, timestamps: false });
+    expect(() => pStr.toFirestoreCreate({ label: arrayRemove() }, createContext)).toThrow(SchemaValidationError);
+  });
+
+  it('supports dot-notation keys in applyReadTransforms without mutating input', () => {
+    const p = createConverterPipeline({
+      timestamps: false,
+      transforms: {
+        'profile.email': { read: (v: string) => v.trim().toLowerCase() },
+      },
+    });
+    const input = { profile: { email: '  ADA@Example.COM  ', name: 'Ada' } };
+    expect(p.fromFirestoreGet(input, readContext)).toEqual({
+      id: 'new',
+      profile: { email: 'ada@example.com', name: 'Ada' },
+    });
+    expect(input.profile.email).toBe('  ADA@Example.COM  ');
+    expect(p.fromFirestoreGet({ profile: 'not-an-object' }, readContext)).toEqual({
+      id: 'new',
+      profile: 'not-an-object',
+    });
+  });
+
+  it('preserves Object.freeze() in fromFirestoreGet when onFutureVersion is readonly', () => {
+    const p = createConverterPipeline({
+      schemas: { base: z.object({ name: z.string() }) },
+      schemaVersion: 2,
+      onFutureVersion: 'readonly',
+      timestamps: false,
+    });
+    const frozen = p.fromFirestoreGet({ name: 'Ada', schemaVersion: 3 }, readContext);
+    expect(frozen).toEqual({ id: 'new', name: 'Ada', schemaVersion: 3 });
+    expect(Object.isFrozen(frozen)).toBe(true);
+
+    const frozenUnvalidated = p.fromFirestoreGet({ name: 'Ada', schemaVersion: 3 }, readContext, { validate: false });
+    expect(frozenUnvalidated).toEqual({ id: 'new', name: 'Ada', schemaVersion: 3 });
+    expect(Object.isFrozen(frozenUnvalidated)).toBe(true);
+
+    const normal = p.fromFirestoreGet({ name: 'Ada', schemaVersion: 2 }, readContext);
+    expect(Object.isFrozen(normal)).toBe(false);
+  });
+
+  it('preserves Buffer and TimestampLike identity in copyForValidation alongside sentinels', () => {
+    const buf = Buffer.from([1, 2, 3]);
+    const ts = { seconds: 10, nanoseconds: 0, toDate: () => new Date(10_000), toMillis: () => 10_000 };
+    const p = createConverterPipeline({
+      schemas: { base: z.object({ buf: z.any(), ts: z.any(), n: z.number() }) },
+      timestamps: false,
+    });
+    const out = p.toFirestoreCreate({ buf, ts, n: increment(1) }, createContext);
+    expect(Buffer.isBuffer(out.buf)).toBe(true);
+    expect(out.buf).not.toBe(buf);
+    expect(out.ts).toBe(ts);
+  });
+
+  it('checks immutability after writeFilters when onImmutableUpdate is error and checks path conflicts before transforms', () => {
+    const p = createConverterPipeline({
+      immutableFields: ['owner'],
+      onImmutableUpdate: 'error',
+      timestamps: false,
+      writeFilters: [data => ({ ...data, owner: 'injected' })],
+    });
+    expect(() => p.toFirestoreUpdate({ name: 'Ada' }, updateContext)).toThrow(TypeError);
+
+    const transformSpy = vi.fn((v: number) => v + 1);
+    const p2 = createConverterPipeline({
+      timestamps: false,
+      transforms: { 'a.b': { write: transformSpy } },
+    });
+    expect(() => p2.toFirestoreUpdate({ a: { b: 1 }, 'a.b': 2 }, updateContext)).toThrow(TypeError);
+    expect(transformSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('Round 3 pipeline & sentinel regressions', () => {
+  it('P0: validates full schema (trim, strip, refine) with empty arrayUnion()/arrayRemove() on tuples and constrained arrays', () => {
+    const tupleSchema = z.object({
+      pair: z.tuple([z.string(), z.number()]),
+      title: z.string().trim(),
+      start: z.number(),
+      end: z.number(),
+    }).refine(d => d.start < d.end, 'start must be less than end');
+    const tp = createConverterPipeline({ schemas: { base: tupleSchema }, timestamps: false });
+    const emptyUnion = arrayUnion();
+
+    expect(() => tp.toFirestoreCreate(
+      { pair: emptyUnion, title: '  bad  ', start: 100, end: 1, extraSecret: 'nope' },
+      createContext,
+    )).toThrow(SchemaValidationError);
+
+    const okTuple = tp.toFirestoreCreate(
+      { pair: emptyUnion, title: '  good  ', start: 1, end: 100, extraSecret: 'nope' },
+      { mode: 'create' },
+    );
+    expect(okTuple).toEqual({ pair: emptyUnion, title: 'good', start: 1, end: 100 });
+    expect(okTuple.pair).toBe(emptyUnion);
+    expect(okTuple).not.toHaveProperty('extraSecret');
+
+    const constrainedSchema = z.object({
+      nonEmpty: z.array(z.string().min(1)).min(1),
+      emails: z.array(z.string().email()).min(1),
+      urls: z.array(z.string().url()).min(1),
+      uuids: z.array(z.string().uuid()).min(1),
+      roles: z.array(z.enum(['admin', 'user'])).min(1),
+      items: z.array(z.object({ id: z.string() })).min(1),
+      title: z.string().trim(),
+    });
+    const cp = createConverterPipeline({ schemas: { base: constrainedSchema }, timestamps: false });
+    const u = arrayUnion();
+    const r = arrayRemove();
+    const out = cp.toFirestoreCreate({
+      nonEmpty: u, emails: r, urls: u, uuids: r, roles: u, items: r, title: '  hi  ', extra: 1,
+    }, { mode: 'create' });
+    expect(out).toEqual({
+      nonEmpty: u, emails: r, urls: u, uuids: r, roles: u, items: r, title: 'hi',
+    });
+    expect(out).not.toHaveProperty('extra');
+
+    const vSchema = v.object({
+      emails: v.pipe(v.array(v.pipe(v.string(), v.email())), v.minLength(1)),
+      pair: v.tuple([v.string(), v.number()]),
+      title: v.pipe(v.string(), v.trim()),
+    });
+    const vp = createConverterPipeline({ schemas: { base: vSchema }, timestamps: false });
+    expect(vp.toFirestoreCreate({ emails: u, pair: r, title: '  val  ', extra: true }, { mode: 'create' }))
+      .toEqual({ emails: u, pair: r, title: 'val' });
+  });
+
+  it('P0: throws SchemaValidationError instead of bypassing validation when no replacement satisfies empty arrayUnion()', () => {
+    const schema = z.object({
+      codes: z.array(z.string().refine(() => false, 'unsatisfiable')).min(1),
+      title: z.string().trim(),
+      start: z.number(),
+      end: z.number(),
+    }).refine(d => d.start < d.end);
+    const p = createConverterPipeline({ schemas: { base: schema }, timestamps: false });
+    expect(() => p.toFirestoreCreate({ codes: arrayUnion(), title: '  x  ', start: 1, end: 2 }, createContext))
+      .toThrow(SchemaValidationError);
+    expect(() => p.toFirestoreCreate({ codes: arrayRemove(), title: '  x  ', start: 10, end: 1 }, createContext))
+      .toThrow(SchemaValidationError);
+  });
+
+  it('P1: preserves schemaVersion in toFirestoreRestore when schemaVersion option is undefined with migrate + validate', () => {
+    const p = createConverterPipeline({
+      schemas: { base: z.object({ name: z.string().trim() }) },
+      migrations: [{ toVersion: 2, ops: [{ op: 'rename', from: 'oldName', to: 'name' }] }],
+      timestamps: false,
+    });
+    expect(p.toFirestoreRestore({ oldName: '  Ada  ', schemaVersion: 1 }, createContext, {
+      migrate: true,
+      validate: true,
+    })).toEqual({ name: 'Ada', schemaVersion: 1 });
+  });
+
+  it('P1: preserves createdAt, parentalId, and unknown future fields in toFirestoreRestore({ validate: true })', () => {
+    const createdAt = new Date('2025-01-01T00:00:00Z');
+    const p = createConverterPipeline({
+      schemas: { base: z.object({ name: z.string().trim() }) },
+      schemaVersion: 2,
+      onFutureVersion: 'readonly',
+      timestamps: { createdAtField: 'createdAt', updatedAtField: 'updatedAt', archivedAtField: 'archivedAt' },
+    });
+    const restored = p.toFirestoreRestore(
+      {
+        name: '  Ada  ',
+        createdAt,
+        parentalId: 'parent-1',
+        schemaVersion: 5,
+        futureField: 'v99-data',
+        archivedAt: new Date(0),
+      },
+      createContext,
+      { migrate: true, validate: true },
+    );
+    expect(restored).toEqual({
+      name: 'Ada',
+      createdAt,
+      parentalId: 'parent-1',
+      schemaVersion: 5,
+      futureField: 'v99-data',
+      updatedAt: serverTimestamp(),
+    });
+
+    const passthrough = createConverterPipeline({
+      schemas: { base: z.object({ name: z.string().trim() }) },
+      schemaVersion: 2,
+      onFutureVersion: 'passthrough',
+      timestamps: false,
+    });
+    expect(passthrough.toFirestoreRestore(
+      { name: '  Ada  ', createdAt, parentalId: 'p1', schemaVersion: 4, futureField: 'keep-me' },
+      createContext,
+      { migrate: true, validate: true },
+    )).toEqual({
+      name: 'Ada',
+      createdAt,
+      parentalId: 'p1',
+      schemaVersion: 4,
+      futureField: 'keep-me',
+    });
+  });
+
+  it('P1: aligns direct toFirestoreSet mergeFields immutable-ancestor filtering before validateTouched', () => {
+    const p = createConverterPipeline({
+      immutableFields: ['profile.role'],
+      fieldSchemas: { title: z.string().trim(), 'profile.bio': z.string().trim() },
+      unknownUpdatePath: 'error',
+      timestamps: false,
+    });
+    expect(p.toFirestoreSet(
+      { title: '  new  ', profile: { bio: 'x' } },
+      setContext,
+      { mergeFields: ['title', 'profile'] },
+    )).toEqual({ title: 'new' });
+    expect(p.toFirestoreSet(
+      { profile: { bio: '  hi  ' } },
+      setContext,
+      { mergeFields: ['profile.bio'] },
+    )).toEqual({ profile: { bio: 'hi' } });
+    expect(p.toFirestoreSet(
+      { profile: { bio: 'x' } },
+      setContext,
+      { mergeFields: ['profile'] },
+    )).toEqual({});
+  });
+
+  it('P2: runs post-filter immutability and path-conflict checks even for in-place mutating hooks', () => {
+    const pImm = createConverterPipeline({
+      immutableFields: ['owner'],
+      onImmutableUpdate: 'error',
+      timestamps: false,
+      hooks: {
+        beforeUpdate: data => {
+          data.owner = 'injected-in-place';
+          return data;
+        },
+      },
+    });
+    expect(() => pImm.toFirestoreUpdate({ name: 'Ada' }, updateContext)).toThrow(TypeError);
+
+    const pConflict = createConverterPipeline({
+      timestamps: false,
+      hooks: {
+        beforeUpdate: data => {
+          data['a.b'] = 2;
+          return data;
+        },
+      },
+    });
+    expect(() => pConflict.toFirestoreUpdate({ a: { b: 1 } }, updateContext)).toThrow(TypeError);
+  });
+
+  it('P2: validates createdAtField, updatedAtField, archivedAtField, and parentalIdField', () => {
+    for (const bad of ['', ' ', 'a.b', '__proto__', 'constructor', 'prototype']) {
+      expect(() => createConverterPipeline({ timestamps: { createdAtField: bad } })).toThrow(RangeError);
+      expect(() => createConverterPipeline({ timestamps: { updatedAtField: bad } })).toThrow(RangeError);
+      expect(() => createConverterPipeline({ timestamps: { archivedAtField: bad } })).toThrow(RangeError);
+      expect(() => createConverterPipeline({ parentalIdField: bad })).toThrow(RangeError);
+    }
+  });
+
+  it('P2: deep-freezes (cycle-safe, Buffer-safe) and preserves unknown future fields in fromFirestoreGet', () => {
+    const p = createConverterPipeline({
+      schemas: { base: z.object({ name: z.string() }) },
+      schemaVersion: 2,
+      onFutureVersion: 'readonly',
+      timestamps: false,
+    });
+    const input = {
+      name: 'Ada',
+      schemaVersion: 3,
+      futureField: 'v3-only',
+      nested: { arr: [{ k: 1 }] },
+      bin: Buffer.from([1, 2]),
+    };
+    const out = p.fromFirestoreGet(input, readContext);
+    expect(out).toEqual({
+      id: 'new',
+      name: 'Ada',
+      schemaVersion: 3,
+      futureField: 'v3-only',
+      nested: { arr: [{ k: 1 }] },
+      bin: input.bin,
+    });
+    expect(Object.isFrozen(out)).toBe(true);
+    expect(Object.isFrozen(out.nested)).toBe(true);
+    expect(Object.isFrozen((out.nested as { arr: unknown[] }).arr)).toBe(true);
+    expect(Object.isFrozen((out.nested as { arr: unknown[] }).arr[0])).toBe(true);
+    expect(Object.isFrozen(input.nested)).toBe(false);
+
+    const cyclic: Record<string, unknown> = { name: 'Loop', schemaVersion: 3 };
+    cyclic.self = cyclic;
+    const outCyclic = p.fromFirestoreGet(cyclic, readContext, { validate: false });
+    expect(Object.isFrozen(outCyclic)).toBe(true);
+    expect(Object.isFrozen(outCyclic.self)).toBe(true);
+    expect((outCyclic.self as Record<string, unknown>).self).toBe(outCyclic.self);
+  });
+
+  it('P2: allows negative float increment() on non-negative float schemas while rejecting int() schemas', () => {
+    const floatPipeline = createConverterPipeline({
+      schemas: { base: z.object({ balance: z.number().min(0) }) },
+      timestamps: false,
+    });
+    const dec = increment(-0.5);
+    expect(floatPipeline.toFirestoreCreate({ balance: dec }, createContext).balance).toBe(dec);
+
+    const intPipeline = createConverterPipeline({
+      schemas: { base: z.object({ count: z.number().int().min(0) }) },
+      timestamps: false,
+    });
+    expect(() => intPipeline.toFirestoreCreate({ count: increment(-0.5) }, createContext)).toThrow(SchemaValidationError);
+    expect(() => intPipeline.toFirestoreCreate({ count: increment(0.5) }, createContext)).toThrow(SchemaValidationError);
+  });
+});
+
+describe('Round 4 pipeline & sentinel regressions', () => {
+  it('P0: fromFirestoreGet preserves schemaVersion on future-version docs for passthrough and readonly', () => {
+    for (const onFutureVersion of ['passthrough', 'readonly'] as const) {
+      const p = createConverterPipeline({
+        schemas: { base: z.object({ name: z.string() }) },
+        schemaVersion: 2,
+        onFutureVersion,
+        timestamps: false,
+      });
+      const out = p.fromFirestoreGet({ name: 'Ada', schemaVersion: 5, futureField: 'keep' }, readContext);
+      expect(out).toEqual({ id: 'new', name: 'Ada', schemaVersion: 5, futureField: 'keep' });
+      expect(Object.isFrozen(out)).toBe(onFutureVersion === 'readonly');
+    }
+  });
+
+  it('P1: applyReadTransforms preserves nested dotted transforms when parent key runs later', () => {
+    const p = createConverterPipeline({
+      timestamps: false,
+      transforms: {
+        'a.b': { read: (val: number) => val * 10 },
+        a: { read: (val: { b: number }) => ({ ...val, seen: val.b }) },
+      },
+    });
+    expect(p.fromFirestoreGet({ a: { b: 2 } }, readContext)).toEqual({
+      id: 'new',
+      a: { b: 20, seen: 20 },
+    });
+  });
+
+  it('P2: toFirestoreRestore clears deletedAt to null before validateWrite()', () => {
+    const p = createConverterPipeline({
+      schemas: { base: z.object({ name: z.string(), deletedAt: z.null().optional() }) },
+      softDelete: true,
+      timestamps: false,
+    });
+    const out = p.toFirestoreRestore(
+      { name: 'Ada', deletedAt: new Date('2025-01-01T00:00:00Z'), archivedAt: new Date('2025-01-02T00:00:00Z') },
+      createContext,
+      { validate: true },
+    );
+    expect(out).toEqual({ name: 'Ada', deletedAt: null });
+  });
+
+  it('P2: rejects colliding metadata field names when both are enabled', () => {
+    expect(() => createConverterPipeline({
+      softDelete: { field: 'updatedAt' },
+      timestamps: true,
+    })).toThrow(RangeError);
+    expect(() => createConverterPipeline({
+      timestamps: { createdAtField: 'same', updatedAtField: 'same' },
+    })).toThrow(RangeError);
+    expect(() => createConverterPipeline({
+      timestamps: { archivedAtField: 'rev' },
+      schemaVersion: 2,
+      versionField: 'rev',
+    })).toThrow(RangeError);
+    expect(() => createConverterPipeline({
+      parentalIdField: 'updatedAt',
+      timestamps: true,
+    })).toThrow(RangeError);
+    // Disabled timestamps/softDelete/parentalIdField should not collide.
+    expect(() => createConverterPipeline({
+      timestamps: false,
+      softDelete: { field: 'updatedAt' },
+      parentalIdField: false,
+    })).not.toThrow();
+  });
+
+  it('P1: aligns sentinelIssues() and validateWrite() on empty arrayUnion()/arrayRemove() with regex and exclusive bounds', () => {
+    const regexSchema = z.object({
+      codes: z.array(z.object({ code: z.string().regex(/^TAG_\d+$/) })).min(1),
+      tags: z.array(z.string().regex(/^[A-Z]{3}$/)).min(1),
+    });
+    const p = createConverterPipeline({ schemas: { base: regexSchema }, timestamps: false });
+    const u = arrayUnion();
+    const r = arrayRemove();
+    expect(p.toFirestoreCreate({ codes: u, tags: r }, createContext)).toMatchObject({ codes: u, tags: r });
+
+    const valibotExclusive = v.object({
+      ratios: v.pipe(v.array(v.pipe(v.number(), v.gtValue(0), v.ltValue(1))), v.minLength(1)),
+    });
+    const vp = createConverterPipeline({ schemas: { base: valibotExclusive }, timestamps: false });
+    expect(vp.toFirestoreCreate({ ratios: u }, createContext)).toMatchObject({ ratios: u });
+
+    const zodExclusive = z.object({
+      ratios: z.array(z.number().gt(0).lt(1)).min(1),
+      ints: z.array(z.number().int().gt(0).lt(5)).min(1),
+    });
+    const zp = createConverterPipeline({ schemas: { base: zodExclusive }, timestamps: false });
+    expect(zp.toFirestoreCreate({ ratios: u, ints: r }, createContext)).toMatchObject({ ratios: u, ints: r });
+
+    // Unsatisfiable element schema must be rejected consistently by both validateWrite and fieldSchemas (sentinelIssues).
+    const unsatArray = z.array(z.string().refine(() => false, 'nope')).min(1);
+    const fullUnsat = createConverterPipeline({ schemas: { base: z.object({ items: unsatArray }) }, timestamps: false });
+    const partialUnsat = createConverterPipeline({ fieldSchemas: { items: unsatArray }, timestamps: false });
+    expect(() => fullUnsat.toFirestoreCreate({ items: arrayUnion() }, createContext)).toThrow(SchemaValidationError);
+    expect(() => partialUnsat.toFirestoreUpdate({ items: arrayUnion() }, updateContext)).toThrow(SchemaValidationError);
   });
 });

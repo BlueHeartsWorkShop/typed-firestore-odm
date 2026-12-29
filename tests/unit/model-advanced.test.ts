@@ -232,14 +232,21 @@ describe('Model.extend and Model.withSubcollections', () => {
       owner: 'alice',
     });
 
-    // Default immutableFields ('id', 'createdAt') are preserved when base.immutableFields was undefined
+    // Non-empty immutableFields merges with the base default; timestamps are disabled here so 'createdAt' is not protected
     await doc.update({ title: 'Updated', owner: 'mallory', temp: 'drop', createdAt: 'forged' });
     expect(await doc.getRaw()).toEqual({
       title: 'Updated',
       extra: 'w1+w2',
       owner: 'alice',
       parentRef: 'p1',
+      createdAt: 'forged',
     });
+
+    // Explicit empty immutableFields clears inherited immutableFields
+    const Cleared = Extended.extend({ immutableFields: [] });
+    const clearedDoc = Cleared.collection(adapter, 'parents/p1/ext_items').doc('i1');
+    await clearedDoc.update({ owner: 'bob' });
+    expect(await clearedDoc.getRaw()).toMatchObject({ owner: 'bob' });
 
     expect(doc.subcollection('notes').path).toBe('parents/p1/ext_items/i1/notes');
     expect(doc.subcollection('logs').path).toBe('parents/p1/ext_items/i1/logs');
@@ -389,5 +396,82 @@ describe('Model.extend fieldSchemas', () => {
     expect(() => Base.pipeline.toFirestoreUpdate({ b: 's' }, context)).toThrow(SchemaValidationError);
     expect(Base.extend({ name: 'other' }).pipeline.toFirestoreUpdate({ a: 1 }, context)).toEqual({ a: 1 });
     expect(() => Base.extend({ name: 'other' }).pipeline.toFirestoreUpdate({ a: 's' }, context)).toThrow(SchemaValidationError);
+  });
+
+  it('ignores explicit undefined overrides in Model.extend() without clobbering base config', () => {
+    const beforeCreate = vi.fn((d: Record<string, unknown>) => d);
+    const Base = defineModel({
+      name: 'base_undef',
+      schemas: { base: z.object({ a: z.string() }) },
+      timestamps: false,
+      parentalIdField: 'pId',
+      validateOnGet: false,
+      hooks: { beforeCreate },
+      immutableFields: ['a'],
+    });
+    const Extended = Base.extend({
+      timestamps: undefined,
+      parentalIdField: undefined,
+      validateOnGet: undefined,
+      hooks: { beforeCreate: undefined },
+    });
+    expect(Extended.pipeline.autoTimestamps).toBe(false);
+    expect(Extended.options.parentalIdField).toBe('pId');
+    expect(Extended.options.validateOnGet).toBe(false);
+    expect(Extended.options.hooks?.beforeCreate).toBe(beforeCreate);
+    expect(Extended.options.immutableFields).toEqual(['a']);
+
+    const Cleared = Extended.extend({ immutableFields: [] });
+    expect(Cleared.options.immutableFields).toEqual([]);
+  });
+
+  it('ignores undefined subcollection entries and shallow-merges timestamps in Model.extend()', () => {
+    const child = defineModel({ name: 'child', schema: z.object({ x: z.number() }) });
+    const Base = defineModel({
+      name: 'r3_base',
+      schema: z.object({ title: z.string() }),
+      subcollections: { child },
+      timestamps: { createdAtField: 'cAt', updatedAtField: 'uAt' },
+    });
+    const ExtSub = Base.extend({ subcollections: { child: undefined as any, extra: undefined as any } });
+    const adapter = createMemoryAdapter();
+    const doc = ExtSub.collection(adapter).doc('d1');
+    expect(Object.keys(doc.sub)).toEqual(['child']);
+    expect(doc.sub.child.path).toBe('r3_base/d1/child');
+
+    const ExtTs = Base.extend({ timestamps: { updatedAtField: 'modifiedAt' } });
+    expect(ExtTs.pipeline.createdAtField).toBe('cAt');
+    expect(ExtTs.pipeline.updatedAtField).toBe('modifiedAt');
+
+    const DisabledTs = Base.extend({ timestamps: { enabled: false } });
+    expect(DisabledTs.pipeline.autoTimestamps).toBe(false);
+  });
+});
+
+describe('Round 4 model regressions', () => {
+  it('keeps timestamps disabled when extending timestamps: false with field names only, unless enabled: true is passed', () => {
+    const Base = defineModel({
+      name: 'r4_ts_base',
+      schema: z.object({ title: z.string() }),
+      timestamps: false,
+    });
+    const ExtFieldsOnly = Base.extend({
+      timestamps: { createdAtField: 'c' },
+    });
+    expect(ExtFieldsOnly.pipeline.autoTimestamps).toBe(false);
+    expect(ExtFieldsOnly.pipeline.createdAtField).toBe('c');
+
+    const ExtReenabled = Base.extend({
+      timestamps: { enabled: true, createdAtField: 'c' },
+    });
+    expect(ExtReenabled.pipeline.autoTimestamps).toBe(true);
+    expect(ExtReenabled.pipeline.createdAtField).toBe('c');
+
+    const ExtFromFieldsOnly = ExtFieldsOnly.extend({
+      timestamps: { updatedAtField: 'u' },
+    });
+    expect(ExtFromFieldsOnly.pipeline.autoTimestamps).toBe(false);
+    expect(ExtFromFieldsOnly.pipeline.createdAtField).toBe('c');
+    expect(ExtFromFieldsOnly.pipeline.updatedAtField).toBe('u');
   });
 });

@@ -220,6 +220,64 @@ await db.transaction(async tx => {
 
 `transforms`는 필드 하나를 방향별로 변환하고, `hooks`는 라이프사이클 단계에서 문서 전체를 다룹니다.
 
+## 10. YAML-First 런타임 로딩 & seeding
+
+YAML로부터 직접 Firestore 데이터를 로딩하고 시드하며, 코드 생성 단계 없이 런타임에서 사용합니다.
+
+```yaml
+# models.yaml
+schema: zod
+models:
+  users:
+    fields:
+      email: string(email)
+      displayName: string
+  posts:
+    fields:
+      title: string
+      likes: int = 0
+    parent: users
+```
+
+```ts
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+import {
+  defineDatabaseFromYaml,
+  loadDatabaseFromFile,
+  seedDatabase,
+  buildModelsFromYaml,
+} from '@blueheartsworkshop/typed-firestore-odm/yaml';
+
+const adapter = createMemoryAdapter();
+
+// YAML 텍스트로부터
+const db = defineDatabaseFromYaml(yamlText, adapter);
+
+// 파일로부터 (include 및 odm.config.yaml 지원)
+const db2 = loadDatabaseFromFile('./models.yaml', adapter);
+
+// 어댑터 바인딩 없이 모델 맵만 빌드
+const models = buildModelsFromYaml(yamlText);
+
+// 데이터 시드 — 기본 모드인 'set'은 idempotent upsert
+await seedDatabase(yamlText, adapter, { mode: 'set' });
+
+// 'create' 모드 — 이미 문서가 존재하면 실패
+// await seedDatabase(yamlText, adapter, { mode: 'create' });
+```
+
+**CLI 동등 명령어:**
+
+```sh
+# Dry-run: 실제 작성 없이 시드할 문서 목록을 출력
+pnpm exec typed-firestore-odm seed --dry-run
+
+# YAML 검사 없이 파일 실행
+pnpm exec typed-firestore-odm validate models.yaml
+```
+
+레시피 1(YAML 코드 생성, write filter, CI)에서도 `typed-firestore-odm validate`와 `typed-firestore-odm seed --dry-run`을 CI 친화적인 YAML 워크플로 명령어로 간단히 언급합니다.
+
 ```ts
 const Product = defineModel({
   name: 'products',

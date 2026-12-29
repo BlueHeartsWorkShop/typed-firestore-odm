@@ -1,10 +1,14 @@
+import { SchemaValidationError } from '../schema/standard-schema';
+import { deepFreeze } from '../converters/migrations';
 import type { AggregateResult, AggregateSpec, DocumentSnapshotLike, QueryConstraintSpec } from '../adapters/types';
 import type { FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue } from '../types/field-paths';
+import { isTimestampLike } from '../types/firestore';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import { getFieldByPath } from '../types/object-path';
-import { isPlainObject } from '../types/plain-object';
+import { isPlainObject, setOwnProperty } from '../types/plain-object';
 import { readModel, readModelData, readRaw } from './conversion';
 import type { ReadOptions } from './conversion';
+import { QueryConstraintError } from './errors';
 import type { AnyModel, ModelGetData } from './model-types';
 
 type QuerySource = (constraints: readonly QueryConstraintSpec[]) => Promise<readonly DocumentSnapshotLike[]>;
@@ -28,9 +32,134 @@ export interface PageResult<T> {
   readonly hasMore: boolean;
 }
 
+export type SoftDeleteMode = 'active' | 'include' | 'only';
+
 export interface StreamOptions {
   readonly pageSize?: number | undefined;
   readonly validate?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly maxPages?: number | undefined;
+  readonly maxItems?: number | undefined;
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (!signal?.aborted) return;
+  if (signal.reason !== undefined) throw signal.reason;
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  throw err;
+}
+
+function hasExactKeys(value: object, k1: string, k2: string): boolean {
+  const keys = Object.keys(value);
+  return keys.length === 2 && Object.hasOwn(value, k1) && Object.hasOwn(value, k2);
+}
+
+function cursorTimestampParts(value: object): readonly [number, number] | undefined {
+  if (value instanceof Date) {
+    const millis = value.getTime();
+    if (Number.isNaN(millis)) return [NaN, NaN];
+    const seconds = Math.floor(millis / 1000);
+    return [seconds, (millis - seconds * 1000) * 1_000_000];
+  }
+  if (isTimestampLike(value)) return [value.seconds, value.nanoseconds];
+  return undefined;
+}
+
+function sameValueZero(a: unknown, b: unknown): boolean {
+  return a === b || (Number.isNaN(a) && Number.isNaN(b));
+}
+
+function isGeoPointLike(value: object): value is { readonly latitude: number; readonly longitude: number } {
+  if (value instanceof Date || Array.isArray(value) || value instanceof Map || value instanceof Set ||
+    value instanceof RegExp || value instanceof Uint8Array ||
+    !('latitude' in value) || typeof value.latitude !== 'number' ||
+    !('longitude' in value) || typeof value.longitude !== 'number') {
+    return false;
+  }
+  if (isPlainObject(value)) {
+    return Number.isFinite(value.latitude) && Number.isFinite(value.longitude) &&
+      hasExactKeys(value, 'latitude', 'longitude');
+  }
+  const obj: object = value;
+  return !('isEqual' in obj) || typeof (obj as { isEqual: unknown }).isEqual === 'function';
+}
+
+function isDocRefLike(value: object): value is { readonly id: string; readonly path: string } {
+  if (!('path' in value && typeof value.path === 'string' &&
+    'id' in value && typeof value.id === 'string' &&
+    !('exists' in value))) {
+    return false;
+  }
+  if (isPlainObject(value)) {
+    return hasExactKeys(value, 'id', 'path');
+  }
+  return 'firestore' in value || 'parent' in value;
+}
+
+function cursorValuesEqual(a: unknown, b: unknown, depth = 0): boolean {
+  if (sameValueZero(a, b)) return true;
+  if (depth > 32) return false;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  const tsA = cursorTimestampParts(a);
+  const tsB = cursorTimestampParts(b);
+  if (tsA !== undefined || tsB !== undefined) {
+    return tsA !== undefined && tsB !== undefined && sameValueZero(tsA[0], tsB[0]) && sameValueZero(tsA[1], tsB[1]);
+  }
+  if (a instanceof Uint8Array || b instanceof Uint8Array) {
+    return a instanceof Uint8Array && b instanceof Uint8Array &&
+      a.length === b.length && a.every((byte, i) => byte === b[i]);
+  }
+  if (a instanceof RegExp || b instanceof RegExp) {
+    return a instanceof RegExp && b instanceof RegExp && a.source === b.source && a.flags === b.flags;
+  }
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
+    const entriesB = [...b.entries()];
+    const matched = new Set<number>();
+    for (const [keyA, valA] of a.entries()) {
+      const index = entriesB.findIndex(
+        ([keyB, valB], i) => !matched.has(i) &&
+          cursorValuesEqual(keyA, keyB, depth + 1) &&
+          cursorValuesEqual(valA, valB, depth + 1),
+      );
+      if (index === -1) return false;
+      matched.add(index);
+    }
+    return true;
+  }
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
+    const valuesB = [...b.values()];
+    const matched = new Set<number>();
+    for (const valA of a.values()) {
+      const index = valuesB.findIndex((valB, i) => !matched.has(i) && cursorValuesEqual(valA, valB, depth + 1));
+      if (index === -1) return false;
+      matched.add(index);
+    }
+    return true;
+  }
+  if (isGeoPointLike(a) && isGeoPointLike(b)) {
+    return sameValueZero(a.latitude, b.latitude) && sameValueZero(a.longitude, b.longitude);
+  }
+  if (isDocRefLike(a) && isDocRefLike(b)) {
+    return a.path === b.path && a.id === b.id;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) &&
+      a.length === b.length && a.every((item, i) => cursorValuesEqual(item, b[i], depth + 1));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    return keysA.length === keysB.length &&
+      keysA.every(key => Object.hasOwn(b, key) && cursorValuesEqual(a[key], b[key], depth + 1));
+  }
+  return false;
+}
+
+function cursorsEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((item, i) => cursorValuesEqual(item, b[i]));
 }
 
 export type TypedAggregateFieldSpec<T> =
@@ -89,12 +218,22 @@ export interface QuerySpec<T, TSelect extends readonly FieldPath<T>[] | undefine
 }
 
 /** Result type of a query built from a spec: narrowed only when the spec selects fields. */
-export type QuerySpecResult<TResult, TProjection, TSelect> =
-  TSelect extends readonly (infer F extends string)[] ? SelectResult<TProjection, F> : TResult;
+export type QuerySpecResult<
+  TResult,
+  TProjection,
+  TSelect,
+  TInjectId extends boolean | undefined = true,
+> =
+  TSelect extends readonly (infer F extends string)[] ? SelectResult<TProjection, F, TInjectId> : TResult;
 
-export type QuerySpecRaw<TRaw, TQuery, TSelect> =
+export type QuerySpecRaw<
+  TRaw,
+  TQuery,
+  TSelect,
+  TInjectId extends boolean | undefined = true,
+> =
   TSelect extends readonly (infer F extends string)[]
-    ? string extends keyof TRaw ? TRaw : SelectResult<TQuery, F>
+    ? string extends keyof TRaw ? TRaw : SelectResult<TQuery, F, TInjectId>
     : TRaw;
 
 function isOperatorMap(value: unknown): value is Record<string, unknown> {
@@ -163,24 +302,160 @@ export class TypedQuery<
     private readonly constraints: readonly QueryConstraintSpec[] = [],
     private readonly isCollectionGroup = false,
     private readonly knownParentId?: string | null,
+    private readonly softDeleteMode: SoftDeleteMode = 'active',
+    private readonly archiveMode = false,
   ) {}
 
-  private append<TNext = TResult, TNextRaw = TRaw>(
-    constraint: QueryConstraintSpec,
-  ): TypedQuery<TModel, TNext, TQuery, TNextRaw, TProjection> {
+  private clone(
+    constraints: readonly QueryConstraintSpec[],
+    softDeleteMode: SoftDeleteMode = this.softDeleteMode,
+  ): TypedQuery<TModel, any, TQuery, any, TProjection> {
     return new TypedQuery(
       this.model,
       this.source,
       this.aggregateSource,
-      [...this.constraints, constraint],
+      constraints,
       this.isCollectionGroup,
       this.knownParentId,
+      softDeleteMode,
+      this.archiveMode,
     );
   }
 
+  private append<TNext = TResult, TNextRaw = TRaw>(
+    constraint: QueryConstraintSpec,
+  ): TypedQuery<TModel, TNext, TQuery, TNextRaw, TProjection> {
+    return this.clone([...this.constraints, constraint]);
+  }
+
+  // Firestore semantics: `where(deletedAtField, '==', null)` only matches docs where the field is explicitly `null`.
+  private resolveConstraints(
+    options?: ReadOptions,
+    constraints: readonly QueryConstraintSpec[] = this.constraints,
+  ): readonly QueryConstraintSpec[] {
+    const { deletedAtField } = this.model.pipeline;
+    if (deletedAtField === undefined) return constraints;
+    if (this.softDeleteMode === 'only') {
+      const deletedFilters = constraints.filter(
+        (c): c is Extract<QueryConstraintSpec, { type: 'where' }> => c.type === 'where' && c.field === deletedAtField,
+      );
+      for (const filter of deletedFilters) {
+        if ((filter.op === '==' && filter.value === null) ||
+          (filter.op === 'in' && Array.isArray(filter.value) && filter.value.length > 0 && filter.value.every(v => v === null))) {
+          throw new QueryConstraintError(
+            `Cannot combine onlyDeleted() with a filter requiring "${deletedAtField}" to be null`,
+            { operation: 'query' },
+          );
+        }
+      }
+      const impliesDeleted = (filter: (typeof deletedFilters)[number]): boolean =>
+        (filter.op === '!=' && filter.value === null) ||
+        (filter.op === '==' && filter.value !== null && filter.value !== undefined) ||
+        ((filter.op === '<' || filter.op === '<=' || filter.op === '>' || filter.op === '>=') &&
+          filter.value !== null && filter.value !== undefined) ||
+        filter.op === 'not-in' ||
+        (filter.op === 'in' && Array.isArray(filter.value) && filter.value.length > 0 &&
+          filter.value.every(v => v !== null && v !== undefined));
+      if (deletedFilters.some(impliesDeleted)) {
+        return constraints;
+      }
+      return [{ type: 'where', field: deletedAtField, op: '!=', value: null }, ...constraints];
+    }
+    if (this.softDeleteMode === 'include' || options?.includeDeleted === true) return constraints;
+    if (constraints.some(c => c.type === 'where' && c.field === deletedAtField)) return constraints;
+    return [{ type: 'where', field: deletedAtField, op: '==', value: null }, ...constraints];
+  }
+
+  private readSnapshotData(
+    snapshot: DocumentSnapshotLike,
+    raw: Record<string, unknown> | undefined,
+    options?: ReadOptions,
+  ): TResult | undefined {
+    if (!this.archiveMode) {
+      return readModelData(this.model, snapshot, raw, options, this.knownParentId) as TResult | undefined;
+    }
+    if (raw === undefined) return undefined;
+    if (options?.validate !== true) {
+      return readModelData(
+        this.model,
+        snapshot,
+        raw,
+        { ...options, validate: false, includeDeleted: true },
+        this.knownParentId,
+      ) as TResult | undefined;
+    }
+    const { archivedAtField } = this.model.pipeline;
+    const hasArchivedAt = Object.hasOwn(raw, archivedAtField);
+    const archivedAtValue = hasArchivedAt ? raw[archivedAtField] : undefined;
+    if (!this.model.pipeline.autoTimestamps || !hasArchivedAt) {
+      return readModelData(
+        this.model,
+        snapshot,
+        raw,
+        { ...options, includeDeleted: true },
+        this.knownParentId,
+      ) as TResult | undefined;
+    }
+    let result: unknown;
+    try {
+      result = readModelData(
+        this.model,
+        snapshot,
+        raw,
+        { ...options, includeDeleted: true },
+        this.knownParentId,
+      );
+    } catch (err) {
+      if (!(err instanceof SchemaValidationError)) throw err;
+      const touchesArchivedAt = err.issues.some(issue => {
+        const first = issue.path?.[0];
+        const key = typeof first === 'object' && first !== null ? first.key : first;
+        return first === undefined || key === archivedAtField;
+      });
+      if (!touchesArchivedAt) throw err;
+      const input = { ...raw };
+      delete input[archivedAtField];
+      result = readModelData(
+        this.model,
+        snapshot,
+        input,
+        { ...options, includeDeleted: true },
+        this.knownParentId,
+      );
+    }
+    if (result === undefined) return undefined;
+    if (typeof result !== 'object' || result === null || Object.hasOwn(result, archivedAtField)) {
+      return result as TResult;
+    }
+    const wasFrozen = Object.isFrozen(result);
+    const output = { ...(result as Record<string, unknown>) };
+    setOwnProperty(output, archivedAtField, wasFrozen ? deepFreeze(archivedAtValue) : archivedAtValue);
+    return (wasFrozen ? Object.freeze(output) : output) as TResult;
+  }
+
+  private readSnapshot(snapshot: DocumentSnapshotLike, options?: ReadOptions): TResult | undefined {
+    if (!this.archiveMode) {
+      return readModel(this.model, snapshot, options, this.knownParentId) as TResult | undefined;
+    }
+    return this.readSnapshotData(snapshot, snapshot.exists ? snapshot.data() : undefined, options);
+  }
+
   private resolveReadOptions(options?: ReadOptions): ReadOptions | undefined {
-    if (options?.validate !== undefined) return options;
-    return this.constraints.some(({ type }) => type === 'select') ? { ...options, validate: false } : options;
+    const base = options?.validate !== undefined
+      ? options
+      : (this.constraints.some(({ type }) => type === 'select') ? { ...options, validate: false } : options);
+    if (this.softDeleteMode !== 'active' && base?.includeDeleted === undefined) {
+      return { ...base, includeDeleted: true };
+    }
+    return base;
+  }
+
+  includeDeleted(): TypedQuery<TModel, TResult, TQuery, TRaw, TProjection> {
+    return this.clone(this.constraints, 'include');
+  }
+
+  onlyDeleted(): TypedQuery<TModel, TResult, TQuery, TRaw, TProjection> {
+    return this.clone(this.constraints, 'only');
   }
 
   /** Appends every clause of a declarative spec, as the equivalent chained calls would. */
@@ -188,19 +463,12 @@ export class TypedQuery<
     spec: QuerySpec<TQuery, TSelect>,
   ): TypedQuery<
     TModel,
-    QuerySpecResult<TResult, TProjection, TSelect>,
+    QuerySpecResult<TResult, TProjection, TSelect, TModel['injectId']>,
     TQuery,
-    QuerySpecRaw<TRaw, TQuery, TSelect>,
+    QuerySpecRaw<TRaw, TQuery, TSelect, TModel['injectId']>,
     TProjection
   > {
-    return new TypedQuery(
-      this.model,
-      this.source,
-      this.aggregateSource,
-      [...this.constraints, ...toConstraints(spec)],
-      this.isCollectionGroup,
-      this.knownParentId,
-    );
+    return this.clone([...this.constraints, ...toConstraints(spec)]);
   }
 
   where<P extends QueryField<TQuery>, Op extends WhereFilterOp>(
@@ -219,9 +487,9 @@ export class TypedQuery<
     ...fields: Fields
   ): TypedQuery<
     TModel,
-    SelectResult<TProjection, Fields[number]>,
+    SelectResult<TProjection, Fields[number], TModel['injectId']>,
     TQuery,
-    string extends keyof TRaw ? TRaw : SelectResult<TQuery, Fields[number]>,
+    string extends keyof TRaw ? TRaw : SelectResult<TQuery, Fields[number], TModel['injectId']>,
     TProjection
   > {
     return this.append({ type: 'select', fields });
@@ -254,16 +522,16 @@ export class TypedQuery<
   async get(options?: ReadOptions): Promise<readonly TResult[]> {
     const readOptions = this.resolveReadOptions(options);
     const items: TResult[] = [];
-    for (const snapshot of await this.source(this.constraints)) {
-      const data = readModel(this.model, snapshot, readOptions, this.knownParentId);
-      if (data !== undefined) items.push(data as TResult);
+    for (const snapshot of await this.source(this.resolveConstraints(options))) {
+      const data = this.readSnapshot(snapshot, readOptions);
+      if (data !== undefined) items.push(data);
     }
     return items;
   }
 
   async getRaw(): Promise<readonly TRaw[]> {
     const items: TRaw[] = [];
-    for (const snapshot of await this.source(this.constraints)) {
+    for (const snapshot of await this.source(this.resolveConstraints())) {
       const data = readRaw(this.model, snapshot);
       if (data !== undefined) items.push(data as TRaw);
     }
@@ -275,10 +543,10 @@ export class TypedQuery<
       const constraint = this.constraints[index]!;
       if (!('count' in constraint)) continue;
       if (constraint.type === 'limitToLast' || constraint.count === 0) {
-        const [snapshot] = await this.source(this.constraints);
+        const [snapshot] = await this.source(this.resolveConstraints(options));
         return snapshot === undefined
           ? undefined
-          : readModel(this.model, snapshot, this.resolveReadOptions(options), this.knownParentId) as TResult | undefined;
+          : this.readSnapshot(snapshot, this.resolveReadOptions(options));
       }
       break;
     }
@@ -286,7 +554,7 @@ export class TypedQuery<
   }
 
   aggregate<TSpec extends TypedAggregateSpec<TQuery>>(spec: TSpec): Promise<AggregateResult<TSpec>> {
-    return this.aggregateSource(spec, this.constraints);
+    return this.aggregateSource(spec, this.resolveConstraints());
   }
 
   async count(): Promise<number> {
@@ -310,7 +578,8 @@ export class TypedQuery<
     const inequalityFields = new Set<string>();
     const effectiveConstraints: QueryConstraintSpec[] = [];
     let selectedFields: readonly string[] | undefined;
-    for (const constraint of this.constraints) {
+    const sourceConstraints = this.resolveConstraints();
+    for (const constraint of sourceConstraints) {
       switch (constraint.type) {
         case 'limit':
         case 'limitToLast':
@@ -359,38 +628,71 @@ export class TypedQuery<
     const hasMore = snapshots.length > options.pageSize;
     const pageLength = Math.min(snapshots.length, options.pageSize);
     const validate = options.validate ?? (selectedFields === undefined ? undefined : false);
-    const readOptions = validate === undefined ? undefined : { validate };
+    const readOptions = this.resolveReadOptions(validate === undefined ? undefined : { validate });
     const lastSnapshot = hasMore ? snapshots[pageLength - 1] : undefined;
     const lastData = lastSnapshot?.exists ? lastSnapshot.data() : undefined;
     let nextCursor: unknown[] | undefined;
     if (lastSnapshot !== undefined) {
       nextCursor = [];
       for (const { field } of orders) {
-        nextCursor.push(field === '__name__'
+        const value = field === '__name__'
           ? (this.isCollectionGroup ? lastSnapshot.path : lastSnapshot.id)
-          : (lastData === undefined ? undefined : getFieldByPath(lastData, field)));
+          : (lastData === undefined ? undefined : getFieldByPath(lastData, field));
+        if (value === undefined) {
+          throw new Error(
+            `Cannot compute pagination cursor: field "${field}" is undefined on document "${lastSnapshot.path}"`,
+          );
+        }
+        nextCursor.push(value);
       }
     }
     const items: TResult[] = [];
     for (let index = 0; index < pageLength; index++) {
       const snapshot = snapshots[index]!;
       const data = snapshot === lastSnapshot
-        ? readModelData(this.model, snapshot, lastData, readOptions, this.knownParentId)
-        : readModel(this.model, snapshot, readOptions, this.knownParentId);
-      if (data !== undefined) items.push(data as TResult);
+        ? this.readSnapshotData(snapshot, lastData, readOptions)
+        : this.readSnapshot(snapshot, readOptions);
+      if (data !== undefined) items.push(data);
     }
     return { items, nextCursor, hasMore };
   }
 
   async *stream(options?: StreamOptions): AsyncGenerator<TResult, void, void> {
     const pageSize = options?.pageSize ?? 100;
+    const signal = options?.signal;
+    const maxPages = options?.maxPages;
+    const maxItems = options?.maxItems;
+    throwIfAborted(signal);
+    if (!Number.isInteger(pageSize) || pageSize < 1) {
+      throw new RangeError('pageSize must be an integer >= 1');
+    }
+    if (maxPages !== undefined && (!Number.isInteger(maxPages) || maxPages < 0)) {
+      throw new RangeError('maxPages must be a non-negative integer');
+    }
+    if (maxItems !== undefined && (!Number.isInteger(maxItems) || maxItems < 0)) {
+      throw new RangeError('maxItems must be a non-negative integer');
+    }
+    if (maxPages === 0 || maxItems === 0) return;
+
     let cursor: readonly unknown[] | undefined;
+    let pagesFetched = 0;
+    let itemsYielded = 0;
     while (true) {
+      throwIfAborted(signal);
       const page = await this.paginate({ pageSize, cursor, validate: options?.validate });
+      throwIfAborted(signal);
+      pagesFetched++;
       for (const item of page.items) {
+        throwIfAborted(signal);
         yield item;
+        itemsYielded++;
+        if (maxItems !== undefined && itemsYielded >= maxItems) return;
       }
       if (!page.hasMore || page.nextCursor === undefined) break;
+      if (maxPages !== undefined && pagesFetched >= maxPages) break;
+      if (cursor !== undefined && cursorsEqual(cursor, page.nextCursor)) {
+        throw new Error('Pagination cursor did not advance; aborting stream to prevent an infinite loop.');
+      }
       cursor = page.nextCursor;
     }
   }

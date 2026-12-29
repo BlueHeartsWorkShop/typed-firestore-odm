@@ -27,9 +27,9 @@ export class CollectionGroup<TModel extends AnyModel> {
     spec: QuerySpec<ModelGetData<TModel>, TSelect> | undefined,
   ): TypedQuery<
     TModel,
-    QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect>,
+    QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect, TModel['injectId']>,
     ModelGetData<TModel>,
-    QuerySpecRaw<Record<string, unknown>, ModelGetData<TModel>, TSelect>
+    QuerySpecRaw<Record<string, unknown>, ModelGetData<TModel>, TSelect, TModel['injectId']>
   >;
   query(): TypedQuery<TModel>;
   query(spec?: QuerySpec<ModelGetData<TModel>, any>): TypedQuery<TModel, any, ModelGetData<TModel>, any> {
@@ -43,17 +43,25 @@ export class CollectionGroup<TModel extends AnyModel> {
     return spec === undefined ? query : query.apply(spec);
   }
 
+  includeDeleted(): TypedQuery<TModel> {
+    return this.query().includeDeleted();
+  }
+
+  onlyDeleted(): TypedQuery<TModel> {
+    return this.query().onlyDeleted();
+  }
+
   find<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
     spec?: QuerySpec<ModelGetData<TModel>, TSelect>,
     options?: ReadOptions,
-  ): Promise<readonly QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect>[]> {
+  ): Promise<readonly QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect, TModel['injectId']>[]> {
     return this.query().apply<TSelect>(spec ?? {}).get(options);
   }
 
   findOne<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
     spec?: QuerySpec<ModelGetData<TModel>, TSelect>,
     options?: ReadOptions,
-  ): Promise<QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect> | undefined> {
+  ): Promise<QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect, TModel['injectId']> | undefined> {
     return this.query().apply<TSelect>(spec ?? {}).first(options);
   }
 
@@ -71,7 +79,7 @@ export class CollectionGroup<TModel extends AnyModel> {
 
   select<const Fields extends readonly FieldPath<ModelGetData<TModel>>[]>(
     ...fields: Fields
-  ): TypedQuery<TModel, SelectResult<ModelGetData<TModel>, Fields[number]>> {
+  ): TypedQuery<TModel, SelectResult<ModelGetData<TModel>, Fields[number], TModel['injectId']>> {
     return this.query().select(...fields);
   }
 

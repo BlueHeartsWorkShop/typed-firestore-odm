@@ -1,6 +1,6 @@
 {
   "name": "@blueheartsworkshop/typed-firestore-odm",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.",
   "type": "module",
   "license": "MIT",
@@ -15,6 +15,8 @@
     "typescript",
     "type-safe",
     "standard-schema",
+    "yaml",
+    "declarative",
     "zod",
     "zod-v4",
     "valibot",
@@ -40,7 +42,7 @@
   "engines": {
     "node": ">=20"
   },
-  "sideEffects": false,
+  "sideEffects": ["./dist/cli.mjs"],
   "publishConfig": {
     "access": "public"
   },
@@ -95,6 +97,16 @@
         "default": "./dist/zod/index.cjs"
       }
     },
+    "./yaml": {
+      "import": {
+        "types": "./dist/yaml/index.d.mts",
+        "default": "./dist/yaml/index.mjs"
+      },
+      "require": {
+        "types": "./dist/yaml/index.d.cts",
+        "default": "./dist/yaml/index.cjs"
+      }
+    },
     "./codegen": {
       "import": {
         "types": "./dist/codegen/index.d.mts",
@@ -139,13 +151,17 @@
   "peerDependencies": {
     "firebase": ">=11.0.0",
     "firebase-admin": ">=12.0.0",
-    "zod": ">=3.24.0 || >=4.0.0"
+    "valibot": ">=1.0.0",
+    "zod": ">=3.24.0"
   },
   "peerDependenciesMeta": {
     "firebase-admin": {
       "optional": true
     },
     "firebase": {
+      "optional": true
+    },
+    "valibot": {
       "optional": true
     },
     "zod": {

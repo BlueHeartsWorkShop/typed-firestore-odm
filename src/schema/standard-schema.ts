@@ -1,6 +1,12 @@
 import type { AnyStandardSchema, InferSchemaInput, InferSchemaOutput } from '../types/schema';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 
+function formatIssue(issue: StandardSchemaV1.Issue): string {
+  if (!issue.path || issue.path.length === 0) return issue.message;
+  const path = issue.path.map(segment => (segment !== null && typeof segment === 'object' ? String(segment.key) : String(segment))).join('.');
+  return `${path}: ${issue.message}`;
+}
+
 export class SchemaValidationError extends Error {
   readonly issues: readonly StandardSchemaV1.Issue[];
   readonly schemaName: string | undefined;
@@ -9,7 +15,7 @@ export class SchemaValidationError extends Error {
     issues: readonly StandardSchemaV1.Issue[],
     schemaName?: string | undefined,
   ) {
-    super(issues.map(issue => issue.message).join('; ') || 'Schema validation failed');
+    super(issues.map(formatIssue).join('; ') || 'Schema validation failed');
     this.name = 'SchemaValidationError';
     this.issues = issues;
     this.schemaName = schemaName;
@@ -30,6 +36,8 @@ export function isStandardSchema(value: unknown): value is StandardSchemaV1 {
   const standard = value['~standard'];
   return typeof standard === 'object'
     && standard !== null
+    && 'version' in standard
+    && standard.version === 1
     && 'validate' in standard
     && typeof standard.validate === 'function';
 }
@@ -56,6 +64,7 @@ export function safeValidateSchema<S extends AnyStandardSchema>(
 ): ValidationResult<InferSchemaOutput<S>> {
   const result = schema['~standard'].validate(value);
   if (isPromiseLike(result)) {
+    result.then(undefined, () => {});
     throw new Error('Schema validation is asynchronous. Use safeValidateSchemaAsync');
   }
   return toValidationResult(result as StandardSchemaV1.Result<InferSchemaOutput<S>>);

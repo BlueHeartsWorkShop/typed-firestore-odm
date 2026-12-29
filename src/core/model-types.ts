@@ -41,11 +41,25 @@ export type ScopeDefinitions<TSchemas extends SchemaSet, TInjectId extends boole
 type InjectIdMeta<T, TInjectId extends boolean | undefined> =
   TInjectId extends false
     ? T
-    : 'id' extends keyof T
+    : 0 extends (1 & T)
       ? T
-      : T extends object
-        ? Prettify<T & { readonly id: string }>
-        : T;
+      : T extends unknown
+        ? T extends object
+          ? string extends keyof T
+            ? string extends T['id' & keyof T]
+              ? undefined extends T['id' & keyof T]
+                ? Prettify<T & { readonly id: string }>
+                : T
+              : T
+            : 'id' extends keyof T
+              ? ({} extends Pick<T, 'id'>
+                ? Prettify<Omit<T, 'id'> & { readonly id: string }>
+                : undefined extends T['id']
+                  ? Prettify<Omit<T, 'id'> & { readonly id: string }>
+                  : T)
+              : Prettify<T & { readonly id: string }>
+          : T
+        : never;
 
 export type ModelGetData<M extends AnyModel> = InjectIdMeta<InferGetData<M['schemas']>, M['injectId']>;
 export type ModelSetInput<M extends AnyModel> = WithFieldValue<InferSetInput<M['schemas']>>;
@@ -53,12 +67,30 @@ export type ModelMergeSetInput<M extends AnyModel> = PartialWithFieldValue<Infer
 export type ModelCreateInput<M extends AnyModel> = WithFieldValue<InferCreateInput<M['schemas']>>;
 type PartialWrite<T> = T extends object ? UpdateData<T> : never;
 export type ModelUpdateInput<M extends AnyModel> = PartialWrite<InferSetInput<M['schemas']>>;
+type ArchivedDataMeta<T, TInjectId extends boolean | undefined> =
+  T extends unknown
+    ? T extends object
+      ? string extends keyof T
+        ? (TInjectId extends false
+          ? T
+          : { [K in keyof T as K extends 'id' ? never : K]: T[K] }) extends infer TBase
+          ? TimestampLike extends T['archivedAt' & keyof T]
+            ? undefined extends T['archivedAt' & keyof T]
+              ? Prettify<TBase & { readonly archivedAt?: TimestampLike }>
+              : TBase
+            : TBase
+          : never
+        : (TInjectId extends false
+          ? Omit<T, 'archivedAt'>
+          : Omit<T, 'id' | 'archivedAt'>) & {
+          readonly archivedAt?: TimestampLike;
+        }
+      : T
+    : never;
 export type ModelArchivedData<M extends AnyModel> =
   0 extends (1 & InferBaseData<M['schemas']>)
     ? any
-    : (M['injectId'] extends false
-        ? InferBaseData<M['schemas']>
-        : Omit<InferBaseData<M['schemas']>, 'id'>) & {
-        readonly archivedAt?: TimestampLike;
-      };
+    : unknown extends InferBaseData<M['schemas']>
+      ? unknown
+      : ArchivedDataMeta<InferBaseData<M['schemas']>, M['injectId']>;
 export type ModelSubcollections<M extends AnyModel> = M['subcollections'];

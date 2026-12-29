@@ -1,14 +1,80 @@
+import {
+  DocumentAlreadyExistsError,
+  DocumentNotFoundError,
+  InvalidPathError,
+  OdmError,
+  QueryConstraintError,
+  TransactionConflictError,
+} from '../core/errors';
 import { isFieldValueSentinel, isTimestampLike } from '../types/firestore';
 import type { TimestampLike, WhereFilterOp } from '../types/firestore';
+import { splitPath } from '../types/paths';
 import { isPlainObject } from '../types/plain-object';
-import { getFieldByPath, projectFields, queueWrites } from './shared';
+import {
+  assertBatchLimit,
+  getFieldByPath,
+  MAX_BATCH_WRITES,
+  observeOperation,
+  planLimits,
+  projectFields,
+  queueWrites,
+  safeNotify,
+  UserCallbackError,
+} from './shared';
 import type { Write } from './shared';
 import type {
-  AggregateResult, AggregateSpec, DocumentSnapshotLike, FirestoreAdapter, QueryConstraintSpec,
+  AdapterCapabilities,
+  AggregateResult,
+  AggregateSpec,
+  DocumentSnapshotLike,
+  FirestoreAdapter,
+  OdmObserver,
+  QueryConstraintSpec,
 } from './types';
 
 type DocumentData = Record<string, unknown>;
 type Store = Map<string, DocumentData>;
+
+const MEMORY_CAPABILITIES: AdapterCapabilities = Object.freeze({
+  supportsBatchCreate: true,
+  supportsServerProjection: true,
+  supportsBatchGet: true,
+  maxBatchWrites: MAX_BATCH_WRITES,
+});
+
+function hasExactKeys(value: object, k1: string, k2: string): boolean {
+  const keys = Object.keys(value);
+  return keys.length === 2 && Object.hasOwn(value, k1) && Object.hasOwn(value, k2);
+}
+
+function isGeoPointLike(value: unknown): value is { readonly latitude: number; readonly longitude: number } {
+  if (typeof value !== 'object' || value === null ||
+    value instanceof Date || Array.isArray(value) || value instanceof Map || value instanceof Set ||
+    value instanceof RegExp || value instanceof Uint8Array ||
+    !('latitude' in value) || typeof value.latitude !== 'number' ||
+    !('longitude' in value) || typeof value.longitude !== 'number') {
+    return false;
+  }
+  if (isPlainObject(value)) {
+    return Number.isFinite(value.latitude) && Number.isFinite(value.longitude) &&
+      hasExactKeys(value, 'latitude', 'longitude');
+  }
+  const obj: object = value;
+  return !('isEqual' in obj) || typeof (obj as { isEqual: unknown }).isEqual === 'function';
+}
+
+function isDocRefLike(value: unknown): value is { readonly path: string; readonly id: string } {
+  if (typeof value !== 'object' || value === null ||
+    !('path' in value) || typeof value.path !== 'string' ||
+    !('id' in value) || typeof value.id !== 'string' ||
+    ('exists' in value)) {
+    return false;
+  }
+  if (isPlainObject(value)) {
+    return hasExactKeys(value, 'id', 'path');
+  }
+  return 'firestore' in value || 'parent' in value;
+}
 
 export class MemoryTimestamp implements TimestampLike {
   constructor(
@@ -45,6 +111,33 @@ function cloneValueInner(value: unknown, ancestors: WeakSet<object>): unknown {
   if (value instanceof Date) return new Date(value.getTime());
   if (isTimestampLike(value)) return new MemoryTimestamp(value.seconds, value.nanoseconds);
   if (value instanceof Uint8Array) return new Uint8Array(value);
+  if (value instanceof RegExp) return new RegExp(value.source, value.flags);
+  if (value instanceof Map) {
+    if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
+    ancestors.add(value);
+    try {
+      const cloned = new Map<unknown, unknown>();
+      for (const [k, v] of value.entries()) {
+        cloned.set(cloneValueInner(k, ancestors), cloneValueInner(v, ancestors));
+      }
+      return cloned;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (value instanceof Set) {
+    if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
+    ancestors.add(value);
+    try {
+      const cloned = new Set<unknown>();
+      for (const item of value.values()) cloned.add(cloneValueInner(item, ancestors));
+      return cloned;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (isDocRefLike(value)) return isPlainObject(value) ? { id: value.id, path: value.path } : value;
+  if (isGeoPointLike(value)) return isPlainObject(value) ? { latitude: value.latitude, longitude: value.longitude } : value;
   if (Array.isArray(value)) {
     if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
     ancestors.add(value);
@@ -99,6 +192,13 @@ export interface MemoryAdapterOptions {
    * semantics (the operand replaces the value); this only surfaces legacy data. Not called for missing fields.
    */
   readonly onNonNumericIncrement?: ((info: NonNumericIncrementInfo) => void) | undefined;
+  readonly observer?: OdmObserver | undefined;
+  /**
+   * Mirrors Firestore's `ignoreUndefinedProperties`. When `true`, object properties whose value is `undefined`
+   * are omitted; by default (`false`) they are rejected with `invalid-argument`. `undefined` array elements
+   * are always rejected.
+   */
+  readonly ignoreUndefinedProperties?: boolean | undefined;
 }
 
 type IncrementDiagnostics = {
@@ -111,16 +211,26 @@ function childDiagnostics(diagnostics: IncrementDiagnostics | undefined, key: st
   return diagnostics && { ...diagnostics, field: diagnostics.field === '' ? key : `${diagnostics.field}.${key}` };
 }
 
+function normalizePath(path: string): string {
+  return splitPath(path).join('/');
+}
+
+function isMapObject(value: unknown): value is DocumentData {
+  return isPlainObject(value) && !isTimestampLike(value);
+}
+
 const deleted = Symbol('deleted field');
 
 function setField(data: DocumentData, field: string, value: unknown): void {
   const keys = field.split('.');
   const last = keys.pop();
-  if (last === undefined || last === '' || keys.includes('')) throw new Error(`Invalid field path: ${field}`);
+  if (last === undefined || last === '' || keys.includes('')) {
+    throw new InvalidPathError(`Invalid field path: ${field}`, { path: field });
+  }
   let parent = data;
   for (const key of keys) {
     const child = ownValue(parent, key);
-    if (isPlainObject(child)) {
+    if (isMapObject(child)) {
       parent = child;
     } else {
       if (value === deleted) return;
@@ -139,6 +249,7 @@ function resolveValue(
   now: MemoryTimestamp,
   merge = false,
   diagnostics?: IncrementDiagnostics,
+  ancestors: WeakSet<object> = new WeakSet(),
 ): unknown {
   if (isFieldValueSentinel(value)) {
     const array: readonly unknown[] = Array.isArray(previous) ? previous : [];
@@ -152,7 +263,7 @@ function resolveValue(
       case 'arrayUnion': {
         const result = array.map(cloneValue);
         for (const element of value.elements) {
-          if (!includesValue(result, element)) result.push(cloneValue(element));
+          if (!includesValue(result, element)) result.push(cloneValueInner(element, ancestors));
         }
         return result;
       }
@@ -160,8 +271,8 @@ function resolveValue(
       case 'deleteField': return deleted;
     }
   }
-  if (!isPlainObject(value) || isTimestampLike(value)) return cloneValue(value);
-  return resolveMap(value, previous, now, merge, diagnostics);
+  if (!isMapObject(value)) return cloneValueInner(value, ancestors);
+  return resolveMap(value, previous, now, merge, diagnostics, ancestors);
 }
 
 function resolveMap(
@@ -170,17 +281,169 @@ function resolveMap(
   now: MemoryTimestamp,
   merge = false,
   diagnostics?: IncrementDiagnostics,
+  ancestors: WeakSet<object> = new WeakSet(),
 ): DocumentData {
-  const entries = Object.entries(value);
-  const output = merge && entries.length > 0 && isPlainObject(previous) && !isTimestampLike(previous)
-    ? cloneData(previous)
-    : {};
-  for (const [key, entry] of entries) {
-    const resolved = resolveValue(entry, ownValue(previous, key), now, merge, childDiagnostics(diagnostics, key));
-    if (resolved === deleted) delete output[key];
-    else setOwnValue(output, key, resolved);
+  if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
+  ancestors.add(value);
+  try {
+    const entries = Object.entries(value);
+    const output = merge && entries.length > 0 && isMapObject(previous)
+      ? cloneData(previous)
+      : {};
+    for (const [key, entry] of entries) {
+      const resolved = resolveValue(entry, ownValue(previous, key), now, merge, childDiagnostics(diagnostics, key), ancestors);
+      if (resolved === deleted) delete output[key];
+      else setOwnValue(output, key, resolved);
+    }
+    return output;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+function invalidArgument(message: string, path: string): OdmError {
+  return new OdmError('invalid-argument', message, { path, operation: 'write' });
+}
+
+function containsSentinel(value: unknown, ancestors: WeakSet<object>, visited: Set<object> = new Set()): boolean {
+  if (isFieldValueSentinel(value)) return true;
+  if (typeof value !== 'object' || value === null || ancestors.has(value) || visited.has(value)) return false;
+  if (!Array.isArray(value) && !isPlainObject(value) && !(value instanceof Map) && !(value instanceof Set)) return false;
+  ancestors.add(value);
+  try {
+    if (value instanceof Map) {
+      for (const [key, entry] of value) if (containsSentinel(key, ancestors, visited) || containsSentinel(entry, ancestors, visited)) return true;
+      visited.add(value);
+      return false;
+    }
+    if (value instanceof Set) {
+      for (const item of value) if (containsSentinel(item, ancestors, visited)) return true;
+      visited.add(value);
+      return false;
+    }
+    const found = (Array.isArray(value) ? value : Object.values(value)).some(item => containsSentinel(item, ancestors, visited));
+    if (!found) visited.add(value);
+    return found;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+/**
+ * Validates a value about to be written and (with `ignoreUndefined`) drops undefined map properties.
+ * Rejects `undefined`, circular references and nested sentinels inside `arrayUnion`/`arrayRemove`.
+ */
+function sanitizeValue(
+  value: unknown,
+  where: string,
+  ignoreUndefined: boolean,
+  ancestors: WeakSet<object>,
+  rejectDeleteField = false,
+): unknown {
+  if (value === undefined) throw invalidArgument(`Unsupported field value: undefined (found in field ${where})`, where);
+  if (isFieldValueSentinel(value)) {
+    if (value.__odmFieldValue === 'deleteField' && rejectDeleteField) {
+      throw invalidArgument(`deleteField() cannot be used with create() or non-merge set() (field ${where})`, where);
+    }
+    if (value.__odmFieldValue === 'arrayUnion' || value.__odmFieldValue === 'arrayRemove') {
+      const elements = value.elements.map(element => {
+        if (containsSentinel(element, new WeakSet())) {
+          throw invalidArgument(`${value.__odmFieldValue}() cannot contain FieldValue sentinels (field ${where})`, where);
+        }
+        return sanitizeValue(element, where, ignoreUndefined, ancestors, rejectDeleteField);
+      });
+      return Object.freeze({ ...value, elements: Object.freeze(elements) });
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
+    ancestors.add(value);
+    try {
+      return value.map((item, index) => {
+        if (containsSentinel(item, new WeakSet())) {
+          throw invalidArgument(`FieldValue sentinels are not supported inside arrays (field ${where}[${index}])`, `${where}[${index}]`);
+        }
+        return sanitizeValue(item, `${where}[${index}]`, ignoreUndefined, ancestors, rejectDeleteField);
+      });
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (isPlainObject(value) && !isTimestampLike(value) && !isDocRefLike(value) && !isGeoPointLike(value)) {
+    if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
+    ancestors.add(value);
+    try {
+      return sanitizeMap(value, where, ignoreUndefined, ancestors, rejectDeleteField);
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (value instanceof Map || value instanceof Set) {
+    if (ancestors.has(value)) throw new RangeError('Cannot clone a circular value');
+    ancestors.add(value);
+    try {
+      if (value instanceof Map) {
+        const result = new Map<unknown, unknown>();
+        for (const [key, entry] of value) {
+          if (containsSentinel(key, new WeakSet()) || containsSentinel(entry, new WeakSet())) {
+            throw invalidArgument(`FieldValue sentinels are not supported inside Map (field ${where})`, where);
+          }
+          result.set(
+            sanitizeValue(key, `${where}{key}`, ignoreUndefined, ancestors, rejectDeleteField),
+            sanitizeValue(entry, `${where}{value}`, ignoreUndefined, ancestors, rejectDeleteField),
+          );
+        }
+        return result;
+      }
+      const result = new Set<unknown>();
+      for (const entry of value) {
+        if (containsSentinel(entry, new WeakSet())) {
+          throw invalidArgument(`FieldValue sentinels are not supported inside Set (field ${where})`, where);
+        }
+        result.add(sanitizeValue(entry, `${where}{item}`, ignoreUndefined, ancestors, rejectDeleteField));
+      }
+      return result;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  return value;
+}
+
+function sanitizeMap(
+  data: DocumentData,
+  where: string,
+  ignoreUndefined: boolean,
+  ancestors: WeakSet<object>,
+  rejectDeleteField = false,
+): DocumentData {
+  const output: DocumentData = {};
+  for (const [key, entry] of Object.entries(data)) {
+    const location = where === '' ? key : `${where}.${key}`;
+    if (entry === undefined && ignoreUndefined) continue;
+    setOwnValue(output, key, sanitizeValue(entry, location, ignoreUndefined, ancestors, rejectDeleteField));
   }
   return output;
+}
+
+function assertNoUpdatePathConflicts(data: DocumentData): void {
+  const keys = Object.keys(data);
+  for (const key of keys) {
+    const conflict = keys.find(other => other !== key && other.startsWith(`${key}.`));
+    if (conflict !== undefined) {
+      throw invalidArgument(`Conflicting update paths: "${key}" and "${conflict}"`, key);
+    }
+  }
+}
+
+function prepareWrite(write: Write, ignoreUndefined: boolean): Write {
+  if (write.type === 'delete') return write;
+  const rejectDeleteField = write.type === 'create' ||
+    (write.type === 'set' && write.options?.merge !== true && write.options?.mergeFields === undefined);
+  const data = sanitizeMap(write.data, '', ignoreUndefined, new WeakSet(), rejectDeleteField);
+  if (write.type === 'update') assertNoUpdatePathConflicts(data);
+  return { ...write, data };
 }
 
 function applyWrite(
@@ -190,6 +453,7 @@ function applyWrite(
   report?: (info: NonNumericIncrementInfo) => void,
 ): void {
   const { path } = write;
+  const normalizedPath = normalizePath(path);
   // Overlapping mergeFields can reach the same field twice; report it once per write.
   const seen = new Set<string>();
   const notify = report && ((info: NonNumericIncrementInfo): void => {
@@ -198,43 +462,61 @@ function applyWrite(
     seen.add(key);
     report(info);
   });
-  const root = notify && { path, field: '', notify };
+  const root = notify && { path: normalizedPath, field: '', notify };
   const at = (field: string) => root && { ...root, field };
-  const previous = store.get(path);
+  const previous = store.get(normalizedPath);
   switch (write.type) {
     case 'create':
-      if (previous !== undefined) throw new Error(`Document already exists: ${path}`);
-      store.set(path, resolveMap(write.data, undefined, now, false, root));
+      if (previous !== undefined) {
+        throw new DocumentAlreadyExistsError(normalizedPath, undefined, { operation: 'create' });
+      }
+      store.set(normalizedPath, resolveMap(write.data, undefined, now, false, root));
       return;
     case 'set': {
       const fields = write.options?.mergeFields;
       if (fields === undefined) {
         const data = Object.keys(write.data).length === 0 && write.options?.merge && previous !== undefined
-          ? previous
+          ? cloneData(previous)
           : resolveMap(write.data, write.options?.merge === true ? previous : undefined, now, write.options?.merge, root);
-        store.set(path, data);
+        store.set(normalizedPath, data);
         return;
       }
       const merged = cloneData(previous ?? {});
       for (const field of fields) {
+        if (field === '') throw new InvalidPathError(`Invalid field path: ${field}`, { path: field });
+        if (!field.includes('.') && Object.hasOwn(write.data, field)) {
+          const value = write.data[field];
+          if (value === undefined) {
+            throw new OdmError('invalid-argument', `Missing merge field: ${field}`, { path: normalizedPath, operation: 'set' });
+          }
+          const prevValue = previous !== undefined && Object.hasOwn(previous, field) ? previous[field] : undefined;
+          const resolved = resolveValue(value, prevValue, now, false, at(field));
+          if (resolved === deleted) delete merged[field];
+          else setOwnValue(merged, field, resolved);
+          continue;
+        }
         const value = getFieldByPath(write.data, field);
-        if (value === undefined) throw new Error(`Missing merge field: ${field}`);
+        if (value === undefined) {
+          throw new OdmError('invalid-argument', `Missing merge field: ${field}`, { path: normalizedPath, operation: 'set' });
+        }
         setField(merged, field, resolveValue(value, getFieldByPath(previous ?? {}, field), now, false, at(field)));
       }
-      store.set(path, merged);
+      store.set(normalizedPath, merged);
       return;
     }
     case 'update': {
-      if (previous === undefined) throw new Error(`Document does not exist: ${path}`);
+      if (previous === undefined) {
+        throw new DocumentNotFoundError(normalizedPath, undefined, { operation: 'update' });
+      }
       const updated = cloneData(previous);
       for (const [field, value] of Object.entries(write.data)) {
         setField(updated, field, resolveValue(value, getFieldByPath(previous, field), now, false, at(field)));
       }
-      store.set(path, updated);
+      store.set(normalizedPath, updated);
       return;
     }
     case 'delete':
-      store.delete(path);
+      store.delete(normalizedPath);
   }
 }
 
@@ -255,8 +537,13 @@ function valueRank(value: unknown): number {
   if (value instanceof Date || isTimestampLike(value)) return 3;
   if (typeof value === 'string') return 4;
   if (value instanceof Uint8Array) return 5;
-  if (Array.isArray(value)) return 6;
-  return 7;
+  if (isDocRefLike(value)) return 6;
+  if (isGeoPointLike(value)) return 7;
+  if (Array.isArray(value)) return 8;
+  if (value instanceof Map) return 9;
+  if (value instanceof Set) return 10;
+  if (value instanceof RegExp) return 11;
+  return 12;
 }
 
 function comparePrimitive<T extends number | string>(left: T, right: T): number {
@@ -293,7 +580,23 @@ function compareValues(left: unknown, right: unknown): number {
     return compareArrays(timestampParts(left), timestampParts(right));
   }
   if (left instanceof Uint8Array && right instanceof Uint8Array) return compareArrays([...left], [...right]);
+  if (isDocRefLike(left) && isDocRefLike(right)) return compareArrays(left.path.split('/'), right.path.split('/'));
+  if (isGeoPointLike(left) && isGeoPointLike(right)) {
+    return compareArrays([left.latitude, left.longitude], [right.latitude, right.longitude]);
+  }
   if (Array.isArray(left) && Array.isArray(right)) return compareArrays(left, right);
+  if (left instanceof Map && right instanceof Map) {
+    const sortEntries = (m: Map<unknown, unknown>) =>
+      [...m.entries()].sort((a, b) => compareValues(a[0], b[0]));
+    return compareArrays(sortEntries(left), sortEntries(right));
+  }
+  if (left instanceof Set && right instanceof Set) {
+    return compareArrays([...left].sort(compareValues), [...right].sort(compareValues));
+  }
+  if (left instanceof RegExp && right instanceof RegExp) {
+    const srcCmp = comparePrimitive(left.source, right.source);
+    return srcCmp !== 0 ? srcCmp : comparePrimitive(left.flags, right.flags);
+  }
   const entries = (value: unknown) => Object.entries(Object(value)).sort(([a], [b]) => comparePrimitive(a, b));
   return compareArrays(entries(left), entries(right));
 }
@@ -302,15 +605,20 @@ function includesValue(values: readonly unknown[], value: unknown): boolean {
   return values.some(candidate => compareValues(candidate, value) === 0);
 }
 
-function matchesWhere(actual: unknown, op: WhereFilterOp, value: unknown): boolean {
+function matchesWhere(
+  actual: unknown,
+  op: WhereFilterOp,
+  value: unknown,
+  compare: (left: unknown, right: unknown) => number = compareValues,
+): boolean {
   if (actual === undefined) return false;
-  const comparison = compareValues(actual, value);
+  const comparison = compare(actual, value);
   const sameType = valueRank(actual) === valueRank(value);
   switch (op) {
     case '<': return sameType && comparison < 0;
     case '<=': return sameType && comparison <= 0;
     case '==': return comparison === 0;
-    case '!=': return comparison !== 0;
+    case '!=': return actual !== null && comparison !== 0;
     case '>=': return sameType && comparison >= 0;
     case '>': return sameType && comparison > 0;
     case 'array-contains': return Array.isArray(actual) && includesValue(actual, value);
@@ -322,25 +630,39 @@ function matchesWhere(actual: unknown, op: WhereFilterOp, value: unknown): boole
 }
 
 function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], scope: string, group: boolean) {
-  const where = constraints.filter(spec => spec.type === 'where');
-  const explicitOrder = constraints.filter(spec => spec.type === 'orderBy');
+  const plan = planLimits(constraints);
+  if (plan.empty) return [];
+  const activeConstraints = plan.kept;
+  const normalizedScope = group ? scope : normalizePath(scope);
+  const where = activeConstraints.filter(spec => spec.type === 'where');
+  const explicitOrder = activeConstraints.filter(spec => spec.type === 'orderBy');
   const order = [...explicitOrder];
-  const lastDirection = order.at(-1)?.direction;
-  const inequalityFields = new Set(where
-    .filter(spec => ['<', '<=', '>', '>=', '!=', 'not-in'].includes(spec.op))
-    .map(spec => spec.field));
-  for (const field of [...inequalityFields].sort()) {
-    if (field !== '__name__' && !order.some(spec => spec.field === field)) {
-      order.push({ type: 'orderBy', field, direction: lastDirection });
+  if (!order.some(spec => spec.field === '__name__')) {
+    const lastDirection = order.at(-1)?.direction;
+    const inequalityFields = new Set(where
+      .filter(spec => ['<', '<=', '>', '>=', '!=', 'not-in'].includes(spec.op))
+      .map(spec => spec.field));
+    for (const field of [...inequalityFields].sort()) {
+      if (field !== '__name__' && !order.some(spec => spec.field === field)) {
+        order.push({ type: 'orderBy', field, direction: lastDirection });
+      }
     }
   }
-  const start = constraints.filter(spec => spec.type === 'startAt' || spec.type === 'startAfter').at(-1);
-  const end = constraints.filter(spec => spec.type === 'endAt' || spec.type === 'endBefore').at(-1);
-  const limits = constraints.filter(spec => 'count' in spec);
-  const scopeParts = scope.split('/');
+  const start = activeConstraints.filter(spec => spec.type === 'startAt' || spec.type === 'startAfter').at(-1);
+  const end = activeConstraints.filter(spec => spec.type === 'endAt' || spec.type === 'endBefore').at(-1);
+  const limits = activeConstraints.filter(spec => 'count' in spec);
+  const scopeParts = normalizedScope.split('/');
   const docKey = (path: string) => group ? path : path.slice(path.lastIndexOf('/') + 1);
   const valueAt = ([path, data]: [string, DocumentData], field: string) =>
     field === '__name__' ? docKey(path) : getFieldByPath(data, field);
+  const nameValue = (field: string, value: unknown): unknown => {
+    if (field !== '__name__') return value;
+    if (Array.isArray(value)) return value.map(item => nameValue(field, item));
+    if (!isDocRefLike(value)) return value;
+    if (group) return normalizePath(value.path);
+    const refPath = normalizePath(value.path);
+    return refPath.slice(0, refPath.lastIndexOf('/')) === normalizedScope ? value.id : refPath;
+  };
   const compareField = (field: string, left: unknown, right: unknown) =>
     // Firestore compares collection-group document keys segment by segment.
     group && field === '__name__' && typeof left === 'string' && typeof right === 'string' && left !== right
@@ -350,10 +672,11 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
   let rows = [...store].filter(row => {
     const parts = row[0].split('/');
     const inScope = group
-      ? parts.at(-2) === scope
-      : parts.length === scopeParts.length + 1 && row[0].startsWith(`${scope}/`);
+      ? parts.at(-2) === normalizedScope
+      : parts.length === scopeParts.length + 1 && row[0].startsWith(`${normalizedScope}/`);
     return inScope && order.every(spec => valueAt(row, spec.field) !== undefined) &&
-      where.every(spec => matchesWhere(valueAt(row, spec.field), spec.op, spec.value));
+      where.every(spec =>
+        matchesWhere(valueAt(row, spec.field), spec.op, nameValue(spec.field, spec.value), (l, r) => compareField(spec.field, l, r)));
   });
   const direction = (index: number) => order[index]?.direction === 'desc' ? -1 : 1;
   rows.sort((left, right) => {
@@ -365,12 +688,12 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
   });
   for (const cursor of [start, end]) {
     if (cursor === undefined) continue;
-    if (cursor.values.length > Math.max(explicitOrder.length, 1)) throw new Error('Too many cursor values');
     rows = rows.filter(row => {
       let comparison = 0;
       for (const [index, value] of cursor.values.entries()) {
         const field = order[index]?.field ?? '__name__';
-        comparison = compareField(field, valueAt(row, field), value) * direction(index);
+        const dir = order[index] !== undefined ? direction(index) : direction(order.length - 1);
+        comparison = compareField(field, valueAt(row, field), nameValue(field, value)) * dir;
         if (comparison !== 0) break;
       }
       switch (cursor.type) {
@@ -382,11 +705,9 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
     });
   }
   for (const limit of limits.slice(-1)) {
-    if (!Number.isInteger(limit.count) || limit.count < 0) throw new Error('Invalid query limit');
-    if (limit.type === 'limitToLast' && explicitOrder.length === 0) throw new Error('limitToLast requires orderBy');
     rows = limit.type === 'limit' ? rows.slice(0, limit.count) : rows.slice(Math.max(0, rows.length - limit.count));
   }
-  const selectedFields = constraints.filter(spec => spec.type === 'select').at(-1)?.fields;
+  const selectedFields = activeConstraints.filter(spec => spec.type === 'select').at(-1)?.fields;
   return rows.map(([path, data]) => snapshot(path, selectedFields === undefined ? data : projectFields(data, selectedFields)));
 }
 
@@ -409,7 +730,7 @@ function computeAggregate<TSpec extends AggregateSpec>(
         let total = 0;
         for (const doc of docs) {
           const value = getFieldByPath(doc.data() ?? {}, entry.field);
-          if (typeof value === 'number' && Number.isFinite(value)) total += value;
+          if (typeof value === 'number') total += value;
         }
         setOwnValue(result, key, total);
         break;
@@ -419,7 +740,7 @@ function computeAggregate<TSpec extends AggregateSpec>(
         let count = 0;
         for (const doc of docs) {
           const value = getFieldByPath(doc.data() ?? {}, entry.field);
-          if (typeof value === 'number' && Number.isFinite(value)) {
+          if (typeof value === 'number') {
             total += value;
             count++;
           }
@@ -440,19 +761,30 @@ export interface MemoryAdapter extends FirestoreAdapter {
 
 export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter {
   const notify = options.onNonNumericIncrement;
+  const { observer } = options;
+  const ignoreUndefined = options.ignoreUndefinedProperties === true;
   let store: Store = new Map();
   function commit(writes: readonly Write[]): void {
     const next = new Map(store);
     const now = MemoryTimestamp.now();
     const events: NonNumericIncrementInfo[] = [];
-    for (const write of writes) applyWrite(next, write, now, notify && (info => { events.push(info); }));
+    const prepared = writes.map(write => prepareWrite(write, ignoreUndefined));
+    for (const write of prepared) applyWrite(next, write, now, notify && (info => { events.push(info); }));
+    // Only notify after all writes validate/apply, and before mutating `store` so a throwing
+    // callback never leaves a committed write behind when the operation/transaction rejects.
+    if (notify) {
+      try {
+        for (const info of events) notify(info);
+      } catch (err) {
+        throw err instanceof OdmError || err instanceof UserCallbackError ? err : new UserCallbackError(err);
+      }
+    }
     store = next;
-    // Only a committed write may notify; a rolled-back batch or transaction never reaches this point.
-    if (notify) for (const info of events) notify(info);
   }
 
   return {
     kind: 'memory',
+    capabilities: MEMORY_CAPABILITIES,
     generateId: () => {
       const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
       let id = '';
@@ -463,51 +795,187 @@ export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryA
       }
       return id;
     },
-    getDocument: async path => snapshot(path, store.get(path)),
-    getDocuments: async paths => paths.map(path => snapshot(path, store.get(path))),
-    createDocument: async (path, data) => commit([{ type: 'create', path, data }]),
-    setDocument: async (path, data, options) => commit([{ type: 'set', path, data, options }]),
-    updateDocument: async (path, data) => commit([{ type: 'update', path, data }]),
-    deleteDocument: async path => commit([{ type: 'delete', path }]),
-    queryCollection: async (path, constraints = []) => runQuery(store, constraints, path, false),
-    queryCollectionGroup: async (id, constraints = []) => runQuery(store, constraints, id, true),
-    aggregateCollection: async (path, spec, constraints = []) => computeAggregate(store, spec, constraints, path, false),
-    aggregateCollectionGroup: async (id, spec, constraints = []) => computeAggregate(store, spec, constraints, id, true),
+    getDocument: path => {
+      const normalized = normalizePath(path);
+      return observeOperation(
+        observer,
+        'memory',
+        'getDocument',
+        async () => snapshot(normalized, store.get(normalized)),
+        { path: normalized, docCount: snap => snap.exists ? 1 : 0 },
+      );
+    },
+    getDocuments: paths => observeOperation(
+      observer,
+      'memory',
+      'getDocuments',
+      async () => paths.map(path => {
+        const normalized = normalizePath(path);
+        return snapshot(normalized, store.get(normalized));
+      }),
+      { docCount: snaps => snaps.length },
+    ),
+    createDocument: (path, data) => {
+      const normalized = normalizePath(path);
+      return observeOperation(
+        observer,
+        'memory',
+        'createDocument',
+        async () => commit([{ type: 'create', path: normalized, data }]),
+        { path: normalized },
+      );
+    },
+    setDocument: (path, data, setOptions) => {
+      const normalized = normalizePath(path);
+      return observeOperation(
+        observer,
+        'memory',
+        'setDocument',
+        async () => commit([{ type: 'set', path: normalized, data, options: setOptions }]),
+        { path: normalized },
+      );
+    },
+    updateDocument: (path, data) => {
+      const normalized = normalizePath(path);
+      return observeOperation(
+        observer,
+        'memory',
+        'updateDocument',
+        async () => commit([{ type: 'update', path: normalized, data }]),
+        { path: normalized },
+      );
+    },
+    deleteDocument: path => {
+      const normalized = normalizePath(path);
+      return observeOperation(
+        observer,
+        'memory',
+        'deleteDocument',
+        async () => commit([{ type: 'delete', path: normalized }]),
+        { path: normalized },
+      );
+    },
+    queryCollection: (path, constraints = []) => {
+      const normalized = normalizePath(path);
+      return observeOperation(
+        observer,
+        'memory',
+        'queryCollection',
+        async () => runQuery(store, constraints, normalized, false),
+        { path: normalized, docCount: snaps => snaps.length },
+      );
+    },
+    queryCollectionGroup: (id, constraints = []) => observeOperation(
+      observer,
+      'memory',
+      'queryCollectionGroup',
+      async () => runQuery(store, constraints, id, true),
+      { path: id, docCount: snaps => snaps.length },
+    ),
+    aggregateCollection: (path, spec, constraints = []) => {
+      const normalized = normalizePath(path);
+      return observeOperation(
+        observer,
+        'memory',
+        'aggregateCollection',
+        async () => computeAggregate(store, spec, constraints, normalized, false),
+        { path: normalized },
+      );
+    },
+    aggregateCollectionGroup: (id, spec, constraints = []) => observeOperation(
+      observer,
+      'memory',
+      'aggregateCollectionGroup',
+      async () => computeAggregate(store, spec, constraints, id, true),
+      { path: id },
+    ),
     createBatch() {
       const writes: Write[] = [];
       let committed = false;
       const checkOpen = () => {
-        if (committed) throw new Error('Batch has already been committed');
+        if (committed) {
+          throw new OdmError('invalid-argument', 'Batch has already been committed', { operation: 'batch.commit' });
+        }
       };
       return {
         ...queueWrites(writes, cloneData, checkOpen),
-        async commit() {
-          checkOpen();
-          committed = true;
-          commit(writes);
-        },
+        commit: () => observeOperation(
+          observer,
+          'memory',
+          'batch.commit',
+          async () => {
+            checkOpen();
+            assertBatchLimit(writes.length, MAX_BATCH_WRITES);
+            committed = true;
+            commit(writes);
+          },
+          { docCount: () => writes.length },
+        ),
       };
     },
-    async runTransaction(callback) {
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const initial = store;
-        const reads = new Set<string>();
-        const writes: Write[] = [];
-        const result = await callback({
-          ...queueWrites(writes, cloneData),
-          async get(path) {
-            if (writes.length > 0) throw new Error('Transaction reads must precede writes');
-            reads.add(path);
-            return snapshot(path, initial.get(path));
-          },
-        });
-        if ([...reads].every(path => initial.get(path) === store.get(path))) {
-          commit(writes);
-          return result;
+    runTransaction: callback => observeOperation(
+      observer,
+      'memory',
+      'runTransaction',
+      async () => {
+        const maxAttempts = 5;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          const initial = store;
+          const reads = new Set<string>();
+          const writes: Write[] = [];
+          let open = true;
+          const checkOpen = () => {
+            if (!open) {
+              throw new OdmError('invalid-argument', 'Transaction has already completed', {
+                operation: 'transaction',
+              });
+            }
+          };
+          let result: Awaited<ReturnType<typeof callback>>;
+          try {
+            result = await callback({
+              ...queueWrites(writes, cloneData, checkOpen),
+              async get(path) {
+                checkOpen();
+                const normalized = normalizePath(path);
+                if (writes.length > 0) {
+                  throw new OdmError('invalid-argument', 'Transaction reads must precede writes', {
+                    operation: 'transaction.get',
+                    path: normalized,
+                  });
+                }
+                reads.add(normalized);
+                return snapshot(normalized, initial.get(normalized));
+              },
+            });
+          } catch (err) {
+            if (!(err instanceof OdmError) && !(err instanceof UserCallbackError)) {
+              throw new UserCallbackError(err);
+            }
+            throw err;
+          } finally {
+            open = false;
+          }
+          if ([...reads].every(path => initial.get(path) === store.get(path))) {
+            commit(writes);
+            return result;
+          }
+          safeNotify(() => observer?.onRetry?.({
+            adapter: 'memory',
+            operation: 'runTransaction',
+            attempt: attempt + 1,
+            maxAttempts,
+            error: new TransactionConflictError('Transaction conflicted with concurrent writes', {
+              operation: 'runTransaction',
+            }),
+          }));
         }
-      }
-      throw new Error('Transaction conflicted with concurrent writes');
-    },
+        throw new TransactionConflictError('Transaction conflicted with concurrent writes', {
+          operation: 'runTransaction',
+        });
+      },
+      { preserveUserErrors: true },
+    ),
     encodeValue: cloneValue,
     nowTimestamp: MemoryTimestamp.now,
     clear: () => { store = new Map(); },

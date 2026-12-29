@@ -14,6 +14,188 @@ entrypoint별로 정리했다. 각 섹션은 시그니처, 파라미터 제약 �
 - [`@blueheartsworkshop/typed-firestore-odm/admin`](#typed-firestore-odmadmin)
 - [`@blueheartsworkshop/typed-firestore-odm/web`](#typed-firestore-odmweb)
 - [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod)
+- [`@blueheartsworkshop/typed-firestore-odm/yaml`](#typed-firestore-odmyaml)
+- [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen)
+- [트러블슈팅 FAQ](#트러블슈팅-faq)
+
+## `@blueheartsworkshop/typed-firestore-odm/yaml`
+
+YAML-first declarative ODM 설정. YAML 텍스트나 파일부터 모델, 컬렉션, 데이터베이스를 정의합니다. 각 섹션은 시그니처, 파라미터 제약 및 기본값, 예외 매트릭스, I/O·RPC 비용, 엣지 케이스를 함께 다룹니다.
+
+### 빠른 이동
+
+- [`@blueheartsworkshop/typed-firestore-odm/yaml`](#yaml-section)
+  - [`defineDatabaseFromYaml`](#definedatabasefromyaml) · [`loadDatabaseFromFile`](#loaddatabasefromfile) · [`buildModelsFromYaml`](#buildmodelsfromyaml) · [`seedDatabase`](#seeddatabase)
+  - [compileFieldSchema / compileModelSchemas](#compilefieldschema-compilemodelschemas)
+  - [로더/파서 유틸리티](#로더파서-유틸리티)
+  - [타입](#타입)
+
+### 시그니처는 가독성을 위해 줄여 썼다. 여기서 `M`은 모델 타입, `Data`는 `Record<string, unknown>`이다.
+
+#### `defineDatabaseFromYaml`
+
+```ts
+function defineDatabaseFromYaml(
+  yamlOrModels: string | ModelsConfig,
+  adapter: FirestoreAdapter,
+  options?: RuntimeYamlOptions,
+): Database<Record<string, AnyModel>>;
+```
+
+모델을 빌드하고 `db.collections.users`, `db.models`, …와 같은 라이브 `Database`를 반환합니다.
+
+| 파라미터 | 타입 | 기본값 | 제약 / 비고 |
+| --- | --- | --- | --- |
+| `yamlOrModels` | `string \| ModelsConfig` | — | YAML 텍스트 문자열이나 파싱된 `ModelsConfig` 객체 |
+| `adapter` | `FirestoreAdapter` | 필수 | 공유 어댑터 인스턴스 |
+| `options` | `RuntimeYamlOptions` | `{}` | 훅과 변환 레지스트리 |
+
+#### `loadDatabaseFromFile`
+
+```ts
+function loadDatabaseFromFile(
+  inputPath: string,
+  adapter: FirestoreAdapter,
+  options?: RuntimeYamlOptions,
+): Database<Record<string, AnyModel>>;
+```
+
+YAML 파일( `include` 포함)이나 디렉토리의 YAML 파일을 로드하고 라이브 `Database`를 빌드합니다.
+
+| 파라미터 | 타입 | 기본값 | 제약 / 비고 |
+| --- | --- | --- | --- |
+| `inputPath` | `string` | — | YAML 파일 또는 디렉토리 경로 |
+| `adapter` | `FirestoreAdapter` | 필수 | 공유 어댑터 인스턴스 |
+| `options` | `RuntimeYamlOptions` | `{}` | 훅과 변환 레지스트리 |
+
+#### `buildModelsFromYaml`
+
+```ts
+function buildModelsFromYaml(
+  yamlOrModels: string | ModelsConfig,
+  options?: RuntimeYamlOptions,
+): Record<string, AnyModel>;
+```
+
+YAML 텍스트나 파싱된 설정으로부터 라이브 `Model` 인스턴스를 빌드합니다.
+
+| 파라미터 | 타입 | 기본값 | 제약 / 비고 |
+| --- | --- | --- | --- |
+| `yamlOrModels` | `string \| ModelsConfig` | — | YAML 텍스트 문자열이나 파싱된 `ModelsConfig` 객체 |
+| `options` | `RuntimeYamlOptions` | `{}` | 훅과 변환 레지스트리 |
+
+#### `seedDatabase`
+
+```ts
+function seedDatabase(
+  source: string | ModelsConfig,
+  adapter: FirestoreAdapter,
+  options?: SeedOptions,
+): Promise<SeedResult>;
+```
+
+루트 수준 `seeds`와 모델 수준 `seeds`(중첩 `subcollections` 포함)를 어댑터에 씁니다.
+
+| 파라미터 | 타입 | 기본값 | 제약 / 비고 |
+| --- | --- | --- | --- |
+| `source` | `string \| ModelsConfig` | — | YAML 텍스트 문자열이나 파싱된 `ModelsConfig` 객체 |
+| `adapter` | `FirestoreAdapter` | 필수 | 공유 어댑터 인스턴스 |
+| `options` | `SeedOptions` | `{}` | `mode`: `'set'` 또는 `'create'` |
+
+| 반환 값 | 타입 | 비고 |
+| --- | --- | --- |
+| `seeded` | `number` | 성공적으로 시드된 문서 수 |
+| `collections` | `Readonly<Record<string, number>>` | 컬렉션별 카운트 |
+
+#### `compileFieldSchema` / `compileModelSchemas`
+
+```ts
+function compileFieldSchema(spec: FieldSpec): StandardSchemaV1<unknown, unknown>;
+function compileModelSchemas(model: ModelSpec): CompiledModelSchemas;
+```
+
+| 반환 값 | 타입 | 비고 |
+| --- | --- | --- |
+| `compileFieldSchema(spec)` | `CompiledModelSchemas` | `base`, `get`, `create`, `set` 스키마와 `fieldSchemas`, `unknownUpdatePath`가 포함된 컴파일된 스키마 |
+| `compileModelSchemas(modelSpec)` | `CompiledModelSchemas` | 위와 동일, `ModelSpec`으로부터 빌드됨 |
+
+#### 로더/파서 유틸리티
+
+`@blueheartsworkshop/typed-firestore-odm/codegen`에서 re-export:
+
+| 함수 | 시그니처 | 비고 |
+| --- | --- | --- |
+| `loadModels` | `(pathOrDir: string) => LoadedModels` | 파일이나 디렉토리를 자동 감지. `*.yaml` / `*.yml` 파일 로드 |
+| `loadModelsFromFile` | `(entryPath: string) => LoadedModels` | `include`를 따라 단일 YAML 파일 로드 |
+| `loadModelsFromDir` | `(dirPath: string) => LoadedModels` | 디렉토리의 모든 `*.yaml` / `*.yml` 파일 로드 |
+| `loadOdmConfig` | `(configPathOrDir?: string) => { config: OdmConfig; configPath: string } \| undefined` | `odm.config.yaml|yml`을 파일 경로, 디렉토리, 또는 CWD에서 로드 |
+| `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | YAML 텍스트를 검증하고 정규화한 `ModelsConfig`로 변환 |
+| `YamlModelError` | `class extends Error` | 선택적 `path`. 메시지는 경로로 시작한다. |
+
+#### 타입
+
+| 타입 | 비고 |
+| --- | --- |
+| `HookRegistry` | `Readonly<Record<string, (...args: any[]) => any>>` — 선언된 훅 이름과 핸들러 매핑 |
+| `TransformRegistry` | `Readonly<Record<string, (...args: any[]) => any>>` — 선언된 변환 이름과 핸들러 매핑 |
+| `RuntimeYamlOptions` | `{ readonly hooks?: HookRegistry; readonly transforms?: TransformRegistry }` — YAML 빌드 함수에 전달되는 옵션 |
+| `LoadedModels` | `{ readonly config: ModelsConfig; readonly files: readonly string[] }` — 로드된 설정과 소스 파일 목록 |
+| `OdmConfig` | `{ readonly schema: string; readonly out?: string; readonly schemaLibrary?: SchemaLibrary; readonly indexes?: string; readonly rules?: string; readonly fixtures?: string; readonly importExtension?: '' | '.js' | '.ts' }` — `odm.config.yaml`로부터의 ODM 설정 |
+| `FieldSpec` | `FieldModifiers & (string \| number \| boolean \| date \| timestamp \| unknown \| enum \| ref \| array \| object \| union)` — 개별 YAML 필드 지정 |
+| `ModelSpec` | 전체 모델 지정 (코젠 `types.ts`의 모든 필드 참조) — 컬렉션 ID, 필드, 아카이브, injectId, 스코프, 훅, 변환, 씨드 등 |
+| `ModelsConfig` | `{ readonly schema?: SchemaLibrary; readonly packageName?: string; readonly models: Readonly<Record<string, ModelSpec>>; readonly seeds?: Readonly<Record<string, readonly SeedEntry[]>> }` — 로드된 YAML 파일로부터 병합된 설정 |
+| `SeedEntry` | `{ readonly id?: string; readonly data: Readonly<Record<string, unknown>>; readonly subcollections?: Readonly<Record<string, readonly SeedEntry[]>> }` — 시드 문서 항목 |
+| `YamlScopeSpec` | YAML 스코프를 위한 파라미터화된 쿼리 스펙. `$name` 플레이스홀더는 스펙으로부터 자동 수집됨 |
+| `SchemaLibrary` | `'zod' \mid 'valibot'` — 코젠 시점에 사용되는 스키마 라이브러리 |
+
+> **참고:** `./yaml`은 런타임에 `yaml` npm 패키지를 요구합니다. YAML 스키마를 Standard Schema v1로 직접 컴파일하며, **런타임에 `zod` 또는 `valibot`이 필요하지 않습니다**. 런타임은 전적으로 Standard Schema v1 검증을 사용합니다.
+
+---
+
+## `@blueheartsworkshop/typed-firestore-odm/codegen`
+
+빌드 시점 YAML → TypeScript 생성. [YAML 코드 생성](./yaml-codegen.ko.md)을 참고한다.
+
+| Export | 시그니처 | 비고 |
+| --- | --- | --- |
+| `parseModelsYaml` | `(yamlText: string) => ModelsConfig` | 검증 및 정규화. `YamlModelError` 던짐 |
+| `generateTypeScript` | `(config: ModelsConfig, options?: GenerateOptions) => string` | TypeScript 소스 |
+| `generateFromYaml` | `(yamlText: string, options?: GenerateOptions) => string` | 파싱 후 생성 |
+| `generateFirestoreIndexes` | `(config: ModelsConfig) => FirestoreIndexesConfig` | 모든 모델의 `indexes`(서브컬렉션 포함)에서 `{ indexes, fieldOverrides? }` 생성. 동일한 항목은 중복 제거 |
+| `generateIndexesFromYaml` | `(yamlText: string) => string` | `firestore.indexes.json` 형식의 서식화된 텍스트와 동일한 결과 |
+| `generateFirestoreRules` | `(config: ModelsConfig, options?: GenerateRulesOptions) => string` | Firestore Rules 소스. |
+| `generateRulesFromYaml` | `(yamlText: string, options?: GenerateRulesOptions) => string` | YAML 파싱 후 규칙 생성. |
+| `generateFixtures` | `(config: ModelsConfig, options?: GenerateFixturesOptions) => string` | TypeScript 픽스처 팩토리. |
+| `generateFixturesFromYaml` | `(yamlText: string, options?: GenerateFixturesOptions) => string` | YAML 파싱 후 픽스처 생성. |
+| `YamlModelError` | `class extends Error` | 선택적 `path`. 메시지는 경로로 시작한다. |
+
+타입: `SchemaLibrary`, `StringFormat`, `FieldSpec`, `TimestampsSpec`, `ModelSpec`, `ModelRulesSpec`, `ModelsConfig`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreFieldOverride`, `FirestoreFieldOverrideIndex`, `FirestoreIndexesConfig`, `ModelRulesSpec`, `YamlScopeSpec`, `GenerateRulesOptions`, `GenerateFixturesOptions`, `ModelHooksSpec`, `ModelTransformsSpec`, `SeedEntry`, `ref(target)`, `$param` scopes.
+
+- 새_multi-YAML 로더: `loadModels`, `loadModelsFromFile`, `loadModelsFromDir`, `loadOdmConfig`
+- 새 YAML 타입: `ModelHooksSpec`, `ModelTransformsSpec`, `SeedEntry`, `ref(target)`, `$param` scopes
+
+---
+
+## `@blueheartsworkshop/typed-firestore-odm/memory`
+
+```ts
+// import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';  // 또는 '@blueheartsworkshop/typed-firestore-odm'
+function createMemoryAdapter(options?: MemoryAdapterOptions): MemoryAdapter;
+```
+
+- `kind`: `'memory'`. 인메모리 Map 기반 영속성.
+- 루트 `@blueheartsworkshop/typed-firestore-odm`에서 `createMemoryAdapter`로 export됨.
+- Firebase SDK 의존성 없음, Zod 의존성 없음.
+
+### 빠른 이동
+
+- [`typed-firestore-odm`](#typed-firestore-odm)
+  - [`defineModel`](#definemodel) · [`defineSchema`](#defineschema) · [`Model`](#model) · [`BoundModel`](#boundmodel) · [`createDatabase`](#createdatabase) · [`Collection`](#collection) · [`TypedQuery`](#typedquery) · [`CollectionGroup`](#collectiongroup) · [`Document`](#document) · [`DocumentNotFoundError`](#documentnotfounderror) · [`ArchiveCollection`](#archivecollection)
+  - [트랜잭션과 배치](#트랜잭션과-배치) · [컨버터 파이프라인](#컨버터-파이프라인) · [Standard Schema 헬퍼](#standard-schema-헬퍼) · [FieldValue sentinel](#fieldvalue-sentinel) · [타입 유틸리티](#타입-유틸리티) · [경로 유틸리티](#경로-유틸리티) · [Memory adapter](#memory-adapter) · [Adapter 타입](#adapter-타입)
+- [`@blueheartsworkshop/typed-firestore-odm/admin`](#typed-firestore-odmadmin)
+- [`@blueheartsworkshop/typed-firestore-odm/web`](#typed-firestore-odmweb)
+- [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod)
+- [`@blueheartsworkshop/typed-firestore-odm/yaml`](#typed-firestore-odmyaml)
 - [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen)
 - [트러블슈팅 FAQ](#트러블슈팅-faq)
 

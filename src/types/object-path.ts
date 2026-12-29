@@ -18,7 +18,14 @@ export function getFieldByPath(data: DocumentData, field: string): unknown {
 
 export function projectFields(data: DocumentData, fields: readonly string[]): DocumentData {
   const result: DocumentData = {};
+  const selected = new Set(fields);
   for (const field of fields) {
+    if (field.includes('.')) {
+      const parts = field.split('.');
+      let covered = false;
+      for (let i = 1; i < parts.length && !covered; i++) covered = selected.has(parts.slice(0, i).join('.'));
+      if (covered) continue;
+    }
     if (!field.includes('.')) {
       const value = Object.hasOwn(data, field) ? data[field] : undefined;
       if (field !== '' && value !== undefined) {

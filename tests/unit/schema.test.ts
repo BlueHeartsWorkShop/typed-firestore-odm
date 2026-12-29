@@ -6,6 +6,7 @@ import {
   MemoryTimestamp, safeValidateSchema, safeValidateSchemaAsync, SchemaValidationError,
   serverTimestamp, validateSchema, validateSchemaAsync,
 } from '../../src/index';
+import { validateWrite } from '../../src/converters/sentinels';
 import {
   createModelSchemas, dateOrTimestampSchema, fieldValueSchema, timestampSchema, withFieldValueSchema,
 } from '../../src/zod/index';
@@ -41,10 +42,17 @@ describe('Standard Schema with Zod v4', () => {
     expect(validate).toThrow(expect.objectContaining({
       name: 'SchemaValidationError',
       schemaName: 'UsersSet',
-      message: 'Expected a count; Expected a name',
+      message: 'count: Expected a count; name: Expected a name',
       issues: 'issues' in result ? result.issues : undefined,
     }));
     expect(() => validateSchema(schema, input)).toThrow(expect.objectContaining({ schemaName: undefined }));
+  });
+
+  it('includes nested dot paths in SchemaValidationError message', () => {
+    const nested = z.object({ profile: z.object({ address: z.object({ zip: z.string() }) }) });
+    expect(() => validateSchema(nested, { profile: { address: { zip: 123 } } })).toThrow(
+      /profile\.address\.zip:/,
+    );
   });
 
   it('narrows to schema input and uses the model’s distinct base, get and set guards', () => {
@@ -132,6 +140,35 @@ describe.each([
   });
 });
 
+describe('Round 2 standard-schema regressions', () => {
+  it('handles null segments in issue paths without throwing TypeError', () => {
+    const err = new SchemaValidationError([{ message: 'bad', path: [null as never, 'field'] }]);
+    expect(err.message).toBe('null.field: bad');
+  });
+
+  it('attaches a rejection handler to rejected promises returned from sync validation', async () => {
+    const rejections: unknown[] = [];
+    const onUnhandled = (reason: unknown) => rejections.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const rejectingSchema = {
+        '~standard': {
+          version: 1 as const,
+          vendor: 'test',
+          validate: () => Promise.reject(new Error('async boom')),
+        },
+      };
+      expect(() => safeValidateSchema(rejectingSchema, {})).toThrow(
+        'Schema validation is asynchronous. Use safeValidateSchemaAsync',
+      );
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});
+
 describe('typed-firestore-odm/zod helpers', () => {
   const timestamp = new MemoryTimestamp(42, 125_000_000);
 
@@ -196,5 +233,23 @@ describe('typed-firestore-odm/zod helpers', () => {
     expect(createModelSchemas({ base, get })).toStrictEqual({ base, get });
     expect(createModelSchemas({ base, set })).toStrictEqual({ base, set });
     expect(createModelSchemas({ base })).toStrictEqual({ base });
+  });
+});
+
+describe('Round 4 validateWrite root-level sentinels', () => {
+  it('accepts valid root-level sentinels and rejects invalid ones', () => {
+    const ts = serverTimestamp();
+    expect(validateWrite(z.date(), ts, x => x)).toBe(ts);
+    const inc = increment(2);
+    expect(validateWrite(z.number().int(), inc, x => x)).toBe(inc);
+    const union = arrayUnion('a');
+    expect(validateWrite(z.array(z.string()), union, x => x)).toBe(union);
+    const del = deleteField();
+    expect(validateWrite(z.string(), del, x => x)).toBe(del);
+
+    expect(() => validateWrite(z.string(), serverTimestamp(), x => x)).toThrow(SchemaValidationError);
+    expect(() => validateWrite(z.number().int(), increment(0.5), x => x)).toThrow(SchemaValidationError);
+    expect(() => validateWrite(z.number(), increment(NaN), x => x)).toThrow(SchemaValidationError);
+    expect(() => validateWrite(z.array(z.string()), arrayUnion(123 as never), x => x)).toThrow(SchemaValidationError);
   });
 });

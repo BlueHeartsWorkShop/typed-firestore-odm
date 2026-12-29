@@ -259,7 +259,7 @@ describe.each(['admin', 'web'] as const)('Firestore Emulator (%s adapter)', kind
       failingBatch.create(uncommitted, userInput);
       failingBatch.delete(created);
       failingBatch.update(deleted, { score: 10 });
-      await expect(failingBatch.commit()).rejects.toMatchObject({ code: kind === 'admin' ? 5 : 'not-found' });
+      await expect(failingBatch.commit()).rejects.toMatchObject({ code: 'not-found' });
       await expect(uncommitted.get()).resolves.toBeUndefined();
       await expect(created.get()).resolves.toMatchObject({ score: 2 });
     });

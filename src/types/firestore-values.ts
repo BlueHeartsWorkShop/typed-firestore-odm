@@ -113,25 +113,56 @@ export function isTimestampLike(value: unknown): value is TimestampLike {
   );
 }
 
-export type WithFieldValue<T> =
-  T extends Date ? T | ServerTimestampSentinel
-    : T extends TimestampLike ? T | ServerTimestampSentinel
-    : T extends number ? T | IncrementSentinel
-    : T extends readonly (infer Element)[]
-      ? T | ArrayUnionSentinel<Element> | ArrayRemoveSentinel<Element>
-    : T extends object
-      ? { [K in keyof T]: WithFieldValue<Required<T>[K]> }
-    : T;
+export interface GeoPointLike {
+  readonly latitude: number;
+  readonly longitude: number;
+}
 
-export type PartialWithFieldValue<T> =
-  T extends Date ? T | ServerTimestampSentinel | DeleteFieldSentinel
-    : T extends TimestampLike ? T | ServerTimestampSentinel | DeleteFieldSentinel
-    : T extends number ? T | IncrementSentinel | DeleteFieldSentinel
-    : T extends readonly (infer Element)[]
-      ? T | ArrayUnionSentinel<Element> | ArrayRemoveSentinel<Element> | DeleteFieldSentinel
-    : T extends object
-      ? { [K in keyof T]?: PartialWithFieldValue<Required<T>[K]> | DeleteFieldSentinel }
-    : T | DeleteFieldSentinel;
+export interface DocumentReferenceLike {
+  readonly id: string;
+  readonly path: string;
+}
+
+type DepthPrev = [never, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+type NonRecursingObject =
+  | Date
+  | TimestampLike
+  | Uint8Array
+  | Map<unknown, unknown>
+  | Set<unknown>
+  | RegExp
+  | Error
+  | GeoPointLike
+  | DocumentReferenceLike
+  | ((...args: any[]) => any)
+  | FieldValueSentinel;
+
+export type WithFieldValue<T, D extends number = 8> =
+  [D] extends [0]
+    ? T
+    : T extends Date ? T | ServerTimestampSentinel
+      : T extends TimestampLike ? T | ServerTimestampSentinel
+      : T extends number ? T | IncrementSentinel
+      : T extends readonly (infer Element)[]
+        ? T | ArrayUnionSentinel<Element> | ArrayRemoveSentinel<Element>
+      : T extends NonRecursingObject ? T
+      : T extends object
+        ? { [K in keyof T]: WithFieldValue<Required<T>[K], DepthPrev[D]> }
+      : T;
+
+export type PartialWithFieldValue<T, D extends number = 8> =
+  [D] extends [0]
+    ? T | DeleteFieldSentinel
+    : T extends Date ? T | ServerTimestampSentinel | DeleteFieldSentinel
+      : T extends TimestampLike ? T | ServerTimestampSentinel | DeleteFieldSentinel
+      : T extends number ? T | IncrementSentinel | DeleteFieldSentinel
+      : T extends readonly (infer Element)[]
+        ? T | ArrayUnionSentinel<Element> | ArrayRemoveSentinel<Element> | DeleteFieldSentinel
+      : T extends NonRecursingObject ? T | DeleteFieldSentinel
+      : T extends object
+        ? { [K in keyof T]?: PartialWithFieldValue<Required<T>[K], DepthPrev[D]> | DeleteFieldSentinel }
+      : T | DeleteFieldSentinel;
 
 export type WhereFilterOp =
   | '<'

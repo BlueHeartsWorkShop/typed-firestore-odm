@@ -24,11 +24,17 @@ type NextModelLevel<TLevel> = {
     ValueOfUnion<{ [P in keyof TLevel]: KnownSubcollections<TLevel[P]> }[keyof TLevel], K>;
 };
 
-/** Walks through subcollection levels. Terminates when no more subcollection keys remain. */
-type CollectModelLevels<TLevel, TFound> =
-  [keyof TLevel] extends [never]
+/** Walks through subcollection levels with a depth limit of 8 to prevent TS2589. */
+type CollectModelLevels<TLevel, TFound, TDepth extends readonly unknown[] = []> =
+  TDepth['length'] extends 8
     ? TFound
-    : CollectModelLevels<NextModelLevel<TLevel>, TFound & Omit<NextModelLevel<TLevel>, keyof TFound>>;
+    : [keyof TLevel] extends [never]
+      ? TFound
+      : CollectModelLevels<
+          NextModelLevel<TLevel>,
+          TFound & Omit<NextModelLevel<TLevel>, keyof TFound>,
+          [...TDepth, unknown]
+        >;
 
 type FlattenModels<T> = { [K in keyof T]: T[K] } & {};
 
@@ -71,15 +77,70 @@ export function createDatabase<const TModels extends Record<string, AnyModel>>(
     setOwnProperty(archives, key, new ArchiveCollection(model, adapter));
   }
 
-  // Breadth-first, so that top-level and shallower keys win on collision.
+  // Breadth-first, so that top-level and shallower keys win for identical models.
+  // Reject colliding keys or collection names that refer to different Model instances.
   const pending: [string, AnyModel][] = Object.entries(models);
   const expanded = new Set<AnyModel>();
+  const groupByCollectionName = new Map<string, { key: string; model: AnyModel }>();
   for (const [key, model] of pending) {
-    if (!Object.hasOwn(groups, key)) setOwnProperty(groups, key, new CollectionGroup(model, adapter));
+    if (Object.hasOwn(groups, key)) {
+      if (groups[key]!.model !== model) {
+        throw new Error(
+          `Duplicate collection group key "${key}" registered for different models ("${groups[key]!.model.name}" and "${model.name}")`,
+        );
+      }
+    } else {
+      const existingByName = groupByCollectionName.get(model.name);
+      if (existingByName !== undefined && existingByName.model !== model) {
+        throw new Error(
+          `Duplicate collection group name "${model.name}" registered under keys "${existingByName.key}" and "${key}" for different models`,
+        );
+      }
+      groupByCollectionName.set(model.name, { key, model });
+      setOwnProperty(groups, key, new CollectionGroup(model, adapter));
+    }
     if (expanded.has(model)) continue;
     expanded.add(model);
     pending.push(...Object.entries(model.subcollections));
   }
+
+  const checkedParents = new Set<AnyModel>();
+  function checkSiblings(siblings: Record<string, AnyModel>, parentPath: string): void {
+    const entries = Object.entries(siblings);
+    const liveByName = new Map<string, { key: string; model: AnyModel }>();
+    const archiveByName = new Map<string, { key: string; model: AnyModel }>();
+    const scopeSuffix = parentPath === '' ? '' : ` under "${parentPath}"`;
+    for (const [key, model] of entries) {
+      const existingLive = liveByName.get(model.name);
+      if (existingLive !== undefined && existingLive.model !== model) {
+        throw new Error(
+          `Duplicate collection name "${model.name}" registered under keys "${existingLive.key}" and "${key}"${scopeSuffix} for different models`,
+        );
+      }
+      liveByName.set(model.name, { key, model });
+    }
+    for (const [key, model] of entries) {
+      const collidingLive = liveByName.get(model.archiveCollectionName);
+      if (collidingLive !== undefined) {
+        throw new Error(
+          `Archive collection name "${model.archiveCollectionName}" for key "${key}"${scopeSuffix} collides with live collection "${collidingLive.key}" ("${collidingLive.model.name}")`,
+        );
+      }
+      const existingArchive = archiveByName.get(model.archiveCollectionName);
+      if (existingArchive !== undefined && existingArchive.model !== model) {
+        throw new Error(
+          `Duplicate archive collection name "${model.archiveCollectionName}" registered under keys "${existingArchive.key}" and "${key}"${scopeSuffix} for different models`,
+        );
+      }
+      archiveByName.set(model.archiveCollectionName, { key, model });
+    }
+    for (const [key, model] of entries) {
+      if (checkedParents.has(model)) continue;
+      checkedParents.add(model);
+      checkSiblings(model.subcollections, parentPath === '' ? key : `${parentPath}.${key}`);
+    }
+  }
+  checkSiblings(models, '');
 
   function batch(callback: (batch: TypedBatch) => void | Promise<void>): Promise<void>;
   function batch(): TypedBatch;

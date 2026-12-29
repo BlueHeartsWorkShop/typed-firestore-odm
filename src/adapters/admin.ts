@@ -1,10 +1,37 @@
 import { AggregateField, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import type { DocumentReference, DocumentSnapshot, Firestore, Query, SetOptions } from 'firebase-admin/firestore';
+import { OdmError } from '../core/errors';
 import { setOwnProperty } from '../types/plain-object';
-import { createEncoder, normalizeSetOptions } from './shared';
+import {
+  assertBatchLimit,
+  createEncoder,
+  MAX_BATCH_WRITES,
+  normalizeSetOptions,
+  observeOperation,
+  planLimits,
+  UserCallbackError,
+} from './shared';
 import type {
-  AdapterTransaction, AggregateResult, AggregateSpec, DocumentSnapshotLike, FirestoreAdapter, QueryConstraintSpec,
+  AdapterCapabilities,
+  AdapterTransaction,
+  AggregateResult,
+  AggregateSpec,
+  DocumentSnapshotLike,
+  FirestoreAdapter,
+  OdmObserver,
+  QueryConstraintSpec,
 } from './types';
+
+export interface AdminAdapterOptions {
+  readonly observer?: OdmObserver | undefined;
+}
+
+const ADMIN_CAPABILITIES: AdapterCapabilities = Object.freeze({
+  supportsBatchCreate: true,
+  supportsServerProjection: true,
+  supportsBatchGet: true,
+  maxBatchWrites: MAX_BATCH_WRITES,
+});
 
 const { encodeValue, encodeData } = createEncoder({
   serverTimestamp: () => FieldValue.serverTimestamp(),
@@ -44,7 +71,9 @@ function applyConstraint(query: Query, constraint: Exclude<QueryConstraintSpec, 
 
 async function getQuery(query: Query, constraints: readonly QueryConstraintSpec[]) {
   let selectedFields: readonly string[] | undefined;
-  for (const constraint of constraints) {
+  const plan = planLimits(constraints);
+  if (plan.empty) return [];
+  for (const constraint of plan.kept) {
     if (constraint.type === 'select') {
       selectedFields = constraint.fields;
     } else {
@@ -60,7 +89,15 @@ async function aggregateQuery<TSpec extends AggregateSpec>(
   spec: TSpec,
   constraints: readonly QueryConstraintSpec[],
 ): Promise<AggregateResult<TSpec>> {
-  const query = constraints.filter(constraint => constraint.type !== 'select').reduce(applyConstraint, base);
+  const plan = planLimits(constraints);
+  if (plan.empty) {
+    const empty: Record<string, number | null> = {};
+    for (const [key, entry] of Object.entries(spec)) {
+      setOwnProperty(empty, key, entry.type === 'count' ? 0 : entry.type === 'sum' ? 0 : null);
+    }
+    return empty as AggregateResult<TSpec>;
+  }
+  const query = plan.kept.filter(constraint => constraint.type !== 'select').reduce(applyConstraint, base);
   const aggSpec: Record<string, AggregateField<number | null>> = {};
   for (const [key, entry] of Object.entries(spec)) {
     switch (entry.type) {
@@ -80,46 +117,213 @@ interface WriteTarget {
   delete(ref: DocumentReference): unknown;
 }
 
-export function createAdminAdapter(db: Firestore): FirestoreAdapter {
-  function wrapWrites(target: WriteTarget): Omit<AdapterTransaction, 'get'> {
+export function createAdminAdapter(db: Firestore, options: AdminAdapterOptions = {}): FirestoreAdapter {
+  const { observer } = options;
+
+  function wrapWrites(
+    target: WriteTarget,
+    beforeWrite?: () => void,
+    afterWrite?: () => void,
+    onSdkError?: (err: unknown) => void,
+  ): Omit<AdapterTransaction, 'get'> {
+    const record = <T>(fn: () => T): T => {
+      try {
+        return fn();
+      } catch (err) {
+        onSdkError?.(err);
+        throw err;
+      }
+    };
     return {
-      create(path, data) { target.create(db.doc(path), encodeData(data)); },
-      set(path, data, options) { target.set(db.doc(path), encodeData(data), normalizeSetOptions(options)); },
-      update(path, data) { target.update(db.doc(path), encodeData(data)); },
-      delete(path) { target.delete(db.doc(path)); },
+      create(path, data) {
+        beforeWrite?.();
+        const encoded = encodeData(data);
+        record(() => target.create(db.doc(path), encoded));
+        afterWrite?.();
+      },
+      set(path, data, setOptions) {
+        beforeWrite?.();
+        const encoded = encodeData(data);
+        const normalizedOptions = normalizeSetOptions(setOptions);
+        record(() => target.set(db.doc(path), encoded, normalizedOptions));
+        afterWrite?.();
+      },
+      update(path, data) {
+        beforeWrite?.();
+        const encoded = encodeData(data);
+        record(() => target.update(db.doc(path), encoded));
+        afterWrite?.();
+      },
+      delete(path) {
+        beforeWrite?.();
+        record(() => target.delete(db.doc(path)));
+        afterWrite?.();
+      },
     };
   }
 
   return {
     kind: 'admin',
+    capabilities: ADMIN_CAPABILITIES,
     generateId: (path = '_') => db.collection(path).doc().id,
-    getDocument: async path => snapshotOf(await db.doc(path).get()),
-    async getDocuments(paths) {
-      if (paths.length === 0) return [];
-      const snapshots: DocumentSnapshotLike[] = [];
-      for (let i = 0; i < paths.length; i += MAX_GET_ALL_BATCH) {
-        const refs = paths.slice(i, i + MAX_GET_ALL_BATCH).map(path => db.doc(path));
-        const batch = await db.getAll(...refs);
-        for (const snapshot of batch) snapshots.push(snapshotOf(snapshot));
-      }
-      return snapshots;
-    },
-    async createDocument(path, data) { await db.doc(path).create(encodeData(data)); },
-    async setDocument(path, data, options) { await db.doc(path).set(encodeData(data), normalizeSetOptions(options)); },
-    async updateDocument(path, data) { await db.doc(path).update(encodeData(data)); },
-    async deleteDocument(path) { await db.doc(path).delete(); },
-    queryCollection: (path, constraints = []) => getQuery(db.collection(path), constraints),
-    queryCollectionGroup: (id, constraints = []) => getQuery(db.collectionGroup(id), constraints),
-    aggregateCollection: (path, spec, constraints = []) => aggregateQuery(db.collection(path), spec, constraints),
-    aggregateCollectionGroup: (id, spec, constraints = []) => aggregateQuery(db.collectionGroup(id), spec, constraints),
+    getDocument: path => observeOperation(
+      observer,
+      'admin',
+      'getDocument',
+      async () => snapshotOf(await db.doc(path).get()),
+      { path, docCount: snap => snap.exists ? 1 : 0 },
+    ),
+    getDocuments: paths => observeOperation(
+      observer,
+      'admin',
+      'getDocuments',
+      async () => {
+        if (paths.length === 0) return [];
+        const snapshots: DocumentSnapshotLike[] = [];
+        for (let i = 0; i < paths.length; i += MAX_GET_ALL_BATCH) {
+          const refs = paths.slice(i, i + MAX_GET_ALL_BATCH).map(path => db.doc(path));
+          const batch = await db.getAll(...refs);
+          for (const snapshot of batch) snapshots.push(snapshotOf(snapshot));
+        }
+        return snapshots;
+      },
+      { docCount: snaps => snaps.length },
+    ),
+    createDocument: (path, data) => observeOperation(
+      observer,
+      'admin',
+      'createDocument',
+      async () => { await db.doc(path).create(encodeData(data)); },
+      { path },
+    ),
+    setDocument: (path, data, setOptions) => observeOperation(
+      observer,
+      'admin',
+      'setDocument',
+      async () => { await db.doc(path).set(encodeData(data), normalizeSetOptions(setOptions)); },
+      { path },
+    ),
+    updateDocument: (path, data) => observeOperation(
+      observer,
+      'admin',
+      'updateDocument',
+      async () => { await db.doc(path).update(encodeData(data)); },
+      { path },
+    ),
+    deleteDocument: path => observeOperation(
+      observer,
+      'admin',
+      'deleteDocument',
+      async () => { await db.doc(path).delete(); },
+      { path },
+    ),
+    queryCollection: (path, constraints = []) => observeOperation(
+      observer,
+      'admin',
+      'queryCollection',
+      () => getQuery(db.collection(path), constraints),
+      { path, docCount: snaps => snaps.length },
+    ),
+    queryCollectionGroup: (id, constraints = []) => observeOperation(
+      observer,
+      'admin',
+      'queryCollectionGroup',
+      () => getQuery(db.collectionGroup(id), constraints),
+      { path: id, docCount: snaps => snaps.length },
+    ),
+    aggregateCollection: (path, spec, constraints = []) => observeOperation(
+      observer,
+      'admin',
+      'aggregateCollection',
+      () => aggregateQuery(db.collection(path), spec, constraints),
+      { path },
+    ),
+    aggregateCollectionGroup: (id, spec, constraints = []) => observeOperation(
+      observer,
+      'admin',
+      'aggregateCollectionGroup',
+      () => aggregateQuery(db.collectionGroup(id), spec, constraints),
+      { path: id },
+    ),
     createBatch() {
       const batch = db.batch();
-      return { ...wrapWrites(batch), async commit() { await batch.commit(); } };
+      let writeCount = 0;
+      let committed = false;
+      const checkOpen = () => {
+        if (committed) {
+          throw new OdmError('invalid-argument', 'Batch has already been committed', { operation: 'batch.commit' });
+        }
+      };
+      return {
+        ...wrapWrites(batch, checkOpen, () => {
+          writeCount++;
+        }),
+        commit: () => observeOperation(
+          observer,
+          'admin',
+          'batch.commit',
+          async () => {
+            checkOpen();
+            assertBatchLimit(writeCount, MAX_BATCH_WRITES);
+            committed = true;
+            await batch.commit();
+          },
+          { docCount: () => writeCount },
+        ),
+      };
     },
-    runTransaction: callback => db.runTransaction(async transaction => callback({
-      ...wrapWrites(transaction),
-      get: async path => snapshotOf(await transaction.get(db.doc(path))),
-    })),
+    runTransaction: callback => observeOperation(
+      observer,
+      'admin',
+      'runTransaction',
+      () => db.runTransaction(async transaction => {
+        const sdkErrors = new Set<unknown>();
+        let open = true;
+        let hasWrites = false;
+        const checkOpen = () => {
+          if (!open) {
+            throw new OdmError('invalid-argument', 'Transaction has already completed', {
+              operation: 'transaction',
+            });
+          }
+        };
+        try {
+          return await callback({
+            ...wrapWrites(
+              transaction,
+              checkOpen,
+              () => { hasWrites = true; },
+              err => { sdkErrors.add(err); },
+            ),
+            get: async path => {
+              checkOpen();
+              if (hasWrites) {
+                throw new OdmError('invalid-argument', 'Transaction reads must precede writes', {
+                  operation: 'transaction.get',
+                  path,
+                });
+              }
+              let raw: DocumentSnapshot;
+              try {
+                raw = await transaction.get(db.doc(path));
+              } catch (err) {
+                sdkErrors.add(err);
+                throw err;
+              }
+              return snapshotOf(raw);
+            },
+          });
+        } catch (err) {
+          if (!(err instanceof OdmError) && !(err instanceof UserCallbackError) && !sdkErrors.has(err)) {
+            throw new UserCallbackError(err);
+          }
+          throw err;
+        } finally {
+          open = false;
+        }
+      }),
+      { preserveUserErrors: true },
+    ),
     encodeValue,
     nowTimestamp: () => Timestamp.now(),
   };

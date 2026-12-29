@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { generateFromYaml, YamlModelError } from '../../../src/codegen/index';
+import { generateFromYaml } from '../../../src/codegen/generator';
+import { YamlModelError } from '../../../src/codegen/types';
 
 type Locale = 'en' | 'ko';
 type PresetId = 'blog' | 'ecommerce' | 'account' | 'minimal';
@@ -22,10 +23,12 @@ const PRESETS: readonly Preset[] = [
     label: { en: 'Blog & Subcollections', ko: '블로그 & 서브컬렉션' },
     yaml: `users:
   timestamps: true
+  injectId: false
   fields:
     email: string(email)
     displayName: string
     tags: string[] = []
+    manager: ref(users)
   subcollections:
     posts:
       timestamps: true
@@ -33,6 +36,11 @@ const PRESETS: readonly Preset[] = [
         title: string
         body: string
         tags: string[] = []
+      scopes:
+        byAuthor:
+          where: { authorId: $authorId }
+          limit: $limit
+          params: [authorId, limit]
       subcollections:
         comments:
           timestamps: true
@@ -40,6 +48,17 @@ const PRESETS: readonly Preset[] = [
             authorName: string
             authorEmail: string(email)
             body: string
+  hooks:
+    beforeCreate: [audit]
+    beforeUpdate: [touch]
+  transforms:
+    write: [lowercaseEmail]
+    read: [uppercaseDisplayName]
+  seeds:
+    - id: ada
+      data: { name: Ada }
+    - id: bob
+      data: { name: Bob }
 `,
   },
   {

@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod/v4';
 import {
-  applyMigrations, createConverterPipeline, createMemoryAdapter, defineModel, defineSchema, MemoryTimestamp,
-  SchemaValidationError, transaction,
+  applyMigrations, compileMigrations, createConverterPipeline, createMemoryAdapter, defineModel, defineSchema,
+  MemoryTimestamp, SchemaValidationError, transaction,
 } from '../../src';
 import type { MigrationStep } from '../../src';
 
@@ -69,26 +69,46 @@ describe('declarative migrations', () => {
   });
 
   it('treats __proto__ and inherited properties safely', () => {
-    const options = { schemaVersion: 2, migrations: [{ toVersion: 2, ops: [
+    // R5: prototype-polluting path segments are rejected at compile time.
+    expect(() => applyMigrations({}, { schemaVersion: 2, migrations: [{ toVersion: 2, ops: [
       { op: 'default', field: 'nested.__proto__.polluted', value: true },
-      { op: 'default', field: 'constructor.prototype.polluted', value: true },
-      { op: 'copy', from: 'nested.__proto__.polluted', to: 'safe' },
+    ] }] })).toThrow(TypeError);
+    const options = { schemaVersion: 2, migrations: [{ toVersion: 2, ops: [
       { op: 'copy', from: 'nested.toString', to: 'inherited' },
     ] }] } as const;
     const result = applyMigrations({ nested: {} }, options);
     expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
     expect(result.schemaVersion).toBe(2);
-    expect(result).toMatchObject({ nested: JSON.parse('{"__proto__":{"polluted":true}}'), safe: true });
-    expect(Object.getPrototypeOf(result.nested)).toBe(Object.prototype);
     expect(Object.hasOwn(result, 'inherited')).toBe(false);
     expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false);
   });
 
-  it.each([undefined, null])('starts at version 1 when the stored version is %s', revision => {
-    expect(applyMigrations({ revision, legacy: 42 }, {
+  it('starts at version 1 when the stored version field is missing or undefined', () => {
+    const opts = {
       schemaVersion: 2, versionField: 'revision',
       migrations: [{ toVersion: 2, ops: [{ op: 'rename', from: 'legacy', to: 'value' }] }],
-    })).toEqual({ revision: 2, value: 42 });
+    } as const;
+    expect(applyMigrations({ legacy: 42 }, opts)).toEqual({ revision: 2, value: 42 });
+    expect(applyMigrations({ revision: undefined, legacy: 42 }, opts)).toEqual({ revision: 2, value: 42 });
+  });
+
+  it('throws on explicit null stored version instead of defaulting to v1', () => {
+    expect(() => applyMigrations({ revision: null, legacy: 42 }, {
+      schemaVersion: 2, versionField: 'revision',
+      migrations: [{ toVersion: 2, ops: [{ op: 'rename', from: 'legacy', to: 'value' }] }],
+    })).toThrow(RangeError);
+  });
+
+  it('supports onFutureVersion: "error" and "readonly"', () => {
+    const data = { revision: 3, legacy: 42 };
+    expect(() => applyMigrations(data, {
+      schemaVersion: 2, versionField: 'revision', onFutureVersion: 'error',
+    })).toThrow(RangeError);
+    const ro = applyMigrations(data, {
+      schemaVersion: 2, versionField: 'revision', onFutureVersion: 'readonly',
+    });
+    expect(ro).toEqual(data);
+    expect(Object.isFrozen(ro)).toBe(true);
   });
 
   it.each([NaN, Infinity, -Infinity, 1.5, 0, '2', true, 2n, {}])('rejects invalid stored version %s', revision => {
@@ -174,6 +194,82 @@ describe('declarative migrations', () => {
     await fresh.create({ label: 'new' });
     expect(await fresh.getRaw()).toEqual({ label: 'new', revision: 3 });
     expect(() => model.extend({ schemaVersion: 1.5 })).toThrow('positive integer');
+  });
+
+  it('Round 2: rejects unknown or malformed migration ops in assertMigrations/compileMigrations', () => {
+    expect(() => applyMigrations({}, {
+      migrations: [{ toVersion: 2, ops: [{ op: 'unknownOp', field: 'a' } as never] }],
+    })).toThrow(TypeError);
+    expect(() => applyMigrations({}, {
+      migrations: [{ toVersion: 2, ops: [{ op: 'rename', from: '', to: 'b' }] }],
+    })).toThrow(TypeError);
+    expect(() => applyMigrations({}, {
+      migrations: [{ toVersion: 2, ops: [{ op: 'default', field: 'a' } as never] }],
+    })).toThrow(TypeError);
+    expect(() => applyMigrations({}, {
+      migrations: [{ toVersion: 2, ops: [{ op: 'coerce', field: 'a', to: 'bigint' as never }] }],
+    })).toThrow(TypeError);
+    expect(() => applyMigrations({}, {
+      migrations: [{ toVersion: 2, ops: [{ op: 'drop', field: '' }] }],
+    })).toThrow(TypeError);
+  });
+
+  it('Round 2: clones Map and Set defaults and freezes compiled migration steps and ops', () => {
+    const defaultMap = new Map([['k', { nested: 1 }]]);
+    const defaultSet = new Set([{ tag: 'a' }]);
+    const step = { toVersion: 2, ops: [
+      { op: 'default' as const, field: 'm', value: defaultMap },
+      { op: 'default' as const, field: 's', value: defaultSet },
+    ] };
+    const inputMigrations: MigrationStep[] = [step];
+    const p = createConverterPipeline({ schemaVersion: 2, migrations: inputMigrations, timestamps: false });
+
+    // Mutate caller arrays after pipeline creation — compiled plan must stay frozen & isolated.
+    inputMigrations.push({ toVersion: 3, ops: [{ op: 'drop', field: 'm' }] });
+    step.ops.push({ op: 'drop', field: 's' } as never);
+
+    const out = p.fromFirestoreGet({}, { id: '1', path: 'items/1' });
+    expect(out.m).toBeInstanceOf(Map);
+    expect(out.m).not.toBe(defaultMap);
+    expect((out.m as Map<string, { nested: number }>).get('k')).not.toBe(defaultMap.get('k'));
+    expect(out.s).toBeInstanceOf(Set);
+    expect(out.s).not.toBe(defaultSet);
+  });
+
+  it('Round 3 P2: compileMigrations freezes root, rejects malformed field paths, and cloneDefault preserves Buffer', () => {
+    const compiled = compileMigrations([{ toVersion: 2, ops: [{ op: 'drop', field: 'old' }] }], 2);
+    expect(Object.isFrozen(compiled)).toBe(true);
+    expect(Object.isFrozen(compiled.steps)).toBe(true);
+
+    for (const bad of ['', '  ', '.a', 'a.', 'a..b', 'a. .b']) {
+      expect(() => applyMigrations({}, { migrations: [{ toVersion: 2, ops: [{ op: 'drop', field: bad }] }] })).toThrow(TypeError);
+      expect(() => applyMigrations({}, { migrations: [{ toVersion: 2, ops: [{ op: 'rename', from: bad, to: 'b' }] }] })).toThrow(TypeError);
+      expect(() => applyMigrations({}, { migrations: [{ toVersion: 2, ops: [{ op: 'copy', from: 'a', to: bad }] }] })).toThrow(TypeError);
+    }
+
+    const buf = Buffer.from([1, 2, 3]);
+    const out = applyMigrations({}, {
+      schemaVersion: 2,
+      migrations: [{ toVersion: 2, ops: [{ op: 'default', field: 'payload', value: buf }] }],
+    });
+    expect(Buffer.isBuffer(out.payload)).toBe(true);
+    expect(out.payload).not.toBe(buf);
+    expect(out.payload).toEqual(buf);
+  });
+
+  it('Round 3 P2: applyMigrations deep-freezes readonly future docs without freezing input or crashing on Buffer/cycles', () => {
+    const input: Record<string, unknown> = {
+      schemaVersion: 5,
+      nested: { count: 1 },
+      bin: new Uint8Array([9]),
+    };
+    input.self = input;
+    const ro = applyMigrations(input, { schemaVersion: 2, onFutureVersion: 'readonly' });
+    expect(Object.isFrozen(ro)).toBe(true);
+    expect(Object.isFrozen(ro.nested)).toBe(true);
+    expect(Object.isFrozen(ro.self)).toBe(true);
+    expect((ro.self as Record<string, unknown>).self).toBe(ro.self);
+    expect(Object.isFrozen(input.nested)).toBe(false);
   });
 });
 
@@ -285,7 +381,8 @@ describe('softDelete', () => {
     const collection = customItems.collection(adapter);
     await collection.doc('custom').create({ name: 'chosen' });
     await collection.doc('custom').softDelete();
-    expect(await collection.scopes.active('chosen').count()).toBe(1);
+    expect(await collection.scopes.active('chosen').count()).toBe(0);
+    expect(await collection.scopes.active('chosen').includeDeleted().count()).toBe(1);
     expect(await collection.scopes.trashed().count()).toBe(1);
   });
 
@@ -297,5 +394,54 @@ describe('softDelete', () => {
     await expect(doc[operation]()).rejects.toThrow('softDelete is not enabled');
     await expect(transaction.run(adapter, tx => tx[operation](doc))).rejects.toThrow('softDelete is not enabled');
     expect(() => transaction.batch(adapter)[operation](doc)).toThrow('softDelete is not enabled');
+  });
+
+  it('Round 4 P1: compileMigrations deep-clones and deep-freezes default op values', () => {
+    const defaultArr = ['a'];
+    const defaultObj = { nested: { list: defaultArr } };
+    const compiled = compileMigrations([{
+      toVersion: 2,
+      ops: [{ op: 'default', field: 'cfg', value: defaultObj }],
+    }], 2);
+
+    defaultArr.push('MUTATED');
+    (defaultObj.nested as { extra?: boolean }).extra = true;
+
+    const op = compiled.steps[0]!.ops[0] as { op: 'default'; field: string; value: typeof defaultObj };
+    expect(Object.isFrozen(op.value)).toBe(true);
+    expect(Object.isFrozen(op.value.nested)).toBe(true);
+    expect(Object.isFrozen(op.value.nested.list)).toBe(true);
+    expect(op.value).toEqual({ nested: { list: ['a'] } });
+
+    const out = applyMigrations({}, { schemaVersion: 2 }, compiled);
+    expect(out).toEqual({ schemaVersion: 2, cfg: { nested: { list: ['a'] } } });
+  });
+
+  it('Round 4 P1: cloneDefault handles circular defaults without stack overflow', () => {
+    const cyclic: Record<string, unknown> = { label: 'root' };
+    cyclic.self = cyclic;
+    const arr: unknown[] = [1];
+    arr.push(arr);
+    const compiled = compileMigrations([{
+      toVersion: 2,
+      ops: [
+        { op: 'default', field: 'node', value: cyclic },
+        { op: 'default', field: 'arr', value: arr },
+      ],
+    }], 2);
+    const out = applyMigrations({}, { schemaVersion: 2 }, compiled);
+    const node = out.node as Record<string, unknown>;
+    expect(node.label).toBe('root');
+    expect(node.self).toBe(node);
+    expect(node).not.toBe(cyclic);
+    const outArr = out.arr as unknown[];
+    expect(outArr[0]).toBe(1);
+    expect(outArr[1]).toBe(outArr);
+    expect(outArr).not.toBe(arr);
+  });
+
+  it('Round 4 P2: softDeleteField(null) returns undefined instead of throwing TypeError', () => {
+    expect(() => createConverterPipeline({ softDelete: null as never })).not.toThrow();
+    expect(createConverterPipeline({ softDelete: null as never }).deletedAtField).toBeUndefined();
   });
 });

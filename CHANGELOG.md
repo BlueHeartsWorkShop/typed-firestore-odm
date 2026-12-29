@@ -6,6 +6,22 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+### Added
+- YAML-First declarative ODM runtime loader subpath `@blueheartsworkshop/typed-firestore-odm/yaml` (`defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `compileFieldSchema`, `compileModelSchemas`) while keeping the core entrypoint zero-dependency (no `yaml`, `zod`, `firebase-admin`, or `firebase` imports).
+- Extended YAML modeling syntax: `ref(target)` relation validation against defined models, parameterized scopes (`$param`), named `hooks` and `transforms` registries, declarative `seeds`, and multi-file `include` / directory loading / `odm.config.yaml` (`loadModels`, `loadModelsFromFile`, `loadModelsFromDir`, `loadOdmConfig`).
+- Expanded CLI (`typed-firestore-odm`): `init --config`, `generate [input]`, `validate`, and `seed --dry-run/--mode`.
+
+### Fixed / Hardened
+- ReDoS-hardened YAML shorthand and Firestore Security Rules regex handling (`shorthand.ts`, `rules.ts`).
+- Touched-path partial update validation support for Zod v4 `int` / `int32` / `uint32` formats (`touched-validation.ts`).
+- Converter pipeline intersection stripping with `versionOverride` forwarding, union/discriminatedUnion member resolution, and `toFirestoreRestore` `Timestamp`↔`Date` compatibility (`pipeline.ts`).
+- Browser-safe VitePress YAML Playground imports so `pnpm docs:build` bundles cleanly without Node built-ins.
+
+### Changed
+- Updated EN/KO documentation (`README`, `docs/yaml-codegen`, `docs/api`, `docs/architecture`, `docs/recipes`, `docs/testing`, `docs/comparison`, `docs/playground`, VitePress home/config, and `llms.txt`).
+
 ## [0.4.2] - 2026-12-28
 
 ### Fixed

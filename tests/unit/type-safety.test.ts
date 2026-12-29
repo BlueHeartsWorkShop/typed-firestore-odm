@@ -406,3 +406,49 @@ it('accepts nested merge-set data and rejects dotted keys for each write API', (
   };
   void checkWrites;
 });
+
+describe('Round 3 type-safety regressions', () => {
+  it('excludes undefined from WhereValue and DotUpdateData leaf types', () => {
+    type Doc = {
+      bio?: string;
+      profile?: { city: string };
+    };
+    expectTypeOf<WhereValue<PathValue<Doc, 'bio'>, '=='>>().toEqualTypeOf<string>();
+    expectTypeOf<WhereValue<PathValue<Doc, 'profile.city'>, '=='>>().toEqualTypeOf<string>();
+
+    // @ts-expect-error undefined is invalid in Firestore dot-updates
+    const badUpdate: DotUpdateData<Doc> = { 'profile.city': undefined };
+    void badUpdate;
+  });
+
+  it('preserves active/trashed scopes when Model.extend receives softDelete: undefined', () => {
+    const Soft = defineModel({
+      name: 'r3_soft_types',
+      schema: z.object({ title: z.string() }),
+      softDelete: true,
+    });
+    const Ext = Soft.extend({ softDelete: undefined });
+    expectTypeOf(Ext.scopes).toHaveProperty('active');
+    expectTypeOf(Ext.scopes).toHaveProperty('trashed');
+  });
+
+  it('includes id on ArchiveCollection.find() and findOne() without select', async () => {
+    const adapter = createMemoryAdapter();
+    const archive = AutoId.collection(adapter).archiveCollection();
+    const checkTypes = async () => {
+      const list = await archive.find();
+      const one = await archive.findOne();
+      expectTypeOf(list[0]!.id).toEqualTypeOf<string>();
+      expectTypeOf(one?.id).toEqualTypeOf<string | undefined>();
+    };
+    void checkTypes;
+  });
+});
+
+describe('Round 4 type-safety regressions', () => {
+  it('excludes undefined from array-contains and array-contains-any element types', () => {
+    type WithUndef = (string | undefined)[];
+    expectTypeOf<WhereValue<WithUndef, 'array-contains'>>().toEqualTypeOf<string>();
+    expectTypeOf<WhereValue<WithUndef, 'array-contains-any'>>().toEqualTypeOf<readonly string[]>();
+  });
+});

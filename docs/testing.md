@@ -253,7 +253,41 @@ Keep these implementation details (`src/adapters/memory.ts`) in mind when debugg
 
 ---
 
-## 3. Generated Test Fixtures (`--fixtures` / `generateFixtures`)
+## 7. YAML-Based Test Seeding
+
+YAML `seeds:` declarations can be loaded declaratively into `MemoryAdapter` or the Firestore Emulator via `seedDatabase`:
+
+```ts
+import { loadModels, seedDatabase } from '@blueheartsworkshop/typed-firestore-odm/yaml';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
+
+const { config } = loadModels('./models.yaml'); // or loadModelsFromFile / loadModelsFromDir
+
+// MemoryAdapter: idempotent upsert (default)
+const memAdapter = createMemoryAdapter();
+await seedDatabase(config, memAdapter, { mode: 'upsert' });
+
+// MemoryAdapter: skip existing documents
+await seedDatabase(config, memAdapter, { mode: 'skip-existing' });
+
+// MemoryAdapter: overwrite all documents
+await seedDatabase(config, memAdapter, { mode: 'overwrite' });
+
+// Firestore Emulator: run with `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 pnpm test:emulator`
+const adminAdapter = createAdminAdapter(/* emulator firestore */);
+await seedDatabase(config, adminAdapter, { mode: 'set' });
+```
+
+**CLI equivalent:**
+
+```sh
+# Dry-run: list documents without writing
+pnpm exec typed-firestore-odm seed --dry-run
+
+# Specify mode: upsert | skip-existing | overwrite
+pnpm exec typed-firestore-odm seed models.yaml --mode upsert
+```
 
 Generate fixtures from the same YAML as the model. For example, save this model as `models.yaml`.
 

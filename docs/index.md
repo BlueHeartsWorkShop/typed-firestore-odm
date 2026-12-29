@@ -4,7 +4,7 @@ layout: home
 hero:
   name: typed-firestore-odm
   text: Type-safe Firestore models without SDK lock-in
-  tagline: Standard Schema v1 validation, a 6-mode converter pipeline, and unified Admin, Web, and in-memory adapters with a zero-dependency core.
+  tagline: Standard Schema v1 validation, YAML-First declarative models, a 6-mode converter pipeline, and unified Admin, Web, and in-memory adapters with a zero-dependency core.
   actions:
     - theme: brand
       text: API Reference
@@ -40,11 +40,11 @@ features:
     details: Zero-copy validation fast paths, optional read validation bypass, batched getMany, server-side count/aggregate, select projections, chunked bulk writes, pagination, and streaming.
     link: /queries-and-performance
     linkText: Queries & Performance
-  - icon: 🧪
-    title: YAML Codegen & Playground
-    details: Define Firestore models in YAML, generate typed TypeScript, or try the interactive browser playground.
+  - icon: 🧩
+    title: YAML-First Declarative Models
+    details: Define Firestore models once in YAML (including `ref(target)`, `$param` parameterized scopes, `hooks`/`transforms`, `seeds`, multi-file `include` / `odm.config.yaml`), load them directly at runtime via `@blueheartsworkshop/typed-firestore-odm/yaml`, or generate typed TypeScript + indexes + rules + fixtures via CLI.
     link: /yaml-codegen
-    linkText: YAML Codegen & Playground
+    linkText: YAML-First Declarative Models
   - icon: 📘
     title: Production-Grade Documentation
     details: Bilingual English and Korean production manuals covering composite indexes, RPC/billing costs, concurrency traps, error recovery, and Emulator verification matrices.
@@ -93,4 +93,25 @@ await ada.update({ score: increment(2) });
 
 const data = await ada.getOrThrow();
 const top = await users.where('score', '>=', 1).orderBy('score', 'desc').limit(10).get();
+```
+
+## YAML-First Quick Start
+
+```ts
+import { defineDatabaseFromYaml, loadDatabaseFromFile } from '@blueheartsworkshop/typed-firestore-odm/yaml';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
+
+const yamlText = `users:
+  timestamps: true
+  fields:
+    email: string(email)
+    displayName: string
+    tags: string[] = []
+`;
+
+const adapter = createMemoryAdapter();
+const db = defineDatabaseFromYaml(yamlText, adapter);
+
+const ada = await db.collections.users.create({ name: 'Ada', email: 'ada@example.com' }, 'ada');
+const data = await ada.getOrThrow();
 ```
