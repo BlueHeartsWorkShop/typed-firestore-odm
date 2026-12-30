@@ -7,6 +7,8 @@ export {
   generateFirestoreIndexes,
   generateIndexesFromYaml,
 } from './generator';
+export { generateTypeDeclarations, generateTypesFromYaml } from './dts';
+export type { GenerateTypesOptions } from './dts';
 export { generateFirestoreRules, generateRulesFromYaml, validateRuleExpr } from './rules';
 export type { GenerateRulesOptions } from './rules';
 export { generateFixtures, generateFixturesFromYaml } from './fixtures';

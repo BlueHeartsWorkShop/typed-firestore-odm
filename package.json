@@ -107,6 +107,26 @@
         "default": "./dist/yaml/index.cjs"
       }
     },
+    "./yaml/runtime": {
+      "import": {
+        "types": "./dist/yaml/runtime.d.mts",
+        "default": "./dist/yaml/runtime.mjs"
+      },
+      "require": {
+        "types": "./dist/yaml/runtime.d.cts",
+        "default": "./dist/yaml/runtime.cjs"
+      }
+    },
+    "./vite": {
+      "import": {
+        "types": "./dist/vite/index.d.mts",
+        "default": "./dist/vite/index.mjs"
+      },
+      "require": {
+        "types": "./dist/vite/index.d.cts",
+        "default": "./dist/vite/index.cjs"
+      }
+    },
     "./codegen": {
       "import": {
         "types": "./dist/codegen/index.d.mts",

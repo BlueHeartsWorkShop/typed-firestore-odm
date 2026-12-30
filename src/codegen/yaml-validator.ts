@@ -2,6 +2,7 @@ import type { CoerceTarget, MigrationOp, MigrationStep } from '../converters/mig
 import { isValidPathSegment } from '../types/paths';
 import { isSafeFieldName, isSafeTopLevelFieldName } from '../types/plain-object';
 import { asMap, assertKeys, checkLiteralValue, compact, fail, isMap, isOneOf, optional } from './shorthand';
+import { paramName } from './model-fields';
 import type {
   FirestoreIndexField,
   IndexSpec,
@@ -16,6 +17,8 @@ import type {
   ValidateOnUpdateSpec,
   YamlScopeSpec,
 } from './types';
+
+export { PARAM_PATTERN, paramName } from './model-fields';
 
 export const QUERY_SCOPES = ['COLLECTION', 'COLLECTION_GROUP'] as const;
 export const INDEX_MODES = ['asc', 'desc', 'array'] as const;
@@ -108,14 +111,6 @@ export function parseTimestamps(value: unknown, path: string): TimestampsSpec | 
 export function parseValidateOnUpdate(value: unknown, path: string): ValidateOnUpdateSpec | undefined {
   if (value === undefined || typeof value === 'boolean' || value === 'strict') return value;
   return fail("expected a boolean or 'strict'", path);
-}
-
-export const PARAM_PATTERN = /^\$([A-Za-z_][A-Za-z0-9_]*)$/;
-
-/** Returns the parameter name when `value` is a whole-value `"$name"` placeholder. */
-export function paramName(value: unknown): string | undefined {
-  const name = typeof value === 'string' ? PARAM_PATTERN.exec(value)?.[1] : undefined;
-  return name !== undefined && isSafeFieldName(name) ? name : undefined;
 }
 
 function collectParams(value: unknown, into: string[]): void {

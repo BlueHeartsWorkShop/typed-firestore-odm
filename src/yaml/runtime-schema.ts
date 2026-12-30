@@ -1,6 +1,6 @@
 import { softDeleteField } from '../converters/soft-delete';
-import { explicitIgnoreAttributesAtUpdateOf, explicitImmutableFieldsOf, flaggedPathSegments } from '../codegen/parser';
-import { stageFields } from '../codegen/generator';
+import { collectFieldSchemas, explicitIgnoreAttributesAtUpdateOf, explicitImmutableFieldsOf, flaggedPathSegments, omittedAt, stageFields } from '../codegen/model-fields';
+import type { Stage } from '../codegen/model-fields';
 import { hasUnsafeQuantifiers, normalizeDefaultValue } from '../codegen/shorthand';
 import { YamlModelError } from '../codegen/types';
 import type { FieldSpec, ModelSpec } from '../codegen/types';
@@ -11,7 +11,6 @@ import type { StandardSchemaV1 } from '../types/schema';
 type Fields = Readonly<Record<string, FieldSpec>>;
 type Issue = StandardSchemaV1.Issue;
 type PathKey = PropertyKey;
-type Stage = 'get' | 'create' | 'set';
 
 /** A compiled node validates `value` at `path`, pushing issues, and returns the (possibly transformed) output. */
 type Node = (value: unknown, path: readonly PathKey[], issues: Issue[]) => unknown;
@@ -217,41 +216,8 @@ function compileObjectSchema(fields: Fields): StandardSchemaV1<unknown, unknown>
   return compileFieldSchema({ kind: 'object', fields });
 }
 
-// --- update-path (fieldSchemas) selection, mirroring `generator.ts` ---
-
-const omittedAt = (spec: FieldSpec, stage: Stage): boolean =>
-  stage === 'get' ? spec.writeOnly === true
-    : spec.readOnly === true || (stage === 'set' && spec.createOnly === true);
-
 const excludedFromUpdate = (spec: FieldSpec): boolean =>
   spec.immutable === true || spec.ignoreOnUpdate === true || spec.validateOnUpdate === false || omittedAt(spec, 'set');
-
-function collectFieldSchemas(model: ModelSpec, excluded: ReadonlySet<string>, flaggedSegments: ReadonlySet<string>): Array<[string, FieldSpec]> {
-  const out: Array<[string, FieldSpec]> = [];
-  const seenPaths = new Set<string>();
-  const activePaths = new Set<string>();
-  const walk = (fields: Fields, prefix: string, segments: readonly string[], active: boolean): void => {
-    for (const [key, spec] of Object.entries(fields)) {
-      const path = prefix === '' ? key : `${prefix}.${key}`;
-      const nextSegments = [...segments, key];
-      const isExcluded = excludedFromUpdate(spec) || flaggedSegments.has(JSON.stringify(nextSegments)) || excluded.has(path);
-      const on = active || spec.validateOnUpdate === true;
-      if (seenPaths.has(path) && on && activePaths.has(path)) {
-        throw new YamlModelError(`duplicate fieldSchemas path "${path}": a literal dotted key collides with a nested field`, path);
-      }
-      seenPaths.add(path);
-      if (isExcluded) continue;
-      if (on) {
-        activePaths.add(path);
-        out.push([path, spec]);
-      }
-      if (spec.kind === 'object') walk(spec.fields, path, nextSegments, on);
-      else if (spec.kind === 'record') walk({ '*': spec.value }, path, [...nextSegments, '*'], on);
-    }
-  };
-  walk(model.fields, '', [], model.validateOnUpdate === true || model.validateOnUpdate === 'strict');
-  return out;
-}
 
 function pruneForUpdate(
   spec: FieldSpec,

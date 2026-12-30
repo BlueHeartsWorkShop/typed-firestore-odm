@@ -22,6 +22,8 @@ export interface OdmConfig {
   /** YAML file or models directory, resolved relative to the config file. */
   readonly schema: string;
   readonly out?: string;
+  readonly typesOnly?: boolean;
+  readonly typesOut?: string;
   readonly schemaLibrary?: SchemaLibrary;
   readonly indexes?: string;
   readonly rules?: string;
@@ -151,16 +153,14 @@ export function loadModelsFromFile(entryPath: string): LoadedModels {
   return finish(acc);
 }
 
-/** Loads every `*.yaml` / `*.yml` file in `dirPath` (except `odm.config.*`) and merges them. */
-export function loadModelsFromDir(dirPath: string): LoadedModels {
-  const dir = resolve(dirPath);
+export function listModelYamlFiles(dir: string): string[] {
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch (error) {
     throw new YamlModelError(`cannot read directory: ${(error as Error).message}`, dir);
   }
-  const yamlFiles = names
+  return names
     .filter(name => !name.startsWith('.') && /\.ya?ml$/i.test(name) && !CONFIG_NAMES.includes(name))
     .filter(name => {
       try {
@@ -170,6 +170,12 @@ export function loadModelsFromDir(dirPath: string): LoadedModels {
       }
     })
     .sort();
+}
+
+/** Loads every `*.yaml` / `*.yml` file in `dirPath` (except `odm.config.*`) and merges them. */
+export function loadModelsFromDir(dirPath: string): LoadedModels {
+  const dir = resolve(dirPath);
+  const yamlFiles = listModelYamlFiles(dir);
   if (yamlFiles.length === 0) throw new YamlModelError('no YAML files found', dir);
   const acc = newAccumulator();
   for (const name of yamlFiles) loadInto(acc, join(dir, name), []);
@@ -187,7 +193,7 @@ export function loadModels(pathOrDir: string): LoadedModels {
   return stat.isDirectory() ? loadModelsFromDir(pathOrDir) : loadModelsFromFile(pathOrDir);
 }
 
-const CONFIG_KEYS = ['schema', 'out', 'schemaLibrary', 'indexes', 'rules', 'fixtures', 'importExtension'];
+const CONFIG_KEYS = ['schema', 'out', 'typesOnly', 'typesOut', 'schemaLibrary', 'indexes', 'rules', 'fixtures', 'importExtension'];
 
 /** Loads `odm.config.yaml|yml` from a file path, a directory, or the current directory. */
 export function loadOdmConfig(configPathOrDir?: string): { config: OdmConfig; configPath: string } | undefined {
@@ -231,6 +237,10 @@ export function loadOdmConfig(configPathOrDir?: string): { config: OdmConfig; co
     return value;
   };
   const schema = resolve(base, text('schema', true)!);
+  const typesOnly = map.typesOnly;
+  if (typesOnly !== undefined && typeof typesOnly !== 'boolean') {
+    throw new YamlModelError('expected a boolean', `${configPath}: typesOnly`);
+  }
   const library = map.schemaLibrary;
   if (library !== undefined && !isOneOf(['zod', 'valibot'] as const, library)) {
     throw new YamlModelError('expected "zod" or "valibot"', `${configPath}: schemaLibrary`);
@@ -246,6 +256,8 @@ export function loadOdmConfig(configPathOrDir?: string): { config: OdmConfig; co
   const config: OdmConfig = {
     schema,
     ...(map.out === undefined ? {} : { out: optionalPath('out')! }),
+    ...(typesOnly === undefined ? {} : { typesOnly }),
+    ...(map.typesOut === undefined ? {} : { typesOut: optionalPath('typesOut')! }),
     ...(library === undefined ? {} : { schemaLibrary: library }),
     ...(map.indexes === undefined ? {} : { indexes: optionalPath('indexes')! }),
     ...(map.rules === undefined ? {} : { rules: optionalPath('rules')! }),

@@ -2,7 +2,7 @@
 
 # API reference {#api-reference}
 
-This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v0.5.0. The seven import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
+This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v0.5.0. The nine import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
 
 <ReferenceDiagram variant="api-entrypoints" locale="en" />
 
@@ -14,6 +14,8 @@ This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm
 | [`@blueheartsworkshop/typed-firestore-odm/memory`](#typed-firestore-odmmemory) | `createMemoryAdapter`, `MemoryTimestamp` | In-process store |
 | [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod) | Zod schema helpers | `zod >= 3.24.0` |
 | [`@blueheartsworkshop/typed-firestore-odm/yaml`](#yaml-section) | Runtime YAML models and seeding | Node.js file loaders, bundled YAML parser |
+| [`@blueheartsworkshop/typed-firestore-odm/yaml/runtime`](#yaml-runtime) | Models and databases from parsed configuration | Browser, Edge, and Node.js |
+| [`@blueheartsworkshop/typed-firestore-odm/vite`](#vite-plugin) | YAML imports and declaration generation | Vite / Rollup build environment |
 | [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen) | YAML parsing and artifact generation | Node.js file loaders, bundled YAML parser |
 
 For the `typed-firestore-odm` CLI executable, see the [YAML-First guide](./yaml-codegen.md).
@@ -994,19 +996,22 @@ Build live models from YAML using Standard Schema v1 validators. The published e
 ### Runtime model and database functions {#runtime-model-and-database-functions}
 
 ```ts
-function buildModelsFromYaml(source: string | ModelsConfig, options?: RuntimeYamlOptions): Record<string, AnyModel>;
+function buildModelsFromYaml<M extends Record<string, AnyModel> = RegisteredModels>(
+  source: string | ModelsConfig,
+  options?: RuntimeYamlOptions,
+): M;
 
-function defineDatabaseFromYaml(
+function defineDatabaseFromYaml<M extends Record<string, AnyModel> = RegisteredModels>(
   source: string | ModelsConfig,
   adapter: FirestoreAdapter,
   options?: RuntimeYamlOptions,
-): Database<Record<string, AnyModel>>;
+): Database<M>;
 
-function loadDatabaseFromFile(
+function loadDatabaseFromFile<M extends Record<string, AnyModel> = RegisteredModels>(
   pathOrDir: string,
   adapter: FirestoreAdapter,
   options?: RuntimeYamlOptions,
-): Database<Record<string, AnyModel>>;
+): Database<M>;
 
 function seedDatabase(
   source: string | ModelsConfig,
@@ -1051,6 +1056,18 @@ Registries resolve handler names declared in YAML. Seed mode defaults to `'set'`
 
 Also exports `CompiledModelSchemas` and re-exports `loadModels`, `loadModelsFromFile`, `loadModelsFromDir`, `loadOdmConfig`, `parseModelsYaml`, `YamlModelError`, `LoadedModels`, `OdmConfig`, `FieldSpec`, `ModelSpec`, `ModelsConfig`, `SeedEntry`, `YamlScopeSpec`, and `SchemaLibrary`. See the [loader and parser signatures](#yaml-loaders).
 
+## `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` {#yaml-runtime}
+
+Builds models and databases from a parsed `ModelsConfig` without a YAML parser or `node:fs`.
+
+- `buildModelsFromConfig(config, options?)` returns the model map.
+- `defineDatabaseFromConfig(config, adapter, options?)` binds the models to an adapter.
+- `Register` is the interface that declarations augment to register a model map. `RegisteredModels` resolves to that map, or to `Record<string, AnyModel>` when no model map is registered.
+
+## `@blueheartsworkshop/typed-firestore-odm/vite` {#vite-plugin}
+
+`typedFirestoreYaml(options?)` is the Vite / Rollup plugin for typed YAML imports and virtual modules. It generates and updates declaration files. See the [YAML-First guide](./yaml-codegen.md#vite-rollup-yaml).
+
 ## `@blueheartsworkshop/typed-firestore-odm/codegen` {#typed-firestore-odmcodegen}
 
 Generate TypeScript, Firestore indexes and rules, and TypeScript fixtures from YAML.
@@ -1093,6 +1110,8 @@ interface OdmConfig {
 ```ts
 function generateTypeScript(config: ModelsConfig, options?: GenerateOptions): string;
 function generateFromYaml(yamlText: string, options?: GenerateOptions): string;
+function generateTypeDeclarations(config: ModelsConfig, options?: GenerateTypesOptions): string;
+function generateTypesFromYaml(yamlText: string, options?: GenerateTypesOptions): string;
 function generateFirestoreIndexes(config: ModelsConfig): FirestoreIndexesConfig;
 function generateIndexesFromYaml(yamlText: string): string;
 function generateFirestoreRules(config: ModelsConfig, options?: GenerateRulesOptions): string;

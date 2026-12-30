@@ -2,7 +2,7 @@
 
 # API 레퍼런스 {#api-레퍼런스}
 
-이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.5.0의 공개 API를 다룹니다. 일곱 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
+이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.5.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
 
 <ReferenceDiagram variant="api-entrypoints" locale="ko" />
 
@@ -14,6 +14,8 @@
 | [`@blueheartsworkshop/typed-firestore-odm/memory`](#typed-firestore-odmmemory) | `createMemoryAdapter`, `MemoryTimestamp` | 프로세스 내 저장소 |
 | [`@blueheartsworkshop/typed-firestore-odm/zod`](#typed-firestore-odmzod) | Zod 스키마 헬퍼 | `zod >= 3.24.0` |
 | [`@blueheartsworkshop/typed-firestore-odm/yaml`](#yaml-section) | 런타임 YAML 모델 및 시딩 | Node.js 파일 로더, 번들에 포함된 YAML 파서 |
+| [`@blueheartsworkshop/typed-firestore-odm/yaml/runtime`](#yaml-runtime) | 파싱된 설정에서 모델 및 데이터베이스 구성 | 브라우저·Edge·Node.js |
+| [`@blueheartsworkshop/typed-firestore-odm/vite`](#vite-plugin) | YAML import 및 타입 선언 생성 | Vite / Rollup 빌드 환경 |
 | [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen) | YAML 파싱 및 산출물 생성 | Node.js 파일 로더, 번들에 포함된 YAML 파서 |
 
 `typed-firestore-odm` CLI 실행 파일은 [YAML-First 가이드](./yaml-codegen.ko.md)를 참고하세요.
@@ -994,19 +996,22 @@ Standard Schema v1 검증기로 YAML에서 런타임 모델을 구축합니다. 
 ### 런타임 모델 및 데이터베이스 함수 {#런타임-모델-및-데이터베이스-함수}
 
 ```ts
-function buildModelsFromYaml(source: string | ModelsConfig, options?: RuntimeYamlOptions): Record<string, AnyModel>;
+function buildModelsFromYaml<M extends Record<string, AnyModel> = RegisteredModels>(
+  source: string | ModelsConfig,
+  options?: RuntimeYamlOptions,
+): M;
 
-function defineDatabaseFromYaml(
+function defineDatabaseFromYaml<M extends Record<string, AnyModel> = RegisteredModels>(
   source: string | ModelsConfig,
   adapter: FirestoreAdapter,
   options?: RuntimeYamlOptions,
-): Database<Record<string, AnyModel>>;
+): Database<M>;
 
-function loadDatabaseFromFile(
+function loadDatabaseFromFile<M extends Record<string, AnyModel> = RegisteredModels>(
   pathOrDir: string,
   adapter: FirestoreAdapter,
   options?: RuntimeYamlOptions,
-): Database<Record<string, AnyModel>>;
+): Database<M>;
 
 function seedDatabase(
   source: string | ModelsConfig,
@@ -1051,6 +1056,18 @@ interface SeedResult {
 
 `CompiledModelSchemas`를 export하며 `loadModels`, `loadModelsFromFile`, `loadModelsFromDir`, `loadOdmConfig`, `parseModelsYaml`, `YamlModelError`, `LoadedModels`, `OdmConfig`, `FieldSpec`, `ModelSpec`, `ModelsConfig`, `SeedEntry`, `YamlScopeSpec`, `SchemaLibrary`를 다시 export합니다. [로더 및 파서 시그니처](#yaml-loaders)를 참고하세요.
 
+## `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` {#yaml-runtime}
+
+YAML 파서나 `node:fs` 없이, 파싱된 `ModelsConfig`에서 모델이나 데이터베이스를 구성합니다.
+
+- `buildModelsFromConfig(config, options?)`는 모델 맵을 반환합니다.
+- `defineDatabaseFromConfig(config, adapter, options?)`는 모델을 어댑터에 연결합니다.
+- `Register`는 선언 보강으로 모델 맵을 등록하는 인터페이스입니다. `RegisteredModels`는 등록된 모델 맵을 나타내며, 등록이 없으면 `Record<string, AnyModel>`이 됩니다.
+
+## `@blueheartsworkshop/typed-firestore-odm/vite` {#vite-plugin}
+
+`typedFirestoreYaml(options?)`는 YAML import와 가상 모듈을 제공하고 타입 선언을 생성하는 Vite / Rollup 플러그인입니다. [YAML-First 가이드](./yaml-codegen.ko.md#vite-rollup-yaml)를 참고하세요.
+
 ## `@blueheartsworkshop/typed-firestore-odm/codegen` {#typed-firestore-odmcodegen}
 
 YAML에서 TypeScript, Firestore 색인 및 규칙, TypeScript 픽스처를 생성합니다.
@@ -1093,6 +1110,8 @@ interface OdmConfig {
 ```ts
 function generateTypeScript(config: ModelsConfig, options?: GenerateOptions): string;
 function generateFromYaml(yamlText: string, options?: GenerateOptions): string;
+function generateTypeDeclarations(config: ModelsConfig, options?: GenerateTypesOptions): string;
+function generateTypesFromYaml(yamlText: string, options?: GenerateTypesOptions): string;
 function generateFirestoreIndexes(config: ModelsConfig): FirestoreIndexesConfig;
 function generateIndexesFromYaml(yamlText: string): string;
 function generateFirestoreRules(config: ModelsConfig, options?: GenerateRulesOptions): string;

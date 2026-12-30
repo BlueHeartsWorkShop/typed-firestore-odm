@@ -10,6 +10,7 @@ Related: [Playground](./playground.md) · [Architecture](./architecture.md) · [
 
 ::: tip Choose Your Path (Shared Parser & Cross-Model Validator)
 - **Path A — Runtime Loader (`@blueheartsworkshop/typed-firestore-odm/yaml`)**: Load YAML strings or files directly with `defineDatabaseFromYaml` / `loadDatabaseFromFile`. Compiles each field into a native Standard Schema v1 validator — **no Zod, Valibot, or build step required**.
+  - **Static typing options** include the [Vite / Rollup plugin](#vite-rollup-yaml) and [Node / CLI declaration generation](#node-cli-types-only). Both provide compile-time types and IDE dot-path autocomplete without generating runtime `.ts` files.
 - **Path B — Static Codegen (`typed-firestore-odm generate` / `./codegen`)**: Emits plain TypeScript (`models.gen.ts`), `firestore.rules`, `firestore.indexes.json`, and `fixtures.gen.ts`. Zero `yaml` runtime dependency, full IDE dot-path autocomplete, and `--check` CI drift protection.
 - Try the [interactive browser playground](./playground.md) to edit YAML live and inspect generated TypeScript.
 :::
@@ -36,6 +37,9 @@ pnpm exec typed-firestore-odm init
 # 2. Generate TypeScript (default output: models.gen.ts next to the input)
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts
 
+# Generate only type declarations for the runtime loader
+pnpm exec typed-firestore-odm generate --types-only
+
 # Use Valibot instead of Zod (default: zod)
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --schema valibot
 
@@ -53,10 +57,12 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 | Command / option | Meaning |
 | --- | --- |
 | `init [path] [--config]` | Write a starter YAML file. Default path `models.yaml`. `--force` overwrites an existing file. `--config` also writes `odm.config.yaml`. |
-| `generate [input]` | Generate TypeScript from a YAML file or directory. Without `input`, uses `odm.config.yaml`. |
+| `generate [input]` | Generate TypeScript from a YAML file or directory. Without `input`, discovers `odm.config.yaml`, then `models.yaml` or `models.yml`. |
 | `validate [input]` | Validate the YAML without writing files. |
 | `seed [input] [--dry-run] [--mode <set\|create>]` | Validate YAML [`seeds`](#seed-data-seeds) using `createMemoryAdapter()` only. The command never writes to live Firestore or the Firestore Emulator. |
 | `-o, --out <file>` | Output file. Default: the input path with `.yaml`/`.yml` replaced by `.gen.ts`. |
+| `--types-only` | Emit declarations instead of runtime TypeScript. Defaults to the input basename with a `.d.ts` extension, or `models.d.ts` for a directory. Override with `-o` or `typesOut`. |
+| `--no-register` | Omit `Register` module augmentation in declaration-only mode. |
 | `--schema <library>` | `zod` (default) or `valibot`. Overrides a `schema:` key in the YAML file. |
 | `--import-extension <extension>` | Extension for model imports in generated fixtures. Use `''` for no extension, `'.js'`, or `'.ts'`. |
 | `--indexes <file>` | Also write Firestore indexes from the models' [`indexes`](#indexes). The **whole file is replaced**. Works with `--watch` and `--check`; All input and output paths must be distinct. |
@@ -70,7 +76,40 @@ The output file is only rewritten when its content changes, so running `generate
 
 ## Runtime YAML Direct Loader
 
-Import from `@blueheartsworkshop/typed-firestore-odm/yaml` to run YAML **without a codegen step**. The entrypoint bundles `yaml` and compiles each field into a native [Standard Schema v1](https://standardschema.dev/) validator, so neither Zod nor Valibot is required. Types are dynamic at runtime; use [static codegen](#cli-reference) when you want compile-time types.
+Import from `@blueheartsworkshop/typed-firestore-odm/yaml` to run YAML **without a codegen step**. The entrypoint bundles `yaml` and compiles each field into a native [Standard Schema v1](https://standardschema.dev/) validator, so neither Zod nor Valibot is required. Both workflows below work with defaults and give you full compile-time model, read, and write types and dot-path autocomplete without generating runtime `.ts` files.
+
+### Vite / Rollup {#vite-rollup-yaml}
+
+Add `typedFirestoreYaml()` to `plugins` in `vite.config.ts`. For Rollup, add the same function to its `plugins` array.
+
+```ts
+import { defineConfig } from 'vite';
+import { typedFirestoreYaml } from '@blueheartsworkshop/typed-firestore-odm/vite';
+
+export default defineConfig({
+  plugins: [typedFirestoreYaml()],
+});
+```
+
+The plugin auto-discovers `odm.config.yaml` (or `odm.config.yml`), `models.yaml`, `models.yml`, or `./models`, in that order. It generates `models.d.ts` when you build or start the dev server and updates it when the schema changes. For other YAML filenames, the default declaration name follows the input basename. With a single YAML entry file, import it directly.
+
+```ts
+import { createTypedDatabase, models } from './models.yaml';
+```
+
+The virtual module also works for every schema source, including directory inputs.
+
+```ts
+import { createTypedDatabase, models } from 'virtual:typed-firestore-odm/models';
+```
+
+The plugin parses YAML at build time and builds models in the application via `@blueheartsworkshop/typed-firestore-odm/yaml/runtime`. This works in browsers and Edge runtimes with 0 KB of YAML parser code and no `node:fs` dependency. For monorepos or TypeScript projects with multiple schemas, use `typedFirestoreYaml({ register: false })` to disable project-wide `Register` augmentation while keeping typed YAML and virtual module imports.
+
+### Node / CLI `--types-only` {#node-cli-types-only}
+
+For direct YAML loading in Node, add `typed-firestore-odm generate --types-only` to a `package.json` script such as `prepare`, or add `--watch` during development. With default options this emits only `models.d.ts`, with no runtime `.gen.ts` file or Zod or Valibot dependency. Set `typesOnly: true` in [`odm.config.yaml`](#multi-yaml-splitting-and-odmconfigyaml) to make this the default, and use `typesOut` to set the declaration path.
+
+When the generated declaration is included in the same TypeScript project as your application, automatic `Register` module augmentation gives `loadDatabaseFromFile`, `defineDatabaseFromYaml`, and `buildModelsFromYaml` the schema's types. Those defaults apply regardless of the path or YAML text you pass, so load the schema that produced the declaration. For monorepos or other projects with multiple schemas in a single TypeScript project, use `--no-register` and pass each declaration's exported `GeneratedModels` as the type argument to the corresponding loader call.
 
 ```ts
 import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
@@ -143,12 +182,14 @@ importExtension: ''         # '' | '.js' | '.ts' for generated relative imports
 
 Only `schema` is required. `pnpm exec typed-firestore-odm init --config` writes a starter `odm.config.yaml`.
 
+For declaration-only generation, set `typesOnly: true` and optionally `typesOut: src/db/models.d.ts`. In this mode, `typesOut` takes the place of `out`, and `fixtures` must be omitted.
+
 ## CLI Reference
 
 | Command | Meaning |
 | --- | --- |
 | `init [path] [--config] [--force]` | Write a starter `models.yaml`; with `--config`, also write `odm.config.yaml`. |
-| `generate [input]` | Generate TypeScript (and indexes, rules, fixtures). Without `input`, uses `odm.config.yaml`. Available options are `-o`, `--schema`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
+| `generate [input]` | Generate TypeScript (and indexes, rules, fixtures). Without `input`, discovers `odm.config.yaml`, then `models.yaml` or `models.yml`. Available options are `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
 | `validate [input]` | Parse and validate the YAML (including `include`s) without writing files. Exits 1 on error. |
 | `seed [input] [--dry-run] [--mode <set\|create>]` | Validate seeds using `createMemoryAdapter()` only. The command never writes to live Firestore or the Firestore Emulator. The default mode is `set`. With `--dry-run`, the CLI reports the validated document and collection counts. |
 

@@ -39,9 +39,11 @@ import {
   positiveInt,
   stringList,
 } from './yaml-validator';
+import { explicitIgnoreMap, explicitImmutableMap, flaggedPaths } from './model-fields';
 import { YamlModelError } from './types';
 import type { FieldSpec, ModelSpec, ModelsConfig, SeedEntry } from './types';
 
+export { explicitIgnoreAttributesAtUpdateOf, explicitImmutableFieldsOf, flaggedPathSegments, flaggedPaths } from './model-fields';
 export { parseLiteral, parseShorthand, parseType, split, unquote } from './shorthand';
 export {
   parseHooks,
@@ -78,19 +80,6 @@ const MAX_EXPANDED_SCHEMA_NODES = 4096;
 
 interface SchemaBudget {
   remaining: number;
-}
-
-const explicitImmutableMap = new WeakMap<ModelSpec, readonly string[]>();
-const explicitIgnoreMap = new WeakMap<ModelSpec, readonly string[]>();
-
-/** Returns the YAML-declared `immutableFields` (excluding paths synthesized from nested field flags), if parsed by `parseModelsYaml`. */
-export function explicitImmutableFieldsOf(model: ModelSpec): readonly string[] | undefined {
-  return explicitImmutableMap.get(model);
-}
-
-/** Returns the YAML-declared `ignoreAttributesAtUpdate` (excluding paths synthesized from nested field flags), if parsed by `parseModelsYaml`. */
-export function explicitIgnoreAttributesAtUpdateOf(model: ModelSpec): readonly string[] | undefined {
-  return explicitIgnoreMap.get(model);
 }
 
 function consumeSchemaNodes(budget: SchemaBudget, count: number, path: string): void {
@@ -378,32 +367,6 @@ function parseTypes(value: unknown, sizeCache: WeakMap<FieldSpec, number>): Reso
   // Validate unused types too.
   for (const name of Object.keys(definitions)) resolve(name);
   return resolve;
-}
-
-/** Segment arrays of fields carrying `flag`, preserving literal dotted keys. Array items and record values have no static path. */
-export function flaggedPathSegments(
-  fields: Fields,
-  flag: 'immutable' | 'ignoreOnUpdate' | 'createOnly' | 'readOnly',
-  prefix: readonly string[] = [],
-): string[][] {
-  return Object.entries(fields).flatMap(([key, spec]) => {
-    const path = [...prefix, key];
-    const nested = spec.kind === 'object' ? [spec.fields] : spec.kind === 'union' ? Object.values(spec.variants) : [];
-    return [
-      ...(spec[flag] === true ? [path] : []),
-      ...nested.flatMap(child => flaggedPathSegments(child, flag, path)),
-    ];
-  });
-}
-
-/** Dot-paths of fields carrying `flag`. Array items and record values have no static path. */
-export function flaggedPaths(
-  fields: Fields,
-  flag: 'immutable' | 'ignoreOnUpdate' | 'createOnly' | 'readOnly',
-  prefix = '',
-): string[] {
-  const initial = prefix === '' ? [] : [prefix.replace(/\.$/, '')];
-  return flaggedPathSegments(fields, flag, initial).map(segments => segments.join('.'));
 }
 
 const mergePaths = (declared: string[] | undefined, flagged: string[]): string[] | undefined =>

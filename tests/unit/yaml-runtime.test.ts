@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createMemoryAdapter } from '../../src/adapters/memory';
+import { generateTypeScript, parseModelsYaml } from '../../src/codegen';
 import { deleteField, increment, serverTimestamp } from '../../src/types/firestore';
 import {
   YamlModelError,
@@ -27,6 +28,23 @@ users:
 `;
 
 describe('runtime field compiler', () => {
+  it.each([
+    ['{ type: string, immutable: true }', 'ambiguous excluded path'],
+    ['string', 'duplicate fieldSchemas path'],
+  ])('shares fieldSchemas collision checks with code generation for %s', (nested, message) => {
+    const yaml = `
+docs:
+  validateOnUpdate: true
+  fields:
+    a:
+      b: ${nested}
+    'a.b': string
+`;
+    const expected = `${message} "a.b"`;
+    expect(() => generateTypeScript(parseModelsYaml(yaml))).toThrow(expected);
+    expect(() => buildModelsFromYaml(yaml)).toThrow(expected);
+  });
+
   it('string transforms, bounds, format and pattern', () => {
     const s = compileFieldSchema({ kind: 'string', trim: true, lowercase: true, format: 'email', max: 20 });
     expect(validate(s, '  A@B.CO ').value).toBe('a@b.co');
@@ -257,6 +275,11 @@ notes:
     expect(() => buildModelsFromYaml(yaml, { hooks: { stamp: (d: any) => d, shout: (d: any) => d } }))
       .toThrow(YamlModelError);
     expect(() => buildModelsFromYaml(yaml)).toThrow(YamlModelError);
+  });
+
+  it('reports an unsupported hook before looking up its handler', () => {
+    expect(() => buildModelsFromYaml(yaml.replace('beforeCreate:', 'afterCreate:')))
+      .toThrow('notes.hooks.afterCreate: hook "afterCreate" is not supported');
   });
 });
 

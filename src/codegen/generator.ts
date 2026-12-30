@@ -1,5 +1,8 @@
 import { isSafeFieldName } from '../types/plain-object';
-import { explicitIgnoreAttributesAtUpdateOf, explicitImmutableFieldsOf, flaggedPathSegments, parseIndexField, parseModelsYaml } from './parser';
+import { parseIndexField, parseModelsYaml } from './parser';
+import { collectFieldSchemas, excludedFromUpdate, explicitIgnoreAttributesAtUpdateOf, explicitImmutableFieldsOf, flaggedPathSegments, stageFields } from './model-fields';
+import type { Stage } from './model-fields';
+export { stageFields } from './model-fields';
 import { paramName } from './yaml-validator';
 import { MAX_LITERAL_DEPTH, hasUnsafeQuantifiers, normalizeDefaultValue } from './shorthand';
 export { normalizeDefaultValue };
@@ -20,7 +23,7 @@ import type {
 type Fields = Readonly<Record<string, FieldSpec>>;
 type Emit = (spec: FieldSpec, indent: string, timestampHelper: string) => string;
 
-const DEFAULT_PACKAGE = '@blueheartsworkshop/typed-firestore-odm';
+export const DEFAULT_PACKAGE = '@blueheartsworkshop/typed-firestore-odm';
 const IMPORTED_TYPES = ['FirestoreAdapter', 'TimestampLike', 'ModelGetData', 'ModelCreateInput', 'ModelUpdateInput'];
 const MODEL_OPTIONS = [
   'archiveCollectionName', 'injectId', 'immutableFields', 'ignoreAttributesAtUpdate',
@@ -232,63 +235,6 @@ export function pascalName(path: readonly string[]): string {
 
 const camelName = (pascal: string): string => pascal.charAt(0).toLowerCase() + pascal.slice(1);
 
-/** Dot-path entries for `fieldSchemas`; records use `*` and unions are kept whole. */
-function collectFieldSchemas(model: ModelSpec, excluded: ReadonlySet<string>, flaggedSegments: ReadonlySet<string>): Array<[string, FieldSpec]> {
-  const out: Array<[string, FieldSpec]> = [];
-  const seenPaths = new Set<string>();
-  const excludedSeen = new Set<string>();
-  const pathExcludedSkipped = new Set<string>();
-  const activePaths = new Set<string>();
-  const walk = (fields: Fields, prefix: string, segments: readonly string[], active: boolean): void => {
-    for (const [key, spec] of Object.entries(fields)) {
-      const path = prefix === '' ? key : `${prefix}.${key}`;
-      const nextSegments = [...segments, key];
-      const isFieldExcluded = excludedFromUpdate(spec) || flaggedSegments.has(JSON.stringify(nextSegments));
-      const isPathExcluded = excluded.has(path);
-      const isExcluded = isFieldExcluded || isPathExcluded;
-      const on = active || spec.validateOnUpdate === true;
-      // A literal dotted key and a nested field share one dot-path, so an exclusion cannot tell them apart.
-      if (
-        seenPaths.has(path) &&
-        (
-          (isPathExcluded && on) ||
-          pathExcludedSkipped.has(path) ||
-          (excludedSeen.has(path) && on && !isFieldExcluded) ||
-          (isFieldExcluded && activePaths.has(path))
-        )
-      ) {
-        throw new YamlModelError(`ambiguous excluded path "${path}": a literal dotted key collides with a nested field under validateOnUpdate`, path);
-      }
-      seenPaths.add(path);
-      if (isExcluded) {
-        excludedSeen.add(path);
-        if (isPathExcluded && on) pathExcludedSkipped.add(path);
-        continue;
-      }
-      if (on) {
-        if (activePaths.has(path)) {
-          throw new YamlModelError(`duplicate fieldSchemas path "${path}": a literal dotted key collides with a nested field`, path);
-        }
-        activePaths.add(path);
-        out.push([path, spec]);
-      }
-      if (spec.kind === 'object') walk(spec.fields, path, nextSegments, on);
-      else if (spec.kind === 'record') walk({ '*': spec.value }, path, [...nextSegments, '*'], on);
-    }
-  };
-  walk(model.fields, '', [], model.validateOnUpdate === true || model.validateOnUpdate === 'strict');
-  return out;
-}
-
-type Stage = 'get' | 'create' | 'set';
-
-const omittedAt = (spec: FieldSpec, stage: Stage): boolean =>
-  stage === 'get' ? spec.writeOnly === true
-    : spec.readOnly === true || (stage === 'set' && spec.createOnly === true);
-
-const excludedFromUpdate = (spec: FieldSpec): boolean =>
-  spec.immutable === true || spec.ignoreOnUpdate === true || spec.validateOnUpdate === false || omittedAt(spec, 'set');
-
 const hasStageFields = (fields: Fields): boolean => Object.values(fields).some(spec =>
   spec.readOnly === true || spec.writeOnly === true || spec.createOnly === true || hasNestedStageFields(spec));
 
@@ -300,53 +246,6 @@ function hasNestedStageFields(spec: FieldSpec): boolean {
     case 'union': return Object.values(spec.variants).some(hasStageFields);
     default: return false;
   }
-}
-
-/** Project container defaults too, since a schema can return a default without parsing it. */
-function stageDefault(spec: FieldSpec, value: unknown): unknown {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return spec.kind === 'array' ? value.map(item => stageDefault(spec.item, item)) : value;
-  if (spec.kind === 'record') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, stageDefault(spec.value, item)]));
-  }
-  const project = (fields: Fields) => Object.fromEntries(
-    Object.entries(value).flatMap(([key, item]) => {
-      const child = Object.hasOwn(fields, key) ? fields[key] : undefined;
-      return child === undefined ? [] : [[key, stageDefault(child, item)]];
-    }),
-  );
-  if (spec.kind === 'object') return project(spec.fields);
-  if (spec.kind === 'union') {
-    const tag = (value as Record<string, unknown>)[spec.discriminator];
-    if (typeof tag === 'string' && Object.hasOwn(spec.variants, tag)) {
-      return { [spec.discriminator]: tag, ...project(spec.variants[tag]!) };
-    }
-  }
-  return value;
-}
-
-function stageField(spec: FieldSpec, stage: Stage): FieldSpec {
-  let staged: FieldSpec;
-  switch (spec.kind) {
-    case 'object': staged = { ...spec, fields: stageFields(spec.fields, stage) }; break;
-    case 'array': staged = { ...spec, item: stageField(spec.item, stage) }; break;
-    case 'record': staged = { ...spec, value: stageField(spec.value, stage) }; break;
-    case 'union': {
-      const variants = Object.fromEntries(
-        Object.entries(spec.variants).map(([tag, fields]) => [tag, stageFields(fields, stage)]),
-      );
-      staged = { ...spec, variants };
-      break;
-    }
-    default: return spec;
-  }
-  return spec.default === undefined ? staged : { ...staged, default: stageDefault(staged, spec.default) };
-}
-
-export function stageFields(fields: Fields, stage: Stage): Fields {
-  return Object.fromEntries(
-    Object.entries(fields).filter(([, spec]) => !omittedAt(spec, stage)).map(([key, spec]) => [key, stageField(spec, stage)]),
-  );
 }
 
 /**
@@ -455,7 +354,7 @@ function emitModel(
   ].join('\n');
 }
 
-const usesTimestamp = (spec: FieldSpec): boolean => {
+export const usesTimestamp = (spec: FieldSpec): boolean => {
   if (spec.kind === 'timestamp') return true;
   if (spec.kind === 'array') return usesTimestamp(spec.item);
   if (spec.kind === 'record') return usesTimestamp(spec.value);
@@ -465,7 +364,7 @@ const usesTimestamp = (spec: FieldSpec): boolean => {
   return spec.kind === 'object' && Object.values(spec.fields).some(usesTimestamp);
 };
 
-export function generateTypeScript(config: ModelsConfig, options: GenerateOptions = {}): string {
+export function assertSafeModelKeys(models: ModelsConfig['models']): void {
   const assertSafeField = (spec: FieldSpec, path: string): void => {
     if (spec.kind === 'string' && spec.pattern !== undefined && hasUnsafeQuantifiers(spec.pattern)) {
       throw new YamlModelError(
@@ -494,7 +393,7 @@ export function generateTypeScript(config: ModelsConfig, options: GenerateOption
       }
     }
   };
-  const assertSafeKeys = (models: Readonly<Record<string, ModelSpec>>, path: string): void => {
+  const visit = (models: Readonly<Record<string, ModelSpec>>, path: string): void => {
     for (const [key, model] of Object.entries(models)) {
       const here = path === '' ? key : `${path}.${key}`;
       if (!isSafeFieldName(key)) throw new YamlModelError(`unsafe model key "${key}"`, here);
@@ -505,10 +404,34 @@ export function generateTypeScript(config: ModelsConfig, options: GenerateOption
       for (const name of Object.keys(model.scopes ?? {})) {
         if (!isSafeFieldName(name)) throw new YamlModelError(`unsafe scope name "${name}"`, `${here}.scopes.${name}`);
       }
-      assertSafeKeys(model.subcollections ?? {}, path === '' ? key : `${path}.${key}`);
+      visit(model.subcollections ?? {}, here);
     }
   };
-  assertSafeKeys(config.models, '');
+  visit(models, '');
+}
+
+export function assertModelIdentifiers(
+  type: string, path: readonly string[], names: Set<string>, suffixes: readonly string[] = [],
+): void {
+  const id = camelName(type);
+  const pathStr = path.join('.');
+  if (RESERVED_KEYWORDS.has(id) || RESERVED_KEYWORDS.has(type)) {
+    throw new YamlModelError(`model key "${pathStr}" conflicts with reserved keyword "${RESERVED_KEYWORDS.has(id) ? id : type}"`, pathStr);
+  }
+  if (MODULE_RESERVED_NAMES.has(id) || MODULE_RESERVED_NAMES.has(type)) {
+    throw new YamlModelError(`model key "${pathStr}" conflicts with reserved module symbol "${MODULE_RESERVED_NAMES.has(id) ? id : type}"`, pathStr);
+  }
+  if (GLOBAL_RESERVED_TYPES.has(type)) {
+    throw new YamlModelError(`model key "${pathStr}" conflicts with reserved built-in type "${type}"`, pathStr);
+  }
+  for (const name of [type, `${type}CreateInput`, `${type}UpdateInput`, ...suffixes.map(suffix => `${type}${suffix}`)]) {
+    if (names.has(name)) throw new YamlModelError(`generated name "${name}" is already taken`, pathStr);
+    names.add(name);
+  }
+}
+
+export function generateTypeScript(config: ModelsConfig, options: GenerateOptions = {}): string {
+  assertSafeModelKeys(config.models);
   const library = options.schema ?? config.schema ?? 'zod';
   const packageName = options.packageName ?? config.packageName ?? DEFAULT_PACKAGE;
   const names = new Set<string>(IMPORTED_TYPES);
@@ -537,21 +460,7 @@ export function generateTypeScript(config: ModelsConfig, options: GenerateOption
   const visit = (model: ModelSpec, path: readonly string[]): void => {
     for (const [key, child] of Object.entries(model.subcollections ?? {})) visit(child, [...path, key]);
     const type = pascalName(path);
-    const id = camelName(type);
-    const pathStr = path.join('.');
-    if (RESERVED_KEYWORDS.has(id) || RESERVED_KEYWORDS.has(type)) {
-      throw new YamlModelError(`model key "${pathStr}" conflicts with reserved keyword "${RESERVED_KEYWORDS.has(id) ? id : type}"`, pathStr);
-    }
-    if (MODULE_RESERVED_NAMES.has(id) || MODULE_RESERVED_NAMES.has(type)) {
-      throw new YamlModelError(`model key "${pathStr}" conflicts with reserved module symbol "${MODULE_RESERVED_NAMES.has(id) ? id : type}"`, pathStr);
-    }
-    if (GLOBAL_RESERVED_TYPES.has(type)) {
-      throw new YamlModelError(`model key "${pathStr}" conflicts with reserved built-in type "${type}"`, pathStr);
-    }
-    for (const name of [type, `${type}CreateInput`, `${type}UpdateInput`]) {
-      if (names.has(name)) throw new YamlModelError(`generated name "${name}" is already taken`, pathStr);
-      names.add(name);
-    }
+    assertModelIdentifiers(type, path, names);
     timestamps ||= Object.values(model.fields).some(usesTimestamp);
     blocks.push(emitModel(model, path, library, timestampHelper));
   };

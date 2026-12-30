@@ -1,5 +1,5 @@
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createMemoryAdapter } from '../adapters/memory';
@@ -7,11 +7,13 @@ import {
   generateFirestoreIndexes,
   generateFirestoreRules,
   generateFixtures,
+  generateTypeDeclarations,
   generateTypeScript,
   loadModels,
   loadOdmConfig,
 } from '../codegen';
 import type { LoadedModels, OdmConfig } from '../codegen';
+import { assertDistinctOutputs, readIfExists, resolveExistingPath, resolveSymlinks } from '../codegen/output-files';
 import { seedDatabase } from '../yaml';
 
 const USAGE = `Usage: typed-firestore-odm <command>
@@ -20,6 +22,8 @@ Commands:
   generate [input]   Generate TypeScript models from a YAML file, a YAML
                      directory, or (no input) odm.config.yaml / models.yaml
     -o, --out <file>     Output file (default: <input>.gen.ts)
+    --types-only        Generate declarations (default: <input>.d.ts or models.d.ts for a directory)
+    --no-register      Omit Register augmentation from --types-only declarations
     --schema <library>   zod (default) or valibot
     --indexes <file>     Also write Firestore indexes (firestore.indexes.json)
     --rules <path>       Also write Firestore Security Rules
@@ -89,15 +93,6 @@ function version(): string {
   return 'unknown';
 }
 
-function readIfExists(file: string): string | undefined {
-  try {
-    return readFileSync(file, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
 function isSymbolicLink(file: string): boolean {
   try {
     return lstatSync(file).isSymbolicLink();
@@ -106,85 +101,10 @@ function isSymbolicLink(file: string): boolean {
   }
 }
 
-function fileIdentity(file: string): string | undefined {
-  try {
-    const stat = statSync(file, { bigint: true });
-    return stat.ino === 0n ? undefined : `${stat.dev}:${stat.ino}`;
-  } catch {
-    return undefined;
-  }
-}
-
 const report = (error: unknown): void => console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
 
 const IMPORT_EXTENSIONS = ['', '.js', '.ts'] as const;
 type ImportExtension = (typeof IMPORT_EXTENSIONS)[number];
-
-const CASE_INSENSITIVE_FS = process.platform === 'darwin' || process.platform === 'win32';
-
-function splitRawPath(file: string): { root: string; segments: string[] } {
-  const normalized = process.platform === 'win32' ? file.replace(/\//g, sep) : file;
-  const { root } = parse(normalized);
-  const segments = normalized.slice(root.length).split(sep).filter(Boolean);
-  return { root, segments };
-}
-
-function resolveSymlinks(file: string): string {
-  const MAX_HOPS = 40;
-  const initial = isAbsolute(file) ? file : `${process.cwd()}${sep}${file}`;
-  let { root, segments: pending } = splitRawPath(initial);
-  let resolved: string[] = [];
-  let hops = 0;
-
-  // Walk left-to-right so `link/..` expands `link` before applying `..`.
-  while (pending.length > 0) {
-    const segment = pending.shift()!;
-    if (segment === '.') continue;
-    if (segment === '..') {
-      resolved.pop();
-      continue;
-    }
-    const candidate = `${root}${resolved.join(sep)}${resolved.length > 0 ? sep : ''}${segment}`;
-    let target: string | undefined;
-    try {
-      if (lstatSync(candidate).isSymbolicLink()) {
-        target = readlinkSync(candidate);
-      }
-    } catch {
-      // Missing path or unreadable entry: keep segment lexically and continue.
-    }
-    if (target !== undefined) {
-      if (++hops > MAX_HOPS) {
-        throw new Error(`too many symbolic links while resolving ${file}`);
-      }
-      const targetParts = splitRawPath(target);
-      if (targetParts.root !== '') {
-        root = targetParts.root;
-        resolved = [];
-      }
-      pending = [...targetParts.segments, ...pending];
-      continue;
-    }
-    resolved.push(segment);
-  }
-
-  return `${root}${resolved.join(sep)}`;
-}
-
-function resolveExistingPath(file: string): string {
-  const expanded = resolveSymlinks(file);
-  try {
-    return realpathSync(expanded);
-  } catch {
-    return expanded;
-  }
-}
-
-function canonicalPath(file: string): string {
-  let normalized = resolveExistingPath(file);
-  if (process.platform === 'darwin') normalized = normalized.normalize('NFC');
-  return CASE_INSENSITIVE_FS ? normalized.toLowerCase() : normalized;
-}
 
 function modelsImportPath(models: string, fixtures: string, importExtension?: ImportExtension): string {
   const path = relative(dirname(resolveSymlinks(fixtures)), resolveSymlinks(models)).split(sep).join('/');
@@ -244,7 +164,7 @@ function defaultOut(input: string, isDir: boolean): string {
 }
 
 function rejectGenerateFlags(values: Record<string, unknown>, command: string): void {
-  for (const flag of ['out', 'schema', 'indexes', 'rules', 'fixtures', 'import-extension', 'watch', 'check', 'force', 'config']) {
+  for (const flag of ['out', 'schema', 'types-only', 'no-register', 'indexes', 'rules', 'fixtures', 'import-extension', 'watch', 'check', 'force', 'config']) {
     if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by ${command}`);
   }
 }
@@ -329,6 +249,8 @@ export function runCli(argv: readonly string[]): number {
       options: {
         out: { type: 'string', short: 'o' },
         schema: { type: 'string' },
+        'types-only': { type: 'boolean' },
+        'no-register': { type: 'boolean' },
         indexes: { type: 'string' },
         rules: { type: 'string' },
         fixtures: { type: 'string' },
@@ -356,7 +278,7 @@ export function runCli(argv: readonly string[]): number {
     if (extra.length > 0) throw new Error(`unexpected argument "${extra[0]}"`);
 
     if (command === 'init') {
-      const disallowed = ['out', 'schema', 'indexes', 'rules', 'fixtures', 'import-extension', 'watch', 'check', 'dry-run', 'mode'] as const;
+      const disallowed = ['out', 'schema', 'types-only', 'no-register', 'indexes', 'rules', 'fixtures', 'import-extension', 'watch', 'check', 'dry-run', 'mode'] as const;
       for (const flag of disallowed) {
         if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by init`);
       }
@@ -394,11 +316,15 @@ export function runCli(argv: readonly string[]): number {
     const source = resolveSource(target, 'generate');
     const cfg = source.odm;
     const target_ = source.input;
+    const typesOnly = values['types-only'] ?? cfg?.typesOnly ?? false;
+    if (values['no-register'] && !typesOnly) throw new Error('--no-register requires --types-only');
     const schema = values.schema ?? cfg?.schemaLibrary;
     const { check } = values;
     const indexes = values.indexes ?? cfg?.indexes;
     const rules = values.rules ?? cfg?.rules;
     const fixtures = values.fixtures ?? cfg?.fixtures;
+    if (typesOnly && fixtures !== undefined) throw new Error('--types-only and --fixtures cannot be combined');
+    if (typesOnly && values.schema !== undefined) throw new Error('--types-only and --schema cannot be combined');
     for (const [flag, value] of [['--out', values.out], ['--indexes', indexes], ['--rules', rules], ['--fixtures', fixtures]] as const) {
       if (value !== undefined && value.trim() === '') throw new Error(`${flag} path must not be empty`);
     }
@@ -411,26 +337,12 @@ export function runCli(argv: readonly string[]): number {
       throw new Error(`--schema must be "zod" or "valibot", got "${schema}"`);
     }
     if (check && values.watch) throw new Error('--check and --watch cannot be combined');
-    const out = values.out ?? cfg?.out ?? defaultOut(target_, source.isDir);
+    const out = values.out ?? (typesOnly
+      ? cfg?.typesOut ?? (source.isDir ? 'models.d.ts' : `${target_.replace(/\.ya?ml$/i, '')}.d.ts`)
+      : cfg?.out ?? defaultOut(target_, source.isDir));
     const loaded = source.loaded;
     const watched = [...loaded.files, ...(source.configPath === undefined ? [] : [source.configPath])];
-    const inputPaths = new Set(loaded.files.map(canonicalPath));
-    const inputIds = new Set(loaded.files.map(fileIdentity).filter((x): x is string => x !== undefined));
-    const paths = new Set<string>();
-    const identities = new Set<string>();
-    for (const file of [out, indexes, rules, fixtures]) {
-      if (file === undefined) continue;
-      const path = canonicalPath(file);
-      const id = fileIdentity(file);
-      if (inputPaths.has(path) || (id !== undefined && inputIds.has(id))) {
-        throw new Error(`${file} would overwrite the input file`);
-      }
-      if (paths.has(path) || (id !== undefined && identities.has(id))) {
-        throw new Error(`output paths must differ: ${file}`);
-      }
-      paths.add(path);
-      if (id !== undefined) identities.add(id);
-    }
+    assertDistinctOutputs(watched, [out, indexes, rules, fixtures]);
 
     const emit = (file: string, content: string): number => {
       const current = readIfExists(file)?.replace(/\r\n/g, '\n');
@@ -454,10 +366,10 @@ export function runCli(argv: readonly string[]): number {
       const config = loadModels(resolveExistingPath(source.input)).config;
       const sourceFile = basename(resolveExistingPath(source.input));
       // Build every output before writing, so a generation error leaves no partial update.
-      const outputs: [file: string, content: string][] = [[out, generateTypeScript(config, {
-        sourceFile,
-        ...(schema === undefined ? {} : { schema }),
-      })]];
+      const code = typesOnly
+        ? generateTypeDeclarations(config, { sourceFile, register: !values['no-register'] })
+        : generateTypeScript(config, { sourceFile, ...(schema === undefined ? {} : { schema }) });
+      const outputs: [file: string, content: string][] = [[out, code]];
       if (indexes !== undefined) outputs.push([indexes, `${JSON.stringify(generateFirestoreIndexes(config), null, 2)}\n`]);
       if (rules !== undefined) outputs.push([rules, generateFirestoreRules(config, { sourceFile })]);
       if (fixtures !== undefined) {

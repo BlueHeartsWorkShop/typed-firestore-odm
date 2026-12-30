@@ -10,6 +10,7 @@
 
 ::: tip 실행 경로 선택 (공통 파서 및 교차 모델 검증기 공유)
 - **경로 A — 런타임 로더 (`@blueheartsworkshop/typed-firestore-odm/yaml`)**: `defineDatabaseFromYaml` / `loadDatabaseFromFile`로 YAML 문자열·파일을 즉시 로드합니다. 각 필드를 네이티브 Standard Schema v1 검증기로 직접 컴파일하므로 **Zod·Valibot이나 빌드 단계가 필요 없습니다**.
+  - **정적 타입 선택지**는 [Vite / Rollup 플러그인](#vite-rollup-yaml)과 [Node / CLI 선언 생성](#node-cli-types-only)입니다. 두 방식 모두 런타임 `.ts` 파일 생성 없이 컴파일 타임 타입 검사와 IDE 점 경로 자동완성을 제공합니다.
 - **경로 B — 정적 코드 생성 (`typed-firestore-odm generate` / `./codegen`)**: 일반 TypeScript(`models.gen.ts`), `firestore.rules`, `firestore.indexes.json`, `fixtures.gen.ts`를 한 번에 생성합니다. 런타임 `yaml` 의존성 제로, 완전한 IDE 점 경로 자동완성, `--check` CI 드리프트 방지를 제공합니다.
 - [인터랙티브 브라우저 플레이그라운드](./playground.ko.md)에서 YAML을 실시간 편집하고 생성된 TypeScript를 바로 확인해 보세요.
 :::
@@ -36,6 +37,9 @@ pnpm exec typed-firestore-odm init
 # 2. TypeScript 생성 (기본 출력: 입력 파일 옆의 models.gen.ts)
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts
 
+# 런타임 로더용 타입 선언만 생성
+pnpm exec typed-firestore-odm generate --types-only
+
 # Zod 대신 Valibot 사용 (기본: zod)
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --schema valibot
 
@@ -53,10 +57,12 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 | 명령 / 옵션 | 의미 |
 | --- | --- |
 | `init [path] [--config]` | 시작용 YAML 파일을 작성합니다. 기본 경로는 `models.yaml`입니다. `--force`는 기존 파일을 덮어쓰고, `--config`는 `odm.config.yaml`도 작성합니다. |
-| `generate [input]` | YAML 파일 또는 디렉터리에서 TypeScript를 생성합니다. `input`이 없으면 `odm.config.yaml`을 사용합니다. |
+| `generate [input]` | YAML 파일 또는 디렉터리에서 TypeScript를 생성합니다. `input`이 없으면 `odm.config.yaml`, `models.yaml`, `models.yml` 순서로 탐색합니다. |
 | `validate [input]` | 파일을 쓰지 않고 YAML을 검증합니다. |
 | `seed [input] [--dry-run] [--mode <set\|create>]` | `createMemoryAdapter()`에서만 YAML [`seeds`](#시드-데이터-seeds)를 검증합니다. 실제 Firestore나 Firestore Emulator에는 쓰지 않습니다. |
 | `-o, --out <file>` | 출력 파일. 기본값은 입력 경로의 `.yaml`/`.yml`을 `.gen.ts`로 바꾼 경로입니다. |
+| `--types-only` | 런타임 TypeScript 대신 선언을 생성합니다. 기본 출력은 입력 파일과 이름이 같은 `.d.ts` 또는 디렉터리 입력의 경우 `models.d.ts`입니다. `-o` 또는 `typesOut`으로 바꿀 수 있습니다. |
+| `--no-register` | 타입 선언 모드에서 `Register` 모듈 보강을 생략합니다. |
 | `--schema <library>` | `zod`(기본값) 또는 `valibot`. YAML 파일의 `schema:` 키보다 우선합니다. |
 | `--import-extension <extension>` | 생성된 픽스처에서 모델을 import할 때 사용할 확장자입니다. 확장자를 생략하려면 `''`를 사용하고, 확장자를 붙이려면 `'.js'` 또는 `'.ts'`를 사용합니다. |
 | `--indexes <file>` | 모델의 [`indexes`](#색인)로 Firestore 색인 파일도 작성합니다. **파일 전체를 덮어씁니다.** `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 TypeScript 출력과 달라야 합니다. |
@@ -70,7 +76,40 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 
 ## 런타임 YAML 직접 로더
 
-`@blueheartsworkshop/typed-firestore-odm/yaml`에서 import하면 **코드 생성 단계 없이** YAML을 바로 실행할 수 있습니다. 이 엔트리포인트는 `yaml`을 번들하고 각 필드를 네이티브 [Standard Schema v1](https://standardschema.dev/) 검증기로 컴파일하므로 Zod도 Valibot도 필요 없습니다. 타입은 런타임에 동적이며, 컴파일 타임 타입이 필요하면 [정적 코드 생성](#cli-레퍼런스)을 사용하세요.
+`@blueheartsworkshop/typed-firestore-odm/yaml`에서 import하면 **코드 생성 단계 없이** YAML을 바로 실행할 수 있습니다. 이 엔트리포인트는 `yaml`을 번들하고 각 필드를 네이티브 [Standard Schema v1](https://standardschema.dev/) 검증기로 컴파일하므로 Zod도 Valibot도 필요 없습니다. 다음 두 가지 기본 설정으로 런타임 `.ts` 파일을 생성하지 않고도 모델, 읽기·쓰기 데이터, 중첩 필드에 대한 컴파일 타임 타입 검사와 점 경로 자동완성을 사용할 수 있습니다.
+
+### Vite / Rollup {#vite-rollup-yaml}
+
+`vite.config.ts`의 `plugins`에 `typedFirestoreYaml()`을 추가합니다. Rollup에서도 `plugins`에 같은 함수를 추가합니다.
+
+```ts
+import { defineConfig } from 'vite';
+import { typedFirestoreYaml } from '@blueheartsworkshop/typed-firestore-odm/vite';
+
+export default defineConfig({
+  plugins: [typedFirestoreYaml()],
+});
+```
+
+플러그인은 `odm.config.yaml`(또는 `odm.config.yml`), `models.yaml`, `models.yml`, `./models`를 순서대로 자동 탐색합니다. 빌드나 개발 서버 시작 시 `models.d.ts`를 생성하고 스키마가 바뀌면 갱신합니다. YAML 파일명이 다르면 기본 선언 파일명도 그에 맞춰 바뀝니다. 단일 파일을 입력으로 쓸 때는 다음과 같이 직접 import할 수 있습니다.
+
+```ts
+import { createTypedDatabase, models } from './models.yaml';
+```
+
+디렉터리 입력을 포함한 모든 구성에서 가상 모듈을 사용할 수 있습니다.
+
+```ts
+import { createTypedDatabase, models } from 'virtual:typed-firestore-odm/models';
+```
+
+플러그인은 빌드 시점에 YAML을 파싱하고, 애플리케이션에서는 `@blueheartsworkshop/typed-firestore-odm/yaml/runtime`으로 모델을 구성합니다. 브라우저와 Edge에서도 동작하며, 런타임 번들에서 YAML 파서가 차지하는 용량은 0 KB이며 `node:fs` 의존성도 없습니다. 한 TypeScript 프로젝트에 서로 다른 스키마가 있다면(예를 들어 모노레포), `typedFirestoreYaml({ register: false })`로 프로젝트 전역 `Register` 보강을 끌 수 있습니다. YAML과 가상 모듈의 import 타입은 그대로 제공됩니다.
+
+### Node / CLI `--types-only` {#node-cli-types-only}
+
+Node에서 YAML을 직접 로드하려면 `package.json`의 `prepare` 스크립트 등에 `typed-firestore-odm generate --types-only`를 추가하거나, 개발 중에 `--watch`를 붙여 실행하세요. 기본 구성에서는 `models.d.ts`만 생성하며, 런타임 `.gen.ts` 파일이나 Zod·Valibot이 필요하지 않습니다. [`odm.config.yaml`](#다중-yaml-분할과-odmconfigyaml)에서 `typesOnly: true`로 선언 모드를 기본값으로 지정하고, `typesOut`으로 선언 파일 경로를 지정할 수 있습니다.
+
+생성된 선언이 호출 코드와 같은 TypeScript 프로젝트에 포함되면, 자동 `Register` 모듈 보강으로 `loadDatabaseFromFile`, `defineDatabaseFromYaml`, `buildModelsFromYaml`에 스키마 타입이 적용됩니다. 이 기본 타입은 전달한 파일 경로나 YAML 텍스트와 무관하므로, 호출 시 선언을 생성한 스키마와 일치하는 입력을 사용하세요. 모노레포 등에서 한 TypeScript 프로젝트가 여러 스키마를 사용한다면 `--no-register`로 보강을 생략하고 각 선언에서 내보내는 `GeneratedModels`를 해당 로더 호출의 타입 인자로 전달하세요.
 
 ```ts
 import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm';
@@ -143,12 +182,14 @@ importExtension: ''         # 생성된 상대 import의 확장자: '' | '.js' |
 
 `schema`만 필수입니다. `pnpm exec typed-firestore-odm init --config`로 시작용 `odm.config.yaml`을 만들 수 있습니다.
 
+타입 선언만 생성하는 구성에서는 `typesOnly: true`와 선택 키 `typesOut: src/db/models.d.ts`를 사용하세요. 이 모드에서는 `typesOut`이 `out`을 대신하고 `fixtures`는 생략해야 합니다.
+
 ## CLI 레퍼런스
 
 | 명령 | 의미 |
 | --- | --- |
 | `init [path] [--config] [--force]` | 시작용 `models.yaml`을 작성합니다. `--config`를 쓰면 `odm.config.yaml`도 작성합니다. |
-| `generate [input]` | TypeScript(및 색인, 규칙, 픽스처)를 생성합니다. `input`이 없으면 `odm.config.yaml`을 사용합니다. 사용할 수 있는 옵션은 `-o`, `--schema`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`입니다. |
+| `generate [input]` | TypeScript(및 색인, 규칙, 픽스처)를 생성합니다. `input`이 없으면 `odm.config.yaml`, `models.yaml`, `models.yml` 순서로 탐색합니다. 사용할 수 있는 옵션은 `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`입니다. |
 | `validate [input]` | 파일을 쓰지 않고 YAML(`include` 포함)을 파싱·검증합니다. 오류 시 종료 코드 1. |
 | `seed [input] [--dry-run] [--mode <set\|create>]` | `createMemoryAdapter()`에서만 시드를 검증합니다. 실제 Firestore나 Firestore Emulator에는 쓰지 않습니다. 기본 모드는 `set`입니다. `--dry-run`을 사용하면 CLI가 검증한 문서 수와 컬렉션 수를 출력합니다. |
 
