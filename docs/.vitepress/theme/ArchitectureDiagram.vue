@@ -16,12 +16,12 @@ const isKo = computed(() => props.locale === 'ko');
 </script>
 
 <template>
-  <figure class="ad-root" :class="`ad-${variant}`">
+  <figure class="ad-root">
     <!-- ================================================================
-         1. OVERVIEW DIAGRAM
+         1. OVERVIEW (Theme-native HTML/SVG hybrid)
          ================================================================ -->
     <template v-if="variant === 'overview'">
-      <div class="ad-card ad-overview-card">
+      <div class="ad-shell">
         <div class="ad-hero-bar">
           <div class="ad-hero-top">
             <span class="ad-pill-amber">ARCHITECTURE · v0.5.0</span>
@@ -39,422 +39,697 @@ const isKo = computed(() => props.locale === 'ko');
           </div>
         </div>
 
-        <div class="ad-stack">
-          <!-- Layer 01 -->
-          <div class="ad-band">
-            <div class="ad-band-aside">
-              <span class="ad-num ad-num-amber">01</span>
-              <div class="ad-band-title">{{ isKo ? '모델 선언 · 스키마' : 'Authoring & Schema' }}</div>
-              <div class="ad-band-sub">./yaml · ./codegen</div>
-            </div>
-            <div class="ad-band-grid ad-cols-3">
-              <div class="ad-node">
-                <div class="ad-node-title ad-mono">defineModel()</div>
-                <div class="ad-node-desc">{{ isKo ? 'TypeScript 직접 모델 정의' : 'Direct TypeScript API' }}</div>
-                <span class="ad-chip ad-chip-amber">Zod v4 · Valibot · ArkType</span>
-              </div>
-              <div class="ad-node ad-node-amber">
-                <div class="ad-node-title ad-mono">./yaml {{ isKo ? '런타임 로더' : 'Runtime' }}</div>
-                <div class="ad-node-desc">{{ isKo ? '코드젠 없이 YAML → Schema v1' : 'Zero-codegen YAML → Schema v1' }}</div>
-                <span class="ad-chip ad-chip-amber">ref() · $param · hooks · seeds</span>
-              </div>
-              <div class="ad-node">
-                <div class="ad-node-title ad-mono">./codegen &amp; CLI</div>
-                <div class="ad-node-desc">{{ isKo ? '정적 4종 아티팩트 컴파일러' : 'Static 4-artifact compiler' }}</div>
-                <span class="ad-chip">TS · Rules · Indexes · Fixtures</span>
-              </div>
-            </div>
-          </div>
+        <svg
+          class="ad-svg"
+          viewBox="0 0 960 560"
+          role="img"
+          :aria-label="isKo ? '시스템 아키텍처 개요' : 'System architecture overview'"
+        >
+          <defs>
+            <marker id="ov-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+            </marker>
+            <marker id="ov-arr-slate" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-muted" />
+            </marker>
+          </defs>
 
-          <div class="ad-connector" aria-hidden="true">
-            <svg viewBox="0 0 24 20" width="24" height="20">
-              <path d="M12 0v15m0 0l-5-5m5 5l5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </div>
+          <!-- Layer 01 -->
+          <rect x="20" y="18" width="920" height="114" rx="14" class="svg-band" />
+          <rect x="36" y="34" width="32" height="20" rx="10" class="svg-badge-amber-bg" />
+          <text x="52" y="47.5" text-anchor="middle" class="svg-mono svg-badge-amber-tx">01</text>
+          <text x="36" y="75" class="svg-layer-title">{{ isKo ? '모델 선언 · 스키마' : 'Authoring & Schema' }}</text>
+          <text x="36" y="93" class="svg-mono svg-muted-sm">./yaml · ./codegen</text>
+
+          <rect x="196" y="32" width="232" height="86" rx="11" class="svg-node" />
+          <text x="212" y="56" class="svg-mono svg-node-title">defineModel()</text>
+          <text x="212" y="74" class="svg-node-sub">{{ isKo ? 'TypeScript 직접 모델 정의' : 'Direct TypeScript API' }}</text>
+          <rect x="212" y="86" width="186" height="22" rx="6" class="svg-badge-amber-bg" />
+          <text x="220" y="100.5" class="svg-mono svg-badge-amber-tx">Zod v4 · Valibot · ArkType</text>
+
+          <rect x="442" y="32" width="236" height="86" rx="11" class="svg-node-amber" />
+          <text x="458" y="56" class="svg-mono svg-node-title">./yaml {{ isKo ? '런타임 로더' : 'Runtime' }}</text>
+          <text x="458" y="74" class="svg-node-sub">{{ isKo ? '코드젠 없이 YAML → Schema v1' : 'Zero-codegen YAML → Schema v1' }}</text>
+          <text x="458" y="100" class="svg-mono svg-amber-sm">ref() · $param · hooks · seeds</text>
+
+          <rect x="692" y="32" width="232" height="86" rx="11" class="svg-node" />
+          <text x="708" y="56" class="svg-mono svg-node-title">./codegen &amp; CLI</text>
+          <text x="708" y="74" class="svg-node-sub">{{ isKo ? '정적 4종 아티팩트 컴파일러' : 'Static 4-artifact compiler' }}</text>
+          <text x="708" y="100" class="svg-mono svg-muted-sm">TS · Rules · Indexes · Fixtures</text>
+
+          <!-- Connector 01 -> 02 -->
+          <line x1="560" y1="132" x2="560" y2="154" class="svg-edge-amber" marker-end="url(#ov-arr-amber)" />
 
           <!-- Layer 02 -->
-          <div class="ad-band">
-            <div class="ad-band-aside">
-              <span class="ad-num ad-num-blue">02</span>
-              <div class="ad-band-title">{{ isKo ? '제로 의존성 코어' : 'Zero-Dep Core' }}</div>
-              <div class="ad-band-sub">src/core · converters</div>
-            </div>
-            <div class="ad-band-body">
-              <div class="ad-band-grid ad-cols-4">
-                <div class="ad-mini-node"><span class="ad-dot-amber"></span>Database / Model</div>
-                <div class="ad-mini-node"><span class="ad-dot-amber"></span>Collection / Doc</div>
-                <div class="ad-mini-node"><span class="ad-dot-amber"></span>TypedQuery</div>
-                <div class="ad-mini-node"><span class="ad-dot-amber"></span>CollectionGroup</div>
-              </div>
-              <div class="ad-band-grid ad-cols-3" style="margin-top: 8px;">
-                <div class="ad-node">
-                  <div class="ad-node-title ad-mono">{{ isKo ? 'Tx / Batch / Bulk 엔진' : 'Tx / Batch / Bulk Engine' }}</div>
-                  <div class="ad-node-desc">{{ isKo ? '500-op 자동 청킹 & 동시성 제어' : '500-op auto-chunking & concurrency' }}</div>
-                </div>
-                <div class="ad-node">
-                  <div class="ad-node-title ad-mono">Archive &amp; SoftDelete</div>
-                  <div class="ad-node-desc">{{ isKo ? '원자적 이동 · active/trashed' : 'Atomic move · active/trashed' }}</div>
-                </div>
-                <div class="ad-node ad-node-blue">
-                  <div class="ad-node-title ad-mono">ConverterPipeline (6 modes)</div>
-                  <div class="ad-node-desc ad-mono">raw · get · create · set · update · archive</div>
-                </div>
-              </div>
-              <div class="ad-invariant-bar">
-                {{
-                  isKo
-                    ? 'Standard Schema v1 · Touched-Path 부분 검증 · 읽기 마이그레이션 · 경로·프로토타입 보안 하드닝'
-                    : 'Standard Schema v1 · Touched-Path Validation · Read Migrations · Path & Prototype Hardening'
-                }}
-              </div>
-            </div>
-          </div>
+          <rect x="20" y="158" width="920" height="168" rx="14" class="svg-band" />
+          <rect x="36" y="174" width="32" height="20" rx="10" class="svg-badge-blue-bg" />
+          <text x="52" y="187.5" text-anchor="middle" class="svg-mono svg-badge-blue-tx">02</text>
+          <text x="36" y="215" class="svg-layer-title">{{ isKo ? '제로 의존성 코어' : 'Zero-Dep Core' }}</text>
+          <text x="36" y="233" class="svg-mono svg-muted-sm">src/core/</text>
+          <text x="36" y="249" class="svg-mono svg-muted-sm">src/converters/</text>
+          <text x="36" y="265" class="svg-mono svg-muted-sm">src/schema/</text>
 
-          <div class="ad-connector" aria-hidden="true">
-            <svg viewBox="0 0 24 20" width="24" height="20">
-              <path d="M12 0v15m0 0l-5-5m5 5l5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </div>
+          <!-- Core Row 1 -->
+          <rect x="196" y="172" width="172" height="40" rx="9" class="svg-node" />
+          <circle cx="212" cy="192" r="3.5" class="svg-fill-amber" />
+          <text x="223" y="196.5" class="svg-mono svg-chip-tx">Database / Model</text>
+
+          <rect x="380" y="172" width="172" height="40" rx="9" class="svg-node" />
+          <circle cx="396" cy="192" r="3.5" class="svg-fill-amber" />
+          <text x="407" y="196.5" class="svg-mono svg-chip-tx">Collection / Doc</text>
+
+          <rect x="564" y="172" width="172" height="40" rx="9" class="svg-node" />
+          <circle cx="580" cy="192" r="3.5" class="svg-fill-amber" />
+          <text x="591" y="196.5" class="svg-mono svg-chip-tx">TypedQuery</text>
+
+          <rect x="748" y="172" width="176" height="40" rx="9" class="svg-node" />
+          <circle cx="764" cy="192" r="3.5" class="svg-fill-amber" />
+          <text x="775" y="196.5" class="svg-mono svg-chip-tx">CollectionGroup</text>
+
+          <!-- Core Row 2 -->
+          <rect x="196" y="222" width="224" height="48" rx="9" class="svg-node" />
+          <text x="210" y="242" class="svg-mono svg-chip-tx">{{ isKo ? 'Tx / Batch / Bulk 엔진' : 'Tx / Batch / Bulk Engine' }}</text>
+          <text x="210" y="259" class="svg-node-sub">{{ isKo ? '500-op 자동 청킹 & 동시성 제어' : '500-op auto-chunking & concurrency' }}</text>
+
+          <rect x="432" y="222" width="188" height="48" rx="9" class="svg-node" />
+          <text x="446" y="242" class="svg-mono svg-chip-tx">Archive &amp; SoftDelete</text>
+          <text x="446" y="259" class="svg-node-sub">{{ isKo ? '원자적 이동 · active/trashed' : 'Atomic move · active/trashed' }}</text>
+
+          <rect x="632" y="222" width="292" height="48" rx="9" class="svg-node-blue" />
+          <text x="646" y="242" class="svg-mono svg-blue-title">ConverterPipeline (6 modes)</text>
+          <text x="646" y="259" class="svg-mono svg-blue-sub">raw · get · create · set · update · archive</text>
+
+          <!-- Invariant Strip -->
+          <rect x="196" y="280" width="728" height="32" rx="8" class="svg-dark-strip" />
+          <text x="560" y="300" text-anchor="middle" class="svg-mono svg-dark-strip-tx">
+            {{
+              isKo
+                ? 'Standard Schema v1 · Touched-Path 부분 검증 · 읽기 마이그레이션 · 경로·프로토타입 보안 하드닝'
+                : 'Standard Schema v1 · Touched-Path Validation · Read Migrations · Path & Prototype Hardening'
+            }}
+          </text>
+
+          <!-- Connector 02 -> 03 -->
+          <line x1="560" y1="326" x2="560" y2="348" class="svg-edge-slate" marker-end="url(#ov-arr-slate)" />
 
           <!-- Layer 03 -->
-          <div class="ad-band">
-            <div class="ad-band-aside">
-              <span class="ad-num ad-num-violet">03</span>
-              <div class="ad-band-title">{{ isKo ? '어댑터 계약' : 'Adapter Contract' }}</div>
-              <div class="ad-band-sub">FirestoreAdapter</div>
-            </div>
-            <div class="ad-band-body">
-              <div class="ad-contract-bar">
-                <span class="ad-mono" style="font-weight: 700;">FirestoreAdapter</span>
-                <span>·</span>
-                <span>{{ isKo ? 'ODM sentinel 및 쿼리 명세를 네이티브 SDK 호출로 변환' : 'translates ODM sentinels & query specs to native SDK calls' }}</span>
-              </div>
-              <div class="ad-band-grid ad-cols-3" style="margin-top: 8px;">
-                <div class="ad-node ad-node-amber">
-                  <div class="ad-node-title">{{ isKo ? 'Admin 어댑터' : 'Admin Adapter' }} <code class="ad-inline-tag">./admin</code></div>
-                  <div class="ad-node-mono">firebase-admin/firestore</div>
-                  <div class="ad-node-desc">{{ isKo ? 'Node.js · 네이티브 create · getAll' : 'Node.js · native create & getAll' }}</div>
-                </div>
-                <div class="ad-node ad-node-blue">
-                  <div class="ad-node-title">{{ isKo ? 'Web 어댑터' : 'Web Adapter' }} <code class="ad-inline-tag">./web</code></div>
-                  <div class="ad-node-mono">firebase/firestore</div>
-                  <div class="ad-node-desc">{{ isKo ? 'Browser · 트랜잭션 create 에뮬레이션' : 'Browser · tx-emulated create' }}</div>
-                </div>
-                <div class="ad-node ad-node-emerald">
-                  <div class="ad-node-title">{{ isKo ? 'Memory 어댑터' : 'Memory Adapter' }} <code class="ad-inline-tag">./memory</code></div>
-                  <div class="ad-node-mono">in-process Map</div>
-                  <div class="ad-node-desc">{{ isKo ? 'Zero SDK · 낙관적 5회 재시도 Tx' : 'Zero SDK · optimistic 5-try tx' }}</div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <rect x="20" y="352" width="920" height="148" rx="14" class="svg-band" />
+          <rect x="36" y="368" width="32" height="20" rx="10" class="svg-badge-violet-bg" />
+          <text x="52" y="381.5" text-anchor="middle" class="svg-mono svg-badge-violet-tx">03</text>
+          <text x="36" y="409" class="svg-layer-title">{{ isKo ? '어댑터 계약' : 'Adapter Contract' }}</text>
+          <text x="36" y="427" class="svg-mono svg-muted-sm">FirestoreAdapter</text>
 
-          <div class="ad-footer-strip">
-            <strong class="ad-accent-text">{{ isKo ? '7개 격리 엔트리포인트' : '7 Isolated Entrypoints' }}</strong>
-            <span>·</span>
-            <span>{{ isKo ? '코어는 @standard-schema/spec 단독 의존' : 'Core imports @standard-schema/spec only' }}</span>
-            <span>·</span>
-            <span>{{ isKo ? 'ESM/CJS 듀얼 · Admin/Web/Memory 완전 동등성' : 'Dual ESM/CJS · Full Admin/Web/Memory parity' }}</span>
-          </div>
-        </div>
+          <rect x="196" y="366" width="728" height="30" rx="8" class="svg-node-violet" />
+          <text x="560" y="385.5" text-anchor="middle" class="svg-violet-tx">
+            <tspan class="svg-mono" font-weight="700">FirestoreAdapter</tspan>
+            {{ isKo ? ' · ODM sentinel 및 쿼리 명세를 네이티브 SDK 호출로 변환' : ' · translates ODM sentinels & query specs to native SDK calls' }}
+          </text>
+
+          <!-- 3 vertical arrows -->
+          <line x1="312" y1="396" x2="312" y2="412" class="svg-edge-slate" marker-end="url(#ov-arr-slate)" />
+          <line x1="560" y1="396" x2="560" y2="412" class="svg-edge-slate" marker-end="url(#ov-arr-slate)" />
+          <line x1="808" y1="396" x2="808" y2="412" class="svg-edge-slate" marker-end="url(#ov-arr-slate)" />
+
+          <rect x="196" y="416" width="232" height="70" rx="11" class="svg-node-amber" />
+          <text x="212" y="438" class="svg-node-title">{{ isKo ? 'Admin 어댑터 (./admin)' : 'Admin Adapter (./admin)' }}</text>
+          <text x="212" y="456" class="svg-mono svg-amber-sm">firebase-admin/firestore</text>
+          <text x="212" y="474" class="svg-node-sub">{{ isKo ? 'Node.js · 네이티브 create · getAll' : 'Node.js · native create & getAll' }}</text>
+
+          <rect x="444" y="416" width="232" height="70" rx="11" class="svg-node-blue" />
+          <text x="460" y="438" class="svg-node-title">{{ isKo ? 'Web 어댑터 (./web)' : 'Web Adapter (./web)' }}</text>
+          <text x="460" y="456" class="svg-mono svg-blue-sub">firebase/firestore</text>
+          <text x="460" y="474" class="svg-node-sub">{{ isKo ? 'Browser · 트랜잭션 create 에뮬레이션' : 'Browser · tx-emulated create' }}</text>
+
+          <rect x="692" y="416" width="232" height="70" rx="11" class="svg-node-emerald" />
+          <text x="708" y="438" class="svg-node-title">{{ isKo ? 'Memory 어댑터 (./memory)' : 'Memory Adapter (./memory)' }}</text>
+          <text x="708" y="456" class="svg-mono svg-emerald-sub">in-process Map</text>
+          <text x="708" y="474" class="svg-node-sub">{{ isKo ? 'Zero SDK · 낙관적 5회 재시도 Tx' : 'Zero SDK · optimistic 5-try tx' }}</text>
+
+          <!-- Footer Strip -->
+          <rect x="20" y="514" width="920" height="32" rx="9" class="svg-band" />
+          <text x="480" y="534.5" text-anchor="middle" class="svg-footer-tx">
+            <tspan class="svg-amber-bold">{{ isKo ? '7개 격리 엔트리포인트' : '7 Isolated Entrypoints' }}</tspan>
+            {{ isKo ? ' · 코어는 @standard-schema/spec 단독 의존 · ESM/CJS 듀얼 · Admin/Web/Memory 완전 동등성' : ' · Core imports @standard-schema/spec only · Dual ESM/CJS · Full Admin/Web/Memory parity' }}
+          </text>
+        </svg>
       </div>
     </template>
 
     <!-- ================================================================
-         2. LAYERED DEPENDENCY GRAPH
+         2. LAYERED DEPENDENCY GRAPH (Full Vector SVG with real arrows)
          ================================================================ -->
     <template v-else-if="variant === 'layers'">
-      <div class="ad-card">
-        <div class="ad-card-head">
-          <span class="ad-head-tag">DEPENDENCY GRAPH</span>
-          <span class="ad-head-title">{{ isKo ? '단방향 계층 의존성 (순환 참조 0개)' : 'Strictly Downward Dependency Flow (Zero Circular Imports)' }}</span>
+      <div class="ad-shell">
+        <div class="ad-bar">
+          <span class="ad-bar-tag">DEPENDENCY GRAPH</span>
+          <span class="ad-bar-title">{{ isKo ? '계층 아키텍처 및 단방향 의존성 그래프 (순환 참조 0개)' : 'Layered Architecture & Strictly Downward Dependency Graph' }}</span>
         </div>
 
-        <div class="ad-layers-flow">
-          <div class="ad-layer-row">
-            <div class="ad-layer-badge ad-badge-amber">01</div>
-            <div class="ad-layer-content">
-              <div class="ad-layer-name">{{ isKo ? '모델 선언 및 스키마 계층' : 'Authoring & Schema Layer' }}</div>
-              <div class="ad-pill-row">
-                <span class="ad-box ad-box-amber"><code>defineModel()</code> + Standard Schema v1</span>
-                <span class="ad-box ad-box-amber"><code>./yaml</code> {{ isKo ? '런타임 로더' : 'Runtime Loader' }}</span>
-                <span class="ad-box"><code>./codegen</code> + CLI <small>(TS · Rules · Indexes · Fixtures)</small></span>
-              </div>
-            </div>
-          </div>
+        <svg
+          class="ad-svg"
+          viewBox="0 0 960 560"
+          role="img"
+          :aria-label="isKo ? '계층 의존성 그래프' : 'Layered dependency graph'"
+        >
+          <defs>
+            <marker id="ly-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+            </marker>
+            <marker id="ly-arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+            </marker>
+            <marker id="ly-arr-violet" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-violet" />
+            </marker>
+            <marker id="ly-arr-slate" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-muted" />
+            </marker>
+          </defs>
 
-          <div class="ad-down-arrow" aria-hidden="true">
-            <span>{{ isKo ? '모델 정의 · 스키마 전달 (런타임 / 정적 생성)' : 'Model definitions & schemas (runtime or generated)' }}</span>
-          </div>
+          <!-- Zone 1: Authoring -->
+          <rect x="20" y="16" width="920" height="92" rx="12" class="svg-band" />
+          <text x="36" y="36" class="svg-mono svg-zone-label">01 · {{ isKo ? '모델 선언 및 스키마 계층 (Authoring)' : 'AUTHORING & SCHEMA LAYER' }}</text>
 
-          <div class="ad-layer-row">
-            <div class="ad-layer-badge ad-badge-blue">02</div>
-            <div class="ad-layer-content">
-              <div class="ad-layer-name">{{ isKo ? '제로 의존성 코어 (src/core)' : 'Zero-Dependency Core (src/core)' }}</div>
-              <div class="ad-pill-row">
-                <span class="ad-box ad-box-blue">Database → Collection / Document</span>
-                <span class="ad-box ad-box-blue">CollectionGroup → TypedQuery</span>
-                <span class="ad-box ad-box-blue">ArchiveCollection</span>
-                <span class="ad-box ad-box-blue">Bulk (500-op) → TypedTransaction / TypedBatch</span>
-              </div>
-            </div>
-          </div>
+          <rect x="44" y="48" width="248" height="46" rx="9" class="svg-node-amber" />
+          <text x="168" y="68" text-anchor="middle" class="svg-mono svg-chip-tx">defineModel()</text>
+          <text x="168" y="84" text-anchor="middle" class="svg-node-sub">+ Standard Schema v1</text>
 
-          <div class="ad-split-arrows" aria-hidden="true">
-            <span>↙ {{ isKo ? '데이터 변환·검증 위임' : 'Delegates conversion & validation' }}</span>
-            <span>{{ isKo ? '타입 전용 계약 (src/adapters/types.ts)' : 'Type-only contract (src/adapters/types.ts)' }} ↘</span>
-          </div>
+          <rect x="356" y="48" width="248" height="46" rx="9" class="svg-node-amber" />
+          <text x="480" y="68" text-anchor="middle" class="svg-mono svg-chip-tx">./yaml {{ isKo ? '런타임 로더' : 'Runtime Loader' }}</text>
+          <text x="480" y="84" text-anchor="middle" class="svg-node-sub">compileModelSchemas()</text>
 
-          <div class="ad-two-col">
-            <div class="ad-subpanel ad-subpanel-blue">
-              <div class="ad-subpanel-head">
-                <span class="ad-layer-badge ad-badge-blue">03</span>
-                <span>{{ isKo ? '6-모드 컨버터 & 스키마 (src/converters, src/schema)' : '6-Mode Converter & Schema (src/converters, src/schema)' }}</span>
-              </div>
-              <ul class="ad-clean-list">
-                <li><code>ConverterPipeline</code> — raw · get · create · set · update · archive</li>
-                <li>{{ isKo ? '선언형 읽기 마이그레이션 & SoftDelete' : 'Declarative Read Migrations & SoftDelete' }}</li>
-                <li>{{ isKo ? 'Touched-Path 검증 & 불변 필드 가드' : 'Touched-Path Validation & Immutable Field Guards' }}</li>
-                <li><code>Standard Schema v1</code> — {{ isKo ? '동기/비동기 경계 검증' : 'Sync/Async boundary validation' }}</li>
-              </ul>
-            </div>
+          <rect x="668" y="48" width="248" height="46" rx="9" class="svg-node" />
+          <text x="792" y="68" text-anchor="middle" class="svg-mono svg-chip-tx">./codegen + CLI</text>
+          <text x="792" y="84" text-anchor="middle" class="svg-node-sub">{{ isKo ? '4종 아티팩트 컴파일러' : '4-Artifact Compiler' }}</text>
 
-            <div class="ad-subpanel ad-subpanel-violet">
-              <div class="ad-subpanel-head">
-                <span class="ad-layer-badge ad-badge-violet">04</span>
-                <span>{{ isKo ? '어댑터 계약 & 백엔드 (src/adapters)' : 'Adapter Contract & Backends (src/adapters)' }}</span>
-              </div>
-              <ul class="ad-clean-list">
-                <li><code>FirestoreAdapter</code> — {{ isKo ? '단일 I/O 인터페이스 + Sentinel 인코더' : 'Single I/O contract + Sentinel encoder' }}</li>
-                <li><code>./admin</code> → <code>firebase-admin/firestore</code></li>
-                <li><code>./web</code> → <code>firebase/firestore</code></li>
-                <li><code>./memory</code> → {{ isKo ? '인프로세스 Map (Zero SDK)' : 'In-process Map (Zero SDK)' }}</li>
-              </ul>
-            </div>
-          </div>
-        </div>
+          <!-- Dashed feedback edge: codegen -> defineModel -->
+          <path d="M792,48 C792,22 240,22 240,44" fill="none" class="svg-edge-dashed" marker-end="url(#ly-arr-slate)" />
+          <rect x="408" y="13" width="232" height="18" rx="5" class="svg-label-pill" />
+          <text x="524" y="25.5" text-anchor="middle" class="svg-mono svg-edge-label">emits TS · Rules · Indexes · Fixtures</text>
+
+          <!-- Edges: Authoring -> Core Database/Model -->
+          <path d="M168,94 L168,156" fill="none" class="svg-edge-amber" marker-end="url(#ly-arr-amber)" />
+          <path d="M480,94 L480,118 L220,118 L220,156" fill="none" class="svg-edge-amber" marker-end="url(#ly-arr-amber)" />
+
+          <!-- Zone 2: Core -->
+          <rect x="20" y="130" width="920" height="158" rx="12" class="svg-band" />
+          <text x="36" y="148" class="svg-mono svg-zone-label">02 · {{ isKo ? '제로 의존성 코어 (src/core)' : 'ZERO-DEPENDENCY CORE (src/core)' }}</text>
+
+          <!-- Core Graph Nodes -->
+          <rect x="64" y="160" width="212" height="42" rx="9" class="svg-node-blue" />
+          <text x="170" y="185" text-anchor="middle" class="svg-mono svg-blue-title">Database / Model</text>
+
+          <rect x="352" y="160" width="160" height="42" rx="9" class="svg-node" />
+          <text x="432" y="185" text-anchor="middle" class="svg-mono svg-chip-tx">Collection</text>
+
+          <rect x="576" y="160" width="150" height="42" rx="9" class="svg-node" />
+          <text x="651" y="185" text-anchor="middle" class="svg-mono svg-chip-tx">Document</text>
+
+          <rect x="766" y="160" width="154" height="42" rx="9" class="svg-node" />
+          <text x="843" y="185" text-anchor="middle" class="svg-mono svg-chip-tx">TypedQuery</text>
+
+          <rect x="352" y="226" width="160" height="42" rx="9" class="svg-node" />
+          <text x="432" y="251" text-anchor="middle" class="svg-mono svg-chip-tx">CollectionGroup</text>
+
+          <rect x="64" y="226" width="212" height="42" rx="9" class="svg-node" />
+          <text x="170" y="251" text-anchor="middle" class="svg-mono svg-chip-tx">ArchiveCollection</text>
+
+          <rect x="576" y="226" width="176" height="42" rx="9" class="svg-node" />
+          <text x="664" y="244" text-anchor="middle" class="svg-mono svg-chip-tx">TypedTransaction</text>
+          <text x="664" y="259" text-anchor="middle" class="svg-mono svg-muted-sm">/ TypedBatch</text>
+
+          <rect x="780" y="226" width="140" height="42" rx="9" class="svg-node" />
+          <text x="850" y="244" text-anchor="middle" class="svg-mono svg-chip-tx">Bulk Engine</text>
+          <text x="850" y="259" text-anchor="middle" class="svg-mono svg-muted-sm">500-op chunks</text>
+
+          <!-- Core Internal Edges -->
+          <line x1="276" y1="181" x2="348" y2="181" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <line x1="512" y1="181" x2="572" y2="181" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <path d="M432,160 L432,146 L843,146 L843,156" fill="none" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <line x1="170" y1="202" x2="170" y2="222" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <path d="M276,194 L314,194 L314,247 L348,247" fill="none" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <path d="M512,247 L548,247 L548,214 L810,214 L810,206" fill="none" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <line x1="780" y1="247" x2="756" y2="247" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <line x1="651" y1="226" x2="651" y2="206" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+
+          <!-- Edges: Core -> Zone 3 (Converter) & Zone 4 (Adapter) -->
+          <line x1="250" y1="288" x2="250" y2="324" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <rect x="148" y="296" width="204" height="19" rx="5" class="svg-label-pill" />
+          <text x="250" y="309" text-anchor="middle" class="svg-mono svg-edge-label">6-mode data conversion</text>
+
+          <line x1="710" y1="288" x2="710" y2="324" class="svg-edge-violet" marker-end="url(#ly-arr-violet)" />
+          <rect x="598" y="296" width="224" height="19" rx="5" class="svg-label-pill" />
+          <text x="710" y="309" text-anchor="middle" class="svg-mono svg-edge-label">type-only import (types.ts)</text>
+
+          <!-- Zone 3 (Left): Converter Pipeline & Schema -->
+          <rect x="20" y="328" width="448" height="214" rx="12" class="svg-band" />
+          <text x="36" y="349" class="svg-mono svg-zone-label">03 · {{ isKo ? '6-모드 컨버터 & 스키마 (src/converters, schema)' : 'CONVERTER & SCHEMA (src/converters, schema)' }}</text>
+
+          <rect x="44" y="364" width="400" height="44" rx="9" class="svg-node-blue" />
+          <text x="244" y="384" text-anchor="middle" class="svg-mono svg-blue-title">ConverterPipeline</text>
+          <text x="244" y="400" text-anchor="middle" class="svg-mono svg-blue-sub">raw · get · create · set · update · archive</text>
+
+          <line x1="112" y1="408" x2="112" y2="432" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <line x1="244" y1="408" x2="244" y2="432" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+          <line x1="376" y1="408" x2="376" y2="432" class="svg-edge-blue" marker-end="url(#ly-arr-blue)" />
+
+          <rect x="44" y="436" width="126" height="86" rx="9" class="svg-node" />
+          <text x="107" y="460" text-anchor="middle" class="svg-chip-tx">{{ isKo ? '마이그레이션' : 'Migrations' }}</text>
+          <text x="107" y="478" text-anchor="middle" class="svg-node-sub">&amp; SoftDelete</text>
+          <text x="107" y="498" text-anchor="middle" class="svg-mono svg-muted-sm">schemaVersion</text>
+
+          <rect x="181" y="436" width="126" height="86" rx="9" class="svg-node" />
+          <text x="244" y="460" text-anchor="middle" class="svg-chip-tx">Touched-Path</text>
+          <text x="244" y="478" text-anchor="middle" class="svg-node-sub">{{ isKo ? '불변·충돌 가드' : '&amp; Immutables' }}</text>
+          <text x="244" y="498" text-anchor="middle" class="svg-mono svg-muted-sm">fieldSchemas</text>
+
+          <rect x="318" y="436" width="126" height="86" rx="9" class="svg-node-amber" />
+          <text x="381" y="460" text-anchor="middle" class="svg-chip-tx">Standard</text>
+          <text x="381" y="478" text-anchor="middle" class="svg-chip-tx">Schema v1</text>
+          <text x="381" y="498" text-anchor="middle" class="svg-mono svg-amber-sm">sync / async</text>
+
+          <!-- Zone 4 (Right): Adapter Contract & Backends -->
+          <rect x="488" y="328" width="452" height="214" rx="12" class="svg-band" />
+          <text x="504" y="349" class="svg-mono svg-zone-label">04 · {{ isKo ? '어댑터 계약 & 백엔드 (src/adapters)' : 'ADAPTER CONTRACT & BACKENDS (src/adapters)' }}</text>
+
+          <rect x="512" y="364" width="404" height="44" rx="9" class="svg-node-violet" />
+          <text x="714" y="384" text-anchor="middle" class="svg-mono svg-violet-tx" font-weight="700">FirestoreAdapter</text>
+          <text x="714" y="400" text-anchor="middle" class="svg-node-sub">CRUD · Query · Tx · Batch · Sentinel Encoder</text>
+
+          <line x1="576" y1="408" x2="576" y2="432" class="svg-edge-violet" marker-end="url(#ly-arr-violet)" />
+          <line x1="714" y1="408" x2="714" y2="432" class="svg-edge-violet" marker-end="url(#ly-arr-violet)" />
+          <line x1="852" y1="408" x2="852" y2="432" class="svg-edge-violet" marker-end="url(#ly-arr-violet)" />
+
+          <rect x="512" y="436" width="128" height="86" rx="9" class="svg-node-amber" />
+          <text x="576" y="460" text-anchor="middle" class="svg-mono svg-chip-tx">./admin</text>
+          <text x="576" y="480" text-anchor="middle" class="svg-mono svg-amber-sm">firebase-admin</text>
+          <text x="576" y="500" text-anchor="middle" class="svg-node-sub">Node.js</text>
+
+          <rect x="650" y="436" width="128" height="86" rx="9" class="svg-node-blue" />
+          <text x="714" y="460" text-anchor="middle" class="svg-mono svg-chip-tx">./web</text>
+          <text x="714" y="480" text-anchor="middle" class="svg-mono svg-blue-sub">firebase/web</text>
+          <text x="714" y="500" text-anchor="middle" class="svg-node-sub">Browser</text>
+
+          <rect x="788" y="436" width="128" height="86" rx="9" class="svg-node-emerald" />
+          <text x="852" y="460" text-anchor="middle" class="svg-mono svg-chip-tx">./memory</text>
+          <text x="852" y="480" text-anchor="middle" class="svg-mono svg-emerald-sub">in-process Map</text>
+          <text x="852" y="500" text-anchor="middle" class="svg-node-sub">Zero SDK</text>
+        </svg>
       </div>
     </template>
 
     <!-- ================================================================
-         3. DUAL-PATH YAML-FIRST (v0.5.0)
+         3. DUAL-PATH YAML-FIRST (Vector SVG Flowchart with branch curves)
          ================================================================ -->
     <template v-else-if="variant === 'dual-path'">
-      <div class="ad-card">
-        <div class="ad-card-head">
-          <span class="ad-head-tag">v0.5.0 DUAL PATH</span>
-          <span class="ad-head-title">{{ isKo ? '단일 YAML 소스에서 두 가지 실행 경로로 분기' : 'One Declarative YAML Source, Two Execution Paths' }}</span>
+      <div class="ad-shell">
+        <div class="ad-bar">
+          <span class="ad-bar-tag">v0.5.0 DUAL PATH</span>
+          <span class="ad-bar-title">{{ isKo ? 'YAML-First 이중 경로 파이프라인 (런타임 로더 vs 4종 정적 코드젠)' : 'YAML-First Dual-Path Pipeline (Runtime Loader vs 4-Artifact Static CLI)' }}</span>
         </div>
 
-        <div class="ad-dp-layout">
-          <!-- Shared Input -->
-          <div class="ad-dp-spine">
-            <div class="ad-node ad-node-amber">
-              <span class="ad-chip ad-chip-amber">SINGLE SOURCE</span>
-              <div class="ad-node-title ad-mono" style="margin-top: 6px;">models.yaml / odm.config.yaml</div>
-              <div class="ad-node-desc">fields · ref(target) · $param scopes · hooks · rules · indexes · seeds</div>
-            </div>
-            <div class="ad-connector" aria-hidden="true">
-              <svg viewBox="0 0 24 20" width="20" height="18">
-                <path d="M12 0v15m0 0l-5-5m5 5l5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </div>
-            <div class="ad-node">
-              <span class="ad-chip">SHARED COMPILER CORE</span>
-              <div class="ad-node-title" style="margin-top: 6px;">{{ isKo ? '공유 로더 · 파서 · 교차 검증기' : 'Shared Loader, Parser & Cross-Validator' }}</div>
-              <div class="ad-node-desc ad-mono">loader.ts · shorthand.ts · yaml-validator.ts</div>
-            </div>
-          </div>
+        <svg
+          class="ad-svg"
+          viewBox="0 0 960 410"
+          role="img"
+          :aria-label="isKo ? 'YAML-First 이중 경로 다이어그램' : 'YAML-First dual-path diagram'"
+        >
+          <defs>
+            <marker id="dp-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+            </marker>
+            <marker id="dp-arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+            </marker>
+          </defs>
 
-          <!-- Two Branches -->
-          <div class="ad-dp-branches">
-            <div class="ad-subpanel ad-subpanel-amber">
-              <div class="ad-subpanel-head">
-                <span class="ad-pill-amber-soft">PATH A · RUNTIME (./yaml)</span>
-              </div>
-              <div class="ad-step-chain">
-                <div class="ad-step-box"><code>compileModelSchemas()</code><span>→ Standard Schema v1 ({{ isKo ? 'Zod 불필요' : 'No Zod' }})</span></div>
-                <div class="ad-step-arrow">↓</div>
-                <div class="ad-step-box"><code>defineDatabaseFromYaml()</code><span>+ HookRegistry / TransformRegistry</span></div>
-                <div class="ad-step-arrow">↓</div>
-                <div class="ad-step-box"><code>seedDatabase()</code><span>Memory / Emulator / Live Firestore</span></div>
-              </div>
-            </div>
+          <!-- Left: YAML Source -->
+          <rect x="20" y="130" width="194" height="148" rx="12" class="svg-node-amber" />
+          <rect x="34" y="144" width="110" height="20" rx="10" class="svg-badge-amber-bg" />
+          <text x="89" y="157.5" text-anchor="middle" class="svg-mono svg-badge-amber-tx">SINGLE SOURCE</text>
+          <text x="34" y="186" class="svg-mono svg-node-title">models.yaml</text>
+          <text x="34" y="203" class="svg-mono svg-muted-sm">odm.config.yaml</text>
+          <text x="34" y="226" class="svg-node-sub">fields · ref(target)</text>
+          <text x="34" y="242" class="svg-node-sub">$param scopes · hooks</text>
+          <text x="34" y="258" class="svg-node-sub">rules · indexes · seeds</text>
 
-            <div class="ad-subpanel ad-subpanel-blue">
-              <div class="ad-subpanel-head">
-                <span class="ad-pill-blue-soft">PATH B · STATIC CLI (./codegen)</span>
-              </div>
-              <div class="ad-artifact-grid">
-                <div class="ad-artifact-item">
-                  <code>models.gen.ts</code>
-                  <span>Zod v4 / Valibot + defineModel</span>
-                </div>
-                <div class="ad-artifact-item">
-                  <code>firestore.rules</code>
-                  <span>{{ isKo ? '필드·접근 제어 보안 규칙' : 'Field & Access Security Rules' }}</span>
-                </div>
-                <div class="ad-artifact-item">
-                  <code>firestore.indexes.json</code>
-                  <span>{{ isKo ? '복합 색인 · 예외 · TTL' : 'Composite · Exemptions · TTL' }}</span>
-                </div>
-                <div class="ad-artifact-item">
-                  <code>fixtures.gen.ts</code>
-                  <span>{{ isKo ? '결정론적 테스트 팩토리' : 'Deterministic Test Factories' }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+          <!-- Arrow: Source -> Shared Parser -->
+          <line x1="214" y1="204" x2="246" y2="204" class="svg-edge-amber" marker-end="url(#dp-arr-amber)" />
+
+          <!-- Middle: Shared Loader & Validator -->
+          <rect x="250" y="142" width="176" height="124" rx="12" class="svg-node" />
+          <text x="338" y="168" text-anchor="middle" class="svg-mono svg-muted-sm">SHARED CORE</text>
+          <text x="338" y="191" text-anchor="middle" class="svg-node-title">{{ isKo ? '공유 로더 · 검증기' : 'Shared Loader' }}</text>
+          <text x="338" y="213" text-anchor="middle" class="svg-mono svg-muted-sm">loader.ts</text>
+          <text x="338" y="230" text-anchor="middle" class="svg-mono svg-muted-sm">shorthand.ts</text>
+          <text x="338" y="247" text-anchor="middle" class="svg-mono svg-muted-sm">yaml-validator.ts</text>
+
+          <!-- Branching Bezier Curves -->
+          <path d="M426,184 C458,184 456,104 486,104" fill="none" class="svg-edge-amber" marker-end="url(#dp-arr-amber)" />
+          <path d="M426,224 C458,224 456,304 486,304" fill="none" class="svg-edge-blue" marker-end="url(#dp-arr-blue)" />
+
+          <!-- Top Branch: Path A Runtime -->
+          <rect x="490" y="22" width="450" height="162" rx="13" class="svg-band-amber" />
+          <rect x="506" y="34" width="248" height="20" rx="10" class="svg-badge-amber-bg" />
+          <text x="630" y="47.5" text-anchor="middle" class="svg-mono svg-badge-amber-tx">PATH A · ZERO-CODEGEN RUNTIME (./yaml)</text>
+
+          <rect x="508" y="70" width="132" height="94" rx="9" class="svg-node" />
+          <text x="574" y="96" text-anchor="middle" class="svg-mono svg-chip-tx">compileModel</text>
+          <text x="574" y="112" text-anchor="middle" class="svg-mono svg-chip-tx">Schemas()</text>
+          <text x="574" y="135" text-anchor="middle" class="svg-node-sub">→ Schema v1</text>
+          <text x="574" y="151" text-anchor="middle" class="svg-mono svg-amber-sm">{{ isKo ? 'Zod 불필요' : 'No Zod' }}</text>
+
+          <line x1="640" y1="117" x2="658" y2="117" class="svg-edge-amber" marker-end="url(#dp-arr-amber)" />
+
+          <rect x="662" y="70" width="136" height="94" rx="9" class="svg-node" />
+          <text x="730" y="96" text-anchor="middle" class="svg-mono svg-chip-tx">defineDatabase</text>
+          <text x="730" y="112" text-anchor="middle" class="svg-mono svg-chip-tx">FromYaml()</text>
+          <text x="730" y="135" text-anchor="middle" class="svg-node-sub">+ HookRegistry</text>
+          <text x="730" y="151" text-anchor="middle" class="svg-node-sub">+ TransformReg</text>
+
+          <line x1="798" y1="117" x2="816" y2="117" class="svg-edge-amber" marker-end="url(#dp-arr-amber)" />
+
+          <rect x="820" y="70" width="106" height="94" rx="9" class="svg-node-amber" />
+          <text x="873" y="102" text-anchor="middle" class="svg-mono svg-chip-tx">seed</text>
+          <text x="873" y="118" text-anchor="middle" class="svg-mono svg-chip-tx">Database()</text>
+          <text x="873" y="142" text-anchor="middle" class="svg-node-sub">Mem/Emu/Live</text>
+
+          <!-- Bottom Branch: Path B Static CLI -->
+          <rect x="490" y="206" width="450" height="184" rx="13" class="svg-band-blue" />
+          <rect x="506" y="218" width="268" height="20" rx="10" class="svg-badge-blue-bg" />
+          <text x="640" y="231.5" text-anchor="middle" class="svg-mono svg-badge-blue-tx">PATH B · STATIC 4-ARTIFACT CLI (./codegen)</text>
+
+          <!-- 4 Artifact Cards -->
+          <rect x="508" y="252" width="204" height="58" rx="9" class="svg-node" />
+          <text x="522" y="275" class="svg-mono svg-blue-title">models.gen.ts</text>
+          <text x="522" y="294" class="svg-node-sub">Zod v4 / Valibot + defineModel</text>
+
+          <rect x="722" y="252" width="204" height="58" rx="9" class="svg-node" />
+          <text x="736" y="275" class="svg-mono svg-blue-title">firestore.rules</text>
+          <text x="736" y="294" class="svg-node-sub">{{ isKo ? '필드 타입 · 접근 제어 규칙' : 'Field & Access Security Rules' }}</text>
+
+          <rect x="508" y="320" width="204" height="58" rx="9" class="svg-node" />
+          <text x="522" y="343" class="svg-mono svg-blue-title">firestore.indexes.json</text>
+          <text x="522" y="362" class="svg-node-sub">{{ isKo ? '복합 색인 · 예외 · TTL' : 'Composite · Exemptions · TTL' }}</text>
+
+          <rect x="722" y="320" width="204" height="58" rx="9" class="svg-node" />
+          <text x="736" y="343" class="svg-mono svg-blue-title">fixtures.gen.ts</text>
+          <text x="736" y="362" class="svg-node-sub">{{ isKo ? '결정론적 테스트 팩토리' : 'Deterministic Test Factories' }}</text>
+        </svg>
       </div>
     </template>
 
     <!-- ================================================================
-         4. READ DATA FLOW (raw vs get)
+         4. READ DATA FLOW (True UML Sequence Diagram in Vector SVG)
          ================================================================ -->
     <template v-else-if="variant === 'read-flow'">
-      <div class="ad-card">
-        <div class="ad-card-head">
-          <span class="ad-head-tag">READ PIPELINE</span>
-          <span class="ad-head-title">{{ isKo ? '읽기 데이터 흐름: getRaw() vs get() / TypedQuery' : 'Read Data Flow: getRaw() vs get() / TypedQuery' }}</span>
+      <div class="ad-shell">
+        <div class="ad-bar">
+          <span class="ad-bar-tag">SEQUENCE DIAGRAM · READ</span>
+          <span class="ad-bar-title">{{ isKo ? '읽기 데이터 흐름: getRaw() (raw 모드) vs get() / TypedQuery (get 모드)' : 'Read Sequence: getRaw() (raw mode) vs get() / TypedQuery (get mode)' }}</span>
         </div>
 
-        <div class="ad-flow-top">
-          <span class="ad-flow-pill">App</span>
-          <span class="ad-flow-sep">→</span>
-          <span class="ad-flow-pill ad-flow-pill-amber">Document / TypedQuery</span>
-          <span class="ad-flow-sep">→</span>
-          <span class="ad-flow-pill ad-flow-pill-violet">FirestoreAdapter</span>
-          <span class="ad-flow-sep">→</span>
-          <span class="ad-flow-pill">DocumentSnapshotLike</span>
-        </div>
+        <svg
+          class="ad-svg"
+          viewBox="0 0 960 510"
+          role="img"
+          :aria-label="isKo ? '읽기 시퀀스 다이어그램' : 'Read sequence diagram'"
+        >
+          <defs>
+            <marker id="rd-arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+            </marker>
+            <marker id="rd-arr-ret" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+            </marker>
+            <marker id="rd-arr-slate" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-muted" />
+            </marker>
+          </defs>
 
-        <div class="ad-two-col" style="margin-top: 14px;">
-          <div class="ad-subpanel">
-            <div class="ad-subpanel-head">
-              <span class="ad-chip">MODE: raw</span>
-              <strong><code>getRaw()</code> — {{ isKo ? '무가공 패스트패스' : 'Unprocessed Fast Path' }}</strong>
-            </div>
-            <div class="ad-step-chain">
-              <div class="ad-step-box"><code>fromFirestoreRaw(data)</code></div>
-              <div class="ad-step-arrow">↓</div>
-              <div class="ad-step-box">{{ isKo ? '저장된 원본 그대로 반환 (id 주입·마이그레이션·필터·검증 생략)' : 'Returns stored data unchanged (no id, no migrations, no filters, no validation)' }}</div>
-            </div>
-          </div>
+          <!-- Lifelines (vertical dashed) -->
+          <line x1="90" y1="62" x2="90" y2="492" class="svg-lifeline" />
+          <line x1="280" y1="62" x2="280" y2="492" class="svg-lifeline" />
+          <line x1="480" y1="62" x2="480" y2="492" class="svg-lifeline" />
+          <line x1="680" y1="62" x2="680" y2="492" class="svg-lifeline" />
+          <line x1="870" y1="62" x2="870" y2="492" class="svg-lifeline" />
 
-          <div class="ad-subpanel ad-subpanel-amber">
-            <div class="ad-subpanel-head">
-              <span class="ad-chip ad-chip-amber">MODE: get</span>
-              <strong><code>get() / query</code> — {{ isKo ? '정규화·검증 경로' : 'Normalized & Validated Path' }}</strong>
-            </div>
-            <div class="ad-step-chain">
-              <div class="ad-step-box">1. {{ isKo ? 'id 주입 (injectId !== false) & ReadContext 생성' : 'Inject id (unless injectId: false) & build ReadContext' }}</div>
-              <div class="ad-step-arrow">↓</div>
-              <div class="ad-step-box">2. {{ isKo ? '선언형 마이그레이션 순차 적용 (schemaVersion)' : 'Apply declarative migrations in order (schemaVersion)' }}</div>
-              <div class="ad-step-arrow">↓</div>
-              <div class="ad-step-box">3. <code>readFilters → transforms.read → hooks.afterRead</code></div>
-              <div class="ad-step-arrow">↓</div>
-              <div class="ad-step-box">4. {{ isKo ? 'Standard Schema v1 검증 (schemas.get ?? schemas.base)' : 'Validate via Standard Schema v1 (schemas.get ?? schemas.base)' }}</div>
-            </div>
-          </div>
-        </div>
+          <!-- Actor Headers -->
+          <rect x="30" y="20" width="120" height="40" rx="9" class="svg-node" />
+          <text x="90" y="44.5" text-anchor="middle" class="svg-mono svg-chip-tx">App</text>
+
+          <rect x="194" y="20" width="172" height="40" rx="9" class="svg-node-amber" />
+          <text x="280" y="44.5" text-anchor="middle" class="svg-mono svg-chip-tx">Doc / TypedQuery</text>
+
+          <rect x="398" y="20" width="164" height="40" rx="9" class="svg-node-violet" />
+          <text x="480" y="44.5" text-anchor="middle" class="svg-mono svg-violet-tx" font-weight="700">FirestoreAdapter</text>
+
+          <rect x="594" y="20" width="172" height="40" rx="9" class="svg-node-blue" />
+          <text x="680" y="44.5" text-anchor="middle" class="svg-mono svg-blue-title">ConverterPipeline</text>
+
+          <rect x="794" y="20" width="152" height="40" rx="9" class="svg-node-amber" />
+          <text x="870" y="44.5" text-anchor="middle" class="svg-mono svg-chip-tx">Schema v1</text>
+
+          <!-- Step 1: App -> Doc -->
+          <line x1="90" y1="92" x2="274" y2="92" class="svg-edge-amber" marker-end="url(#rd-arr)" />
+          <text x="182" y="85" text-anchor="middle" class="svg-mono svg-seq-label">get() / getRaw()</text>
+
+          <!-- Step 2: Doc -> Adapter -->
+          <line x1="280" y1="126" x2="474" y2="126" class="svg-edge-amber" marker-end="url(#rd-arr)" />
+          <text x="377" y="119" text-anchor="middle" class="svg-mono svg-seq-label">getDocument / queryCollection</text>
+
+          <!-- Step 3: Adapter -->> Doc -->
+          <line x1="480" y1="160" x2="286" y2="160" class="svg-edge-dashed" marker-end="url(#rd-arr-slate)" />
+          <text x="383" y="153" text-anchor="middle" class="svg-mono svg-muted-sm">DocumentSnapshotLike</text>
+
+          <!-- ALT Box 1: getRaw() -->
+          <rect x="30" y="182" width="908" height="92" rx="10" class="svg-alt-box" />
+          <path d="M30,192 A10,10 0 0 1 40,182 H242 L228,206 H30 Z" class="svg-alt-tab" />
+          <text x="42" y="198" class="svg-mono svg-alt-tab-tx">alt · getRaw() [mode: raw]</text>
+
+          <line x1="280" y1="226" x2="674" y2="226" class="svg-edge-slate" marker-end="url(#rd-arr-slate)" />
+          <text x="480" y="219" text-anchor="middle" class="svg-mono svg-seq-label">fromFirestoreRaw(data)</text>
+
+          <line x1="680" y1="258" x2="96" y2="258" class="svg-edge-dashed" marker-end="url(#rd-arr-slate)" />
+          <text x="388" y="251" text-anchor="middle" class="svg-node-sub">{{ isKo ? '저장된 원본 그대로 반환 (id 주입 · 마이그레이션 · 필터 · 검증 생략)' : 'raw stored object unchanged (no id, no migrations, no filters, no validation)' }}</text>
+
+          <!-- ALT Box 2: get() / query -->
+          <rect x="30" y="288" width="908" height="196" rx="10" class="svg-alt-box-amber" />
+          <path d="M30,298 A10,10 0 0 1 40,288 H266 L252,312 H30 Z" class="svg-alt-tab-amber" />
+          <text x="42" y="304" class="svg-mono svg-badge-amber-tx">else · get() / query [mode: get]</text>
+
+          <line x1="280" y1="334" x2="674" y2="334" class="svg-edge-amber" marker-end="url(#rd-arr)" />
+          <text x="480" y="327" text-anchor="middle" class="svg-mono svg-seq-label">fromFirestoreGet(data, { id, path, parentId })</text>
+
+          <!-- Internal Pipeline Steps Card on ConverterPipeline lifeline -->
+          <rect x="536" y="346" width="288" height="62" rx="8" class="svg-node-blue" />
+          <text x="550" y="364" class="svg-mono svg-blue-sub">1. inject id (unless injectId: false)</text>
+          <text x="550" y="381" class="svg-mono svg-blue-sub">2. migrations (schemaVersion)</text>
+          <text x="550" y="398" class="svg-mono svg-blue-sub">3. readFilters → transforms → afterRead</text>
+
+          <!-- Pipeline -> Schema v1 -->
+          <line x1="680" y1="432" x2="864" y2="432" class="svg-edge-amber" marker-end="url(#rd-arr)" />
+          <text x="772" y="425" text-anchor="middle" class="svg-mono svg-seq-label">validate(get ?? base)</text>
+
+          <!-- Schema v1 -->> App -->
+          <line x1="870" y1="466" x2="96" y2="466" class="svg-edge-blue-dashed" marker-end="url(#rd-arr-ret)" />
+          <text x="483" y="459" text-anchor="middle" class="svg-mono svg-blue-title">{{ isKo ? '검증 완료된 타입 안전 출력 객체 (schema output)' : 'validated typed schema output' }}</text>
+        </svg>
       </div>
     </template>
 
     <!-- ================================================================
-         5. WRITE DATA FLOW (create / set / update)
+         5. WRITE DATA FLOW (3-Track Converging Vector Flowchart)
          ================================================================ -->
     <template v-else-if="variant === 'write-flow'">
-      <div class="ad-card">
-        <div class="ad-card-head">
-          <span class="ad-head-tag">WRITE PIPELINE</span>
-          <span class="ad-head-title">{{ isKo ? '쓰기 데이터 흐름: create · set · update / merge' : 'Write Data Flow: create · set · update / merge' }}</span>
+      <div class="ad-shell">
+        <div class="ad-bar">
+          <span class="ad-bar-tag">FLOWCHART · WRITE</span>
+          <span class="ad-bar-title">{{ isKo ? '쓰기 데이터 흐름: create() · set() · set(merge) / update() → Sentinel 인코딩' : 'Write Pipeline: create() · set() · set(merge) / update() → Sentinel Encoding' }}</span>
         </div>
 
-        <div class="ad-write-lanes">
-          <div class="ad-lane">
-            <div class="ad-lane-tag ad-lane-amber">create()</div>
-            <div class="ad-lane-steps">
-              <span>{{ isKo ? 'id 제거' : 'Strip id' }}</span>
-              <i>→</i>
-              <span>beforeCreate · writeFilters · transforms</span>
-              <i>→</i>
-              <span>{{ isKo ? '검증 (create ?? set ?? base)' : 'Validate (create ?? set ?? base)' }}</span>
-              <i>→</i>
-              <span>+ createdAt · updatedAt · parentalId</span>
-            </div>
-          </div>
+        <svg
+          class="ad-svg"
+          viewBox="0 0 960 350"
+          role="img"
+          :aria-label="isKo ? '쓰기 데이터 흐름도' : 'Write data flow diagram'"
+        >
+          <defs>
+            <marker id="wr-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+            </marker>
+            <marker id="wr-arr-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+            </marker>
+            <marker id="wr-arr-violet" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-violet" />
+            </marker>
+          </defs>
 
-          <div class="ad-lane">
-            <div class="ad-lane-tag ad-lane-blue">set()</div>
-            <div class="ad-lane-steps">
-              <span>{{ isKo ? '1차 보호 필드 제거' : '1st protected strip' }}</span>
-              <i>→</i>
-              <span>beforeSet · writeFilters · transforms</span>
-              <i>→</i>
-              <span>{{ isKo ? '검증 → 2차 보호 필드 제거' : 'Validate → 2nd strip' }}</span>
-              <i>→</i>
-              <span>+ updatedAt</span>
-            </div>
-          </div>
+          <!-- Track 1: create() (y=62) -->
+          <rect x="20" y="34" width="114" height="54" rx="10" class="svg-node-amber" />
+          <text x="77" y="65" text-anchor="middle" class="svg-mono svg-chip-tx">create()</text>
+          <line x1="134" y1="61" x2="154" y2="61" class="svg-edge-amber" marker-end="url(#wr-arr-amber)" />
 
-          <div class="ad-lane">
-            <div class="ad-lane-tag ad-lane-violet">update() / merge</div>
-            <div class="ad-lane-steps">
-              <span>assertNoPathConflicts() + {{ isKo ? '불변 정책' : 'immutable guard' }}</span>
-              <i>→</i>
-              <span>beforeUpdate · writeFilters · transforms</span>
-              <i>→</i>
-              <span>{{ isKo ? 'touched-path 검증 + mergeFields 필터링' : 'Touched-path check + filter mergeFields' }}</span>
-              <i>→</i>
-              <span>+ updatedAt</span>
-            </div>
-          </div>
-        </div>
+          <rect x="158" y="34" width="136" height="54" rx="9" class="svg-node" />
+          <text x="226" y="57" text-anchor="middle" class="svg-chip-tx">{{ isKo ? 'id 제거' : 'Strip id' }}</text>
+          <text x="226" y="74" text-anchor="middle" class="svg-mono svg-muted-sm">injectId !== false</text>
+          <line x1="294" y1="61" x2="314" y2="61" class="svg-edge-amber" marker-end="url(#wr-arr-amber)" />
 
-        <div class="ad-converge-bar">
-          <span class="ad-converge-step">{{ isKo ? 'Adapter가 ODM Sentinel 인코딩 (반복형 WeakSet DFS)' : 'Adapter encodes ODM sentinels (iterative WeakSet DFS)' }}</span>
-          <span class="ad-flow-sep">→</span>
-          <span class="ad-converge-db">Firestore / Memory</span>
-        </div>
+          <rect x="318" y="34" width="176" height="54" rx="9" class="svg-node" />
+          <text x="406" y="57" text-anchor="middle" class="svg-chip-tx">{{ isKo ? '훅·필터 + 스키마 검증' : 'Hooks · Validate' }}</text>
+          <text x="406" y="74" text-anchor="middle" class="svg-mono svg-muted-sm">create ?? set ?? base</text>
+          <line x1="494" y1="61" x2="514" y2="61" class="svg-edge-amber" marker-end="url(#wr-arr-amber)" />
+
+          <rect x="518" y="34" width="152" height="54" rx="9" class="svg-node-amber" />
+          <text x="594" y="54" text-anchor="middle" class="svg-mono svg-amber-sm">+ createdAt · updatedAt</text>
+          <text x="594" y="73" text-anchor="middle" class="svg-mono svg-amber-sm">+ parentalId</text>
+
+          <!-- Track 2: set() (y=172) -->
+          <rect x="20" y="144" width="114" height="54" rx="10" class="svg-node-blue" />
+          <text x="77" y="168" text-anchor="middle" class="svg-mono svg-blue-title">set()</text>
+          <text x="77" y="185" text-anchor="middle" class="svg-node-sub">{{ isKo ? '전체 교체' : 'full replace' }}</text>
+          <line x1="134" y1="171" x2="154" y2="171" class="svg-edge-blue" marker-end="url(#wr-arr-blue)" />
+
+          <rect x="158" y="144" width="136" height="54" rx="9" class="svg-node" />
+          <text x="226" y="167" text-anchor="middle" class="svg-chip-tx">{{ isKo ? '1차 보호필드 제거' : '1st strip' }}</text>
+          <text x="226" y="184" text-anchor="middle" class="svg-mono svg-muted-sm">immutable · id</text>
+          <line x1="294" y1="171" x2="314" y2="171" class="svg-edge-blue" marker-end="url(#wr-arr-blue)" />
+
+          <rect x="318" y="144" width="176" height="54" rx="9" class="svg-node" />
+          <text x="406" y="167" text-anchor="middle" class="svg-chip-tx">{{ isKo ? '검증 → 2차 제거' : 'Validate → 2nd strip' }}</text>
+          <text x="406" y="184" text-anchor="middle" class="svg-mono svg-muted-sm">beforeSet · set ?? base</text>
+          <line x1="494" y1="171" x2="514" y2="171" class="svg-edge-blue" marker-end="url(#wr-arr-blue)" />
+
+          <rect x="518" y="144" width="152" height="54" rx="9" class="svg-node-blue" />
+          <text x="594" y="168" text-anchor="middle" class="svg-mono svg-blue-title">+ updatedAt</text>
+          <text x="594" y="185" text-anchor="middle" class="svg-mono svg-muted-sm">serverTimestamp()</text>
+
+          <!-- Track 3: set(merge) / update() (y=282) -->
+          <rect x="20" y="254" width="114" height="54" rx="10" class="svg-node-violet" />
+          <text x="77" y="277" text-anchor="middle" class="svg-mono svg-violet-tx" font-weight="700">update()</text>
+          <text x="77" y="294" text-anchor="middle" class="svg-mono svg-muted-sm">set(merge)</text>
+          <line x1="134" y1="281" x2="154" y2="281" class="svg-edge-violet" marker-end="url(#wr-arr-violet)" />
+
+          <rect x="158" y="254" width="136" height="54" rx="9" class="svg-node" />
+          <text x="226" y="276" text-anchor="middle" class="svg-chip-tx">{{ isKo ? '경로 충돌 차단' : 'Path conflict' }}</text>
+          <text x="226" y="293" text-anchor="middle" class="svg-mono svg-muted-sm">+ immutable guard</text>
+          <line x1="294" y1="281" x2="314" y2="281" class="svg-edge-violet" marker-end="url(#wr-arr-violet)" />
+
+          <rect x="318" y="254" width="176" height="54" rx="9" class="svg-node" />
+          <text x="406" y="276" text-anchor="middle" class="svg-chip-tx">Touched-Path {{ isKo ? '검증' : 'check' }}</text>
+          <text x="406" y="293" text-anchor="middle" class="svg-mono svg-muted-sm">fieldSchemas · mergeFields</text>
+
+          <!-- Track 3 merges into Track 2 (+updatedAt) -->
+          <path d="M494,281 L594,281 L594,202" fill="none" class="svg-edge-violet" marker-end="url(#wr-arr-violet)" />
+
+          <!-- Converging Bus into Sentinel Encoder -->
+          <path d="M670,61 L698,61 L698,155 L716,155" fill="none" class="svg-edge-amber" marker-end="url(#wr-arr-amber)" />
+          <line x1="670" y1="171" x2="716" y2="171" class="svg-edge-blue" marker-end="url(#wr-arr-blue)" />
+
+          <!-- Sentinel Encoder -->
+          <rect x="720" y="120" width="118" height="102" rx="11" class="svg-node-amber" />
+          <text x="779" y="150" text-anchor="middle" class="svg-chip-tx">Adapter</text>
+          <text x="779" y="168" text-anchor="middle" class="svg-chip-tx">Encoder</text>
+          <text x="779" y="190" text-anchor="middle" class="svg-mono svg-amber-sm">WeakSet DFS</text>
+          <text x="779" y="206" text-anchor="middle" class="svg-node-sub">sentinels → SDK</text>
+
+          <line x1="838" y1="171" x2="860" y2="171" class="svg-edge-amber" marker-end="url(#wr-arr-amber)" />
+
+          <!-- Database Cylinder -->
+          <path d="M864,142 C864,132 940,132 940,142 L940,200 C940,210 864,210 864,200 Z" class="svg-db-body" />
+          <ellipse cx="902" cy="142" rx="38" ry="10" class="svg-db-top" />
+          <text x="902" y="176" text-anchor="middle" class="svg-mono svg-chip-tx">Firestore</text>
+          <text x="902" y="193" text-anchor="middle" class="svg-mono svg-muted-sm">/ Memory</text>
+        </svg>
       </div>
     </template>
 
     <!-- ================================================================
-         6. ARCHIVE & RESTORE TRANSACTIONAL FLOW
+         6. ARCHIVE & RESTORE (True UML Sequence Diagram in Vector SVG)
          ================================================================ -->
     <template v-else-if="variant === 'archive-flow'">
-      <div class="ad-card">
-        <div class="ad-card-head">
-          <span class="ad-head-tag">ATOMIC TRANSACTION</span>
-          <span class="ad-head-title">{{ isKo ? '아카이브 및 복원 트랜잭션 흐름' : 'Transactional Archive & Restore Flow' }}</span>
+      <div class="ad-shell">
+        <div class="ad-bar">
+          <span class="ad-bar-tag">SEQUENCE DIAGRAM · TRANSACTION</span>
+          <span class="ad-bar-title">{{ isKo ? '아카이브 및 복원 원자적 트랜잭션 시퀀스' : 'Atomic Transactional Archive & Restore Sequence' }}</span>
         </div>
 
-        <div class="ad-two-col">
-          <div class="ad-subpanel ad-subpanel-amber">
-            <div class="ad-subpanel-head">
-              <span class="ad-chip ad-chip-amber">ARCHIVE</span>
-              <strong><code>doc.archive()</code></strong>
-            </div>
-            <ol class="ad-tx-steps">
-              <li><strong>GET</strong> <code>sourcePath</code> — {{ isKo ? '문서 없으면 DocumentNotFoundError' : 'throws DocumentNotFoundError if missing' }}</li>
-              <li><strong>CREATE</strong> <code>archivePath</code> — <code>+ archivedAt, + updatedAt</code> ({{ isKo ? '이미 존재 시 원자적 롤백' : 'atomic rollback if exists' }})</li>
-              <li><strong>DELETE</strong> <code>sourcePath</code> — {{ isKo ? '보관 완료 후 원본 삭제' : 'delete source after archive succeeds' }}</li>
-            </ol>
-          </div>
+        <svg
+          class="ad-svg"
+          viewBox="0 0 960 440"
+          role="img"
+          :aria-label="isKo ? '아카이브 및 복원 시퀀스 다이어그램' : 'Archive and restore sequence diagram'"
+        >
+          <defs>
+            <marker id="ar-arr-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+            </marker>
+            <marker id="ar-arr-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
+            </marker>
+            <marker id="ar-arr-red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-red" />
+            </marker>
+          </defs>
 
-          <div class="ad-subpanel ad-subpanel-emerald">
-            <div class="ad-subpanel-head">
-              <span class="ad-chip ad-chip-emerald">RESTORE</span>
-              <strong><code>archive.restore(id, target)</code></strong>
-            </div>
-            <ol class="ad-tx-steps">
-              <li><strong>GET</strong> <code>archivePath</code> — {{ isKo ? '선택적 migrate / validate 옵션 적용' : 'optional migrate / validate options' }}</li>
-              <li><strong>CREATE</strong> <code>targetPath</code> — <code>- archivedAt, + updatedAt</code> ({{ isKo ? '충돌 시 원자적 롤백' : 'atomic rollback on conflict' }})</li>
-              <li><strong>DELETE</strong> <code>archivePath</code> — {{ isKo ? '복원 완료 후 아카이브 삭제' : 'delete archive after restore succeeds' }}</li>
-            </ol>
-          </div>
-        </div>
+          <!-- Lifelines -->
+          <line x1="110" y1="62" x2="110" y2="422" class="svg-lifeline" />
+          <line x1="350" y1="62" x2="350" y2="422" class="svg-lifeline" />
+          <line x1="600" y1="62" x2="600" y2="422" class="svg-lifeline" />
+          <line x1="840" y1="62" x2="840" y2="422" class="svg-lifeline" />
+
+          <!-- Actor Headers -->
+          <rect x="46" y="20" width="128" height="40" rx="9" class="svg-node" />
+          <text x="110" y="44.5" text-anchor="middle" class="svg-mono svg-chip-tx">App</text>
+
+          <rect x="256" y="20" width="188" height="40" rx="9" class="svg-node-amber" />
+          <text x="350" y="44.5" text-anchor="middle" class="svg-mono svg-chip-tx">TypedTransaction</text>
+
+          <rect x="506" y="20" width="188" height="40" rx="9" class="svg-node-blue" />
+          <text x="600" y="44.5" text-anchor="middle" class="svg-mono svg-blue-title">{{ isKo ? '원본 컬렉션 (Source)' : 'Source Collection' }}</text>
+
+          <rect x="742" y="20" width="196" height="40" rx="9" class="svg-node-emerald" />
+          <text x="840" y="44.5" text-anchor="middle" class="svg-mono svg-emerald-sub" font-weight="700">{{ isKo ? '아카이브 컬렉션' : 'Archive Collection' }}</text>
+
+          <!-- Section 1: archive() -->
+          <rect x="30" y="76" width="906" height="168" rx="10" class="svg-alt-box-amber" />
+          <path d="M30,86 A10,10 0 0 1 40,76 H224 L210,100 H30 Z" class="svg-alt-tab-amber" />
+          <text x="42" y="92" class="svg-mono svg-badge-amber-tx">TX 1 · doc.archive()</text>
+
+          <line x1="110" y1="122" x2="344" y2="122" class="svg-edge-amber" marker-end="url(#ar-arr-amber)" />
+          <text x="227" y="115" text-anchor="middle" class="svg-mono svg-seq-label">doc.archive()</text>
+
+          <line x1="350" y1="150" x2="594" y2="150" class="svg-edge-amber" marker-end="url(#ar-arr-amber)" />
+          <text x="472" y="143" text-anchor="middle" class="svg-mono svg-seq-label">1. get(sourcePath)</text>
+
+          <!-- Missing error note -->
+          <line x1="350" y1="172" x2="116" y2="172" class="svg-edge-red-dashed" marker-end="url(#ar-arr-red)" />
+          <text x="233" y="166" text-anchor="middle" class="svg-mono svg-red-sm">{{ isKo ? '없으면 DocumentNotFoundError' : 'if missing → DocumentNotFoundError' }}</text>
+
+          <line x1="350" y1="198" x2="834" y2="198" class="svg-edge-amber" marker-end="url(#ar-arr-amber)" />
+          <text x="592" y="191" text-anchor="middle" class="svg-mono svg-seq-label">2. create(archivePath, +archivedAt, +updatedAt)</text>
+
+          <line x1="350" y1="228" x2="594" y2="228" class="svg-edge-amber" marker-end="url(#ar-arr-amber)" />
+          <text x="472" y="221" text-anchor="middle" class="svg-mono svg-seq-label">3. delete(sourcePath)</text>
+
+          <!-- Section 2: restore() -->
+          <rect x="30" y="260" width="906" height="154" rx="10" class="svg-alt-box-emerald" />
+          <path d="M30,270 A10,10 0 0 1 40,260 H282 L268,284 H30 Z" class="svg-alt-tab-emerald" />
+          <text x="42" y="276" class="svg-mono svg-emerald-sub" font-weight="700">TX 2 · archive.restore(id, target)</text>
+
+          <line x1="110" y1="306" x2="344" y2="306" class="svg-edge-emerald" marker-end="url(#ar-arr-emerald)" />
+          <text x="227" y="299" text-anchor="middle" class="svg-mono svg-seq-label">restore(id, target, opts)</text>
+
+          <line x1="350" y1="336" x2="834" y2="336" class="svg-edge-emerald" marker-end="url(#ar-arr-emerald)" />
+          <text x="592" y="329" text-anchor="middle" class="svg-mono svg-seq-label">1. get(archivePath) · optional migrate &amp; validate</text>
+
+          <line x1="350" y1="366" x2="594" y2="366" class="svg-edge-emerald" marker-end="url(#ar-arr-emerald)" />
+          <text x="472" y="359" text-anchor="middle" class="svg-mono svg-seq-label">2. create(targetPath, -archivedAt, +updatedAt)</text>
+
+          <line x1="350" y1="396" x2="834" y2="396" class="svg-edge-emerald" marker-end="url(#ar-arr-emerald)" />
+          <text x="592" y="389" text-anchor="middle" class="svg-mono svg-seq-label">3. delete(archivePath)</text>
+        </svg>
       </div>
     </template>
   </figure>
@@ -462,19 +737,17 @@ const isKo = computed(() => props.locale === 'ko');
 
 <style scoped>
 .ad-root {
-  container-type: inline-size;
   margin: 22px 0 28px;
 }
 
-.ad-card {
+.ad-shell {
   border: 1px solid var(--vp-c-border);
   border-radius: 16px;
-  background: var(--tf-surface-card, var(--vp-c-bg-soft));
+  background: var(--tf-surface-card, var(--vp-c-bg));
   box-shadow: var(--tf-shadow-md);
   overflow: hidden;
 }
 
-/* Overview Hero Bar */
 .ad-hero-bar {
   padding: 20px 22px;
   background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
@@ -523,238 +796,17 @@ const isKo = computed(() => props.locale === 'ko');
   line-height: 1.5;
 }
 
-.ad-stack {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ad-band {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  background: var(--vp-c-bg-soft);
-}
-
-@container (min-width: 720px) {
-  .ad-band {
-    grid-template-columns: 152px minmax(0, 1fr);
-    align-items: start;
-  }
-}
-
-.ad-band-aside {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.ad-num {
-  align-self: flex-start;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-family: var(--vp-font-family-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-}
-
-.ad-num-amber {
-  background: var(--vp-c-brand-soft);
-  color: var(--vp-c-brand-1);
-}
-
-.ad-num-blue {
-  background: color-mix(in oklab, #3b82f6 16%, transparent);
-  color: #2563eb;
-}
-
-.ad-num-violet {
-  background: color-mix(in oklab, #8b5cf6 16%, transparent);
-  color: #7c3aed;
-}
-
-:global(.dark) .ad-num-blue {
-  color: #60a5fa;
-}
-
-:global(.dark) .ad-num-violet {
-  color: #a78bfa;
-}
-
-.ad-band-title {
-  margin-top: 2px;
-  font-size: 13px;
-  font-weight: 750;
-  color: var(--vp-c-text-1);
-}
-
-.ad-band-sub {
-  font-family: var(--vp-font-family-mono);
-  font-size: 10.5px;
-  color: var(--vp-c-text-3);
-}
-
-.ad-band-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-
-@container (min-width: 580px) {
-  .ad-cols-3 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .ad-cols-4 {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.ad-node {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 11px 12px;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 10px;
-  background: var(--vp-c-bg);
-}
-
-.ad-node-amber {
-  border-color: color-mix(in oklab, var(--vp-c-brand-1) 45%, var(--vp-c-border));
-  background: color-mix(in oklab, var(--vp-c-brand-soft) 55%, var(--vp-c-bg));
-}
-
-.ad-node-blue {
-  border-color: color-mix(in oklab, #3b82f6 42%, var(--vp-c-border));
-  background: color-mix(in oklab, #3b82f6 9%, var(--vp-c-bg));
-}
-
-.ad-node-emerald {
-  border-color: color-mix(in oklab, #10b981 42%, var(--vp-c-border));
-  background: color-mix(in oklab, #10b981 9%, var(--vp-c-bg));
-}
-
-.ad-node-title {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--vp-c-text-1);
-}
-
-.ad-node-mono {
-  font-family: var(--vp-font-family-mono);
-  font-size: 11px;
-  font-weight: 650;
-  color: var(--vp-c-brand-1);
-}
-
-.ad-node-desc {
-  font-size: 11.2px;
-  line-height: 1.45;
-  color: var(--vp-c-text-2);
-}
-
-.ad-inline-tag {
-  font-size: 10.5px !important;
-  padding: 1px 5px !important;
-  margin-left: 4px;
-}
-
-.ad-mini-node {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 10px;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 9px;
-  background: var(--vp-c-bg);
-  font-family: var(--vp-font-family-mono);
-  font-size: 11.5px;
-  font-weight: 650;
-  color: var(--vp-c-text-1);
-}
-
-.ad-dot-amber {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--vp-c-brand-1);
-  flex: none;
-}
-
-.ad-invariant-bar {
-  margin-top: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: #0f172a;
-  color: #fde68a;
-  font-family: var(--vp-font-family-mono);
-  font-size: 11px;
-  text-align: center;
-  line-height: 1.45;
-}
-
-:global(.dark) .ad-invariant-bar {
-  background: #181a22;
-  border: 1px solid color-mix(in oklab, #fbbf24 30%, #27272a);
-}
-
-.ad-contract-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border: 1px solid color-mix(in oklab, #8b5cf6 42%, var(--vp-c-border));
-  border-radius: 9px;
-  background: color-mix(in oklab, #8b5cf6 10%, var(--vp-c-bg));
-  font-size: 11.8px;
-  color: var(--vp-c-text-1);
-}
-
-.ad-connector {
-  display: flex;
-  justify-content: center;
-  color: var(--vp-c-brand-2);
-  padding: 1px 0;
-}
-
-.ad-footer-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 4px;
-  padding: 10px 14px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 10px;
-  background: var(--vp-c-bg-soft);
-  font-size: 11.8px;
-  color: var(--vp-c-text-2);
-  text-align: center;
-}
-
-.ad-accent-text {
-  color: var(--vp-c-brand-1);
-}
-
-/* Shared Card Head */
-.ad-card-head {
+.ad-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 13px 18px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--vp-c-divider);
   background: var(--vp-c-bg-soft);
 }
 
-.ad-head-tag {
+.ad-bar-tag {
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--vp-c-brand-soft);
@@ -765,471 +817,373 @@ const isKo = computed(() => props.locale === 'ko');
   letter-spacing: 0.06em;
 }
 
-.ad-head-title {
+.ad-bar-title {
   font-size: 13.5px;
   font-weight: 750;
   color: var(--vp-c-text-1);
 }
 
-.ad-mono {
+.ad-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--vp-font-family-base);
+}
+
+/* ==========================================================================
+   Theme-Reactive Vector SVG Tokens (Light & Dark Automatic)
+   ========================================================================== */
+.svg-mono {
   font-family: var(--vp-font-family-mono);
 }
 
-.ad-chip {
-  align-self: flex-start;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--vp-c-bg-soft);
-  border: 1px solid var(--vp-c-divider);
-  font-family: var(--vp-font-family-mono);
+.svg-band {
+  fill: var(--vp-c-bg-soft);
+  stroke: var(--vp-c-border);
+  stroke-width: 1.4;
+}
+
+.svg-band-amber {
+  fill: color-mix(in oklab, var(--vp-c-brand-soft) 42%, var(--vp-c-bg-soft));
+  stroke: color-mix(in oklab, var(--vp-c-brand-1) 42%, var(--vp-c-border));
+  stroke-width: 1.4;
+}
+
+.svg-band-blue {
+  fill: color-mix(in oklab, #3b82f6 6%, var(--vp-c-bg-soft));
+  stroke: color-mix(in oklab, #3b82f6 36%, var(--vp-c-border));
+  stroke-width: 1.4;
+}
+
+.svg-node {
+  fill: var(--vp-c-bg);
+  stroke: var(--vp-c-border);
+  stroke-width: 1.4;
+}
+
+.svg-node-amber {
+  fill: color-mix(in oklab, var(--vp-c-brand-soft) 65%, var(--vp-c-bg));
+  stroke: color-mix(in oklab, var(--vp-c-brand-1) 55%, var(--vp-c-border));
+  stroke-width: 1.5;
+}
+
+.svg-node-blue {
+  fill: color-mix(in oklab, #3b82f6 10%, var(--vp-c-bg));
+  stroke: color-mix(in oklab, #3b82f6 50%, var(--vp-c-border));
+  stroke-width: 1.5;
+}
+
+.svg-node-violet {
+  fill: color-mix(in oklab, #8b5cf6 10%, var(--vp-c-bg));
+  stroke: color-mix(in oklab, #8b5cf6 50%, var(--vp-c-border));
+  stroke-width: 1.5;
+}
+
+.svg-node-emerald {
+  fill: color-mix(in oklab, #10b981 10%, var(--vp-c-bg));
+  stroke: color-mix(in oklab, #10b981 50%, var(--vp-c-border));
+  stroke-width: 1.5;
+}
+
+.svg-dark-strip {
+  fill: #0f172a;
+  stroke: #334155;
+  stroke-width: 1;
+}
+
+.svg-dark-strip-tx {
+  fill: #fde68a;
+  font-size: 10.8px;
+  font-weight: 600;
+}
+
+.svg-db-body {
+  fill: color-mix(in oklab, var(--vp-c-brand-soft) 75%, var(--vp-c-bg));
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 1.8;
+}
+
+.svg-db-top {
+  fill: color-mix(in oklab, var(--vp-c-brand-1) 24%, var(--vp-c-bg));
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 1.6;
+}
+
+/* Badges */
+.svg-badge-amber-bg {
+  fill: var(--vp-c-brand-soft);
+  stroke: color-mix(in oklab, var(--vp-c-brand-1) 40%, transparent);
+  stroke-width: 1;
+}
+
+.svg-badge-amber-tx {
+  fill: var(--vp-c-brand-1);
   font-size: 10px;
-  font-weight: 650;
-  color: var(--vp-c-text-2);
-}
-
-.ad-chip-amber {
-  background: var(--vp-c-brand-soft);
-  border-color: color-mix(in oklab, var(--vp-c-brand-1) 35%, transparent);
-  color: var(--vp-c-brand-1);
-}
-
-.ad-chip-emerald {
-  background: color-mix(in oklab, #10b981 14%, transparent);
-  border-color: color-mix(in oklab, #10b981 35%, transparent);
-  color: #059669;
-}
-
-:global(.dark) .ad-chip-emerald {
-  color: #34d399;
-}
-
-/* Layers Flow */
-.ad-layers-flow {
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.ad-layer-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 13px 14px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  background: var(--vp-c-bg);
-}
-
-.ad-layer-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border-radius: 8px;
-  font-family: var(--vp-font-family-mono);
-  font-size: 11px;
-  font-weight: 800;
-}
-
-.ad-badge-amber {
-  background: var(--vp-c-brand-soft);
-  color: var(--vp-c-brand-1);
-}
-
-.ad-badge-blue {
-  background: color-mix(in oklab, #3b82f6 16%, transparent);
-  color: #2563eb;
-}
-
-.ad-badge-violet {
-  background: color-mix(in oklab, #8b5cf6 16%, transparent);
-  color: #7c3aed;
-}
-
-:global(.dark) .ad-badge-blue {
-  color: #60a5fa;
-}
-
-:global(.dark) .ad-badge-violet {
-  color: #a78bfa;
-}
-
-.ad-layer-content {
-  flex: 1;
-  min-width: 0;
-}
-
-.ad-layer-name {
-  font-size: 13px;
   font-weight: 700;
-  color: var(--vp-c-text-1);
-  margin-bottom: 8px;
 }
 
-.ad-pill-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.svg-badge-blue-bg {
+  fill: color-mix(in oklab, #3b82f6 16%, transparent);
+  stroke: color-mix(in oklab, #3b82f6 40%, transparent);
+  stroke-width: 1;
 }
 
-.ad-box {
-  padding: 6px 10px;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 8px;
-  background: var(--vp-c-bg-soft);
-  font-size: 12px;
-  color: var(--vp-c-text-1);
+.svg-badge-blue-tx {
+  fill: #2563eb;
+  font-size: 10px;
+  font-weight: 700;
 }
 
-.ad-box-amber {
-  border-color: color-mix(in oklab, var(--vp-c-brand-1) 38%, var(--vp-c-border));
-  background: color-mix(in oklab, var(--vp-c-brand-soft) 50%, var(--vp-c-bg));
+.svg-badge-violet-bg {
+  fill: color-mix(in oklab, #8b5cf6 16%, transparent);
+  stroke: color-mix(in oklab, #8b5cf6 40%, transparent);
+  stroke-width: 1;
 }
 
-.ad-box-blue {
-  border-color: color-mix(in oklab, #3b82f6 38%, var(--vp-c-border));
-  background: color-mix(in oklab, #3b82f6 8%, var(--vp-c-bg));
+.svg-badge-violet-tx {
+  fill: #7c3aed;
+  font-size: 10px;
+  font-weight: 700;
 }
 
-.ad-down-arrow {
-  text-align: center;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--vp-c-brand-1);
+:global(.dark) .svg-badge-blue-tx {
+  fill: #60a5fa;
 }
 
-.ad-down-arrow::before {
-  content: '↓ ';
+:global(.dark) .svg-badge-violet-tx {
+  fill: #a78bfa;
 }
 
-.ad-split-arrows {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-around;
-  gap: 8px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--vp-c-text-2);
+/* Typography */
+.svg-zone-label {
+  fill: var(--vp-c-text-3);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
 }
 
-.ad-two-col {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding: 0 18px 18px;
+.svg-layer-title {
+  fill: var(--vp-c-text-1);
+  font-size: 13px;
+  font-weight: 750;
 }
 
-.ad-layers-flow .ad-two-col {
-  padding: 0;
-}
-
-@container (min-width: 640px) {
-  .ad-two-col {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.ad-subpanel {
-  padding: 14px 16px;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 12px;
-  background: var(--vp-c-bg);
-}
-
-.ad-subpanel-amber {
-  border-color: color-mix(in oklab, var(--vp-c-brand-1) 40%, var(--vp-c-border));
-}
-
-.ad-subpanel-blue {
-  border-color: color-mix(in oklab, #3b82f6 38%, var(--vp-c-border));
-}
-
-.ad-subpanel-violet {
-  border-color: color-mix(in oklab, #8b5cf6 38%, var(--vp-c-border));
-}
-
-.ad-subpanel-emerald {
-  border-color: color-mix(in oklab, #10b981 38%, var(--vp-c-border));
-}
-
-.ad-subpanel-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
+.svg-node-title {
+  fill: var(--vp-c-text-1);
   font-size: 12.8px;
   font-weight: 700;
-  color: var(--vp-c-text-1);
 }
 
-.ad-clean-list {
-  margin: 0 !important;
-  padding-left: 16px !important;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12.3px;
-  line-height: 1.5;
-  color: var(--vp-c-text-2);
+.svg-node-sub {
+  fill: var(--vp-c-text-2);
+  font-size: 10.8px;
 }
 
-/* Dual-Path */
-.ad-dp-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  padding: 18px;
-}
-
-@container (min-width: 720px) {
-  .ad-dp-layout {
-    grid-template-columns: 270px minmax(0, 1fr);
-    align-items: stretch;
-  }
-}
-
-.ad-dp-spine {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-}
-
-.ad-dp-branches {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.ad-pill-amber-soft {
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--vp-c-brand-soft);
-  color: var(--vp-c-brand-1);
-  font-family: var(--vp-font-family-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-}
-
-.ad-pill-blue-soft {
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: color-mix(in oklab, #3b82f6 15%, transparent);
-  color: #2563eb;
-  font-family: var(--vp-font-family-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-}
-
-:global(.dark) .ad-pill-blue-soft {
-  color: #60a5fa;
-}
-
-.ad-step-chain {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ad-step-box {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 11px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 8px;
-  background: var(--vp-c-bg-soft);
-  font-size: 12.2px;
-  color: var(--vp-c-text-1);
-}
-
-.ad-step-arrow {
-  text-align: center;
-  font-size: 11px;
-  color: var(--vp-c-brand-2);
-  line-height: 1;
-}
-
-.ad-artifact-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.ad-artifact-item {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 9px 11px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 8px;
-  background: var(--vp-c-bg-soft);
-  font-size: 11.5px;
-  color: var(--vp-c-text-2);
-}
-
-/* Read Flow Top Bar */
-.ad-flow-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 16px 18px 0;
-}
-
-.ad-flow-pill {
-  padding: 6px 12px;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 999px;
-  background: var(--vp-c-bg);
-  font-family: var(--vp-font-family-mono);
+.svg-chip-tx {
+  fill: var(--vp-c-text-1);
   font-size: 11.8px;
+  font-weight: 700;
+}
+
+.svg-muted-sm {
+  fill: var(--vp-c-text-3);
+  font-size: 10.2px;
+}
+
+.svg-amber-sm {
+  fill: var(--vp-c-brand-1);
+  font-size: 10.4px;
   font-weight: 650;
-  color: var(--vp-c-text-1);
 }
 
-.ad-flow-pill-amber {
-  border-color: color-mix(in oklab, var(--vp-c-brand-1) 45%, transparent);
-  background: var(--vp-c-brand-soft);
-  color: var(--vp-c-brand-1);
+.svg-amber-bold {
+  fill: var(--vp-c-brand-1);
+  font-weight: 750;
 }
 
-.ad-flow-pill-violet {
-  border-color: color-mix(in oklab, #8b5cf6 45%, transparent);
-  background: color-mix(in oklab, #8b5cf6 12%, transparent);
-}
-
-.ad-flow-sep {
-  font-weight: 700;
-  color: var(--vp-c-brand-2);
-}
-
-/* Write Flow Lanes */
-.ad-write-lanes {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 18px 18px 12px;
-}
-
-.ad-lane {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-  padding: 11px 13px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 10px;
-  background: var(--vp-c-bg);
-}
-
-@container (min-width: 640px) {
-  .ad-lane {
-    grid-template-columns: 132px minmax(0, 1fr);
-  }
-}
-
-.ad-lane-tag {
-  padding: 5px 10px;
-  border-radius: 8px;
-  font-family: var(--vp-font-family-mono);
-  font-size: 11.5px;
-  font-weight: 700;
-  text-align: center;
-}
-
-.ad-lane-amber {
-  background: var(--vp-c-brand-soft);
-  color: var(--vp-c-brand-1);
-}
-
-.ad-lane-blue {
-  background: color-mix(in oklab, #3b82f6 15%, transparent);
-  color: #2563eb;
-}
-
-.ad-lane-violet {
-  background: color-mix(in oklab, #8b5cf6 15%, transparent);
-  color: #7c3aed;
-}
-
-:global(.dark) .ad-lane-blue {
-  color: #60a5fa;
-}
-
-:global(.dark) .ad-lane-violet {
-  color: #a78bfa;
-}
-
-.ad-lane-steps {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+.svg-blue-title {
+  fill: #1d4ed8;
   font-size: 12px;
-  color: var(--vp-c-text-1);
-}
-
-.ad-lane-steps span {
-  padding: 4px 8px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 6px;
-  background: var(--vp-c-bg-soft);
-}
-
-.ad-lane-steps i {
-  font-style: normal;
   font-weight: 700;
-  color: var(--vp-c-brand-2);
 }
 
-.ad-converge-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin: 0 18px 18px;
-  padding: 11px 14px;
-  border: 1px solid color-mix(in oklab, var(--vp-c-brand-1) 42%, var(--vp-c-border));
-  border-radius: 10px;
-  background: var(--vp-c-brand-soft);
-  font-size: 12.2px;
-  font-weight: 650;
-  color: var(--vp-c-text-1);
+.svg-blue-sub {
+  fill: #2563eb;
+  font-size: 10.4px;
 }
 
-.ad-converge-db {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--vp-button-brand-bg);
-  color: var(--vp-button-brand-text);
-  font-family: var(--vp-font-family-mono);
+.svg-violet-tx {
+  fill: #6d28d9;
   font-size: 11.5px;
+}
+
+.svg-emerald-sub {
+  fill: #047857;
+  font-size: 10.8px;
+}
+
+.svg-red-sm {
+  fill: #dc2626;
+  font-size: 10.2px;
+  font-weight: 600;
+}
+
+:global(.dark) .svg-blue-title {
+  fill: #93c5fd;
+}
+
+:global(.dark) .svg-blue-sub {
+  fill: #60a5fa;
+}
+
+:global(.dark) .svg-violet-tx {
+  fill: #c4b5fd;
+}
+
+:global(.dark) .svg-emerald-sub {
+  fill: #34d399;
+}
+
+:global(.dark) .svg-red-sm {
+  fill: #f87171;
+}
+
+.svg-footer-tx {
+  fill: var(--vp-c-text-2);
+  font-size: 11.5px;
+}
+
+.svg-seq-label {
+  fill: var(--vp-c-text-1);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.svg-label-pill {
+  fill: var(--vp-c-bg);
+  stroke: var(--vp-c-divider);
+  stroke-width: 1;
+}
+
+.svg-edge-label {
+  fill: var(--vp-c-text-2);
+  font-size: 10px;
+}
+
+/* Edges & Markers */
+.svg-fill-amber {
+  fill: var(--vp-c-brand-1);
+}
+
+.svg-fill-blue {
+  fill: #3b82f6;
+}
+
+.svg-fill-violet {
+  fill: #8b5cf6;
+}
+
+.svg-fill-emerald {
+  fill: #10b981;
+}
+
+.svg-fill-red {
+  fill: #ef4444;
+}
+
+.svg-fill-muted {
+  fill: var(--vp-c-text-3);
+}
+
+.svg-edge-amber {
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 1.9;
+}
+
+.svg-edge-blue {
+  stroke: #3b82f6;
+  stroke-width: 1.8;
+}
+
+.svg-edge-violet {
+  stroke: #8b5cf6;
+  stroke-width: 1.8;
+}
+
+.svg-edge-emerald {
+  stroke: #10b981;
+  stroke-width: 1.8;
+}
+
+.svg-edge-slate {
+  stroke: var(--vp-c-text-3);
+  stroke-width: 1.8;
+}
+
+.svg-edge-dashed {
+  stroke: var(--vp-c-text-3);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.svg-edge-blue-dashed {
+  stroke: #3b82f6;
+  stroke-width: 1.8;
+  stroke-dasharray: 5 4;
+}
+
+.svg-edge-red-dashed {
+  stroke: #ef4444;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+/* Sequence Diagram Lifelines & Alt Frames */
+.svg-lifeline {
+  stroke: var(--vp-c-divider);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 5;
+}
+
+.svg-alt-box {
+  fill: color-mix(in oklab, var(--vp-c-bg-soft) 55%, transparent);
+  stroke: var(--vp-c-border);
+  stroke-width: 1.3;
+}
+
+.svg-alt-box-amber {
+  fill: color-mix(in oklab, var(--vp-c-brand-soft) 28%, transparent);
+  stroke: color-mix(in oklab, var(--vp-c-brand-1) 42%, var(--vp-c-border));
+  stroke-width: 1.3;
+}
+
+.svg-alt-box-emerald {
+  fill: color-mix(in oklab, #10b981 6%, transparent);
+  stroke: color-mix(in oklab, #10b981 42%, var(--vp-c-border));
+  stroke-width: 1.3;
+}
+
+.svg-alt-tab {
+  fill: var(--vp-c-bg-soft);
+  stroke: var(--vp-c-border);
+  stroke-width: 1.2;
+}
+
+.svg-alt-tab-tx {
+  fill: var(--vp-c-text-2);
+  font-size: 10.2px;
   font-weight: 700;
 }
 
-/* Archive / Restore Steps */
-.ad-tx-steps {
-  margin: 0 !important;
-  padding-left: 18px !important;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 12.3px;
-  line-height: 1.5;
-  color: var(--vp-c-text-2);
+.svg-alt-tab-amber {
+  fill: var(--vp-c-brand-soft);
+  stroke: color-mix(in oklab, var(--vp-c-brand-1) 40%, transparent);
+  stroke-width: 1.2;
 }
 
-.ad-tx-steps strong {
-  font-family: var(--vp-font-family-mono);
-  font-size: 11px;
-  color: var(--vp-c-brand-1);
+.svg-alt-tab-emerald {
+  fill: color-mix(in oklab, #10b981 14%, var(--vp-c-bg));
+  stroke: color-mix(in oklab, #10b981 40%, transparent);
+  stroke-width: 1.2;
 }
 </style>
