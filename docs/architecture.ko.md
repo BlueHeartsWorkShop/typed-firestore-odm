@@ -2,7 +2,7 @@
 
 # 아키텍처
 
-![아키텍처 개요](./images/architecture-overview-ko.svg)
+<ArchitectureDiagram variant="overview" locale="ko" />
 
 `typed-firestore-odm`은 최소한의 `FirestoreAdapter` 계약 위에 스키마 검증, 6-모드 데이터 변환, 선언형 YAML 모델링, 타입 안전 Firestore 연산을 쌓아 올린 구조다. 코어는 **Firebase SDK, Zod, Valibot, `yaml`을 절대 import하지 않으며**, 모든 런타임 의존성은 전용 서브패스 엔트리포인트 뒤로 격리되어 있다.
 
@@ -21,50 +21,7 @@
 
 `src/` 내부의 모든 모듈은 **순환 import 0개**를 유지하며 위에서 아래로 단방향으로 흐른다. `src/core/`는 `src/adapters/types.ts`의 TypeScript 타입만 참조하며 어떤 어댑터 구현체도 런타임에 import하지 않는다.
 
-```mermaid
-flowchart TD
-  subgraph Authoring["01 · 모델 선언 및 스키마 계층"]
-    DM["defineModel() + Standard Schema v1"]
-    YR["./yaml 런타임 로더 (compileModelSchemas)"]
-    CG["./codegen + CLI (4종 아티팩트 컴파일러)"]
-  end
-
-  subgraph Core["02 · 제로 의존성 코어 (src/core)"]
-    DB["Database / Model"] --> Col["Collection / Document"]
-    DB --> CGp["CollectionGroup"]
-    DB --> Arc["ArchiveCollection"]
-    Col --> Q["TypedQuery (커서 페이지네이션 & 스트림)"]
-    CGp --> Q
-    Tx["TypedTransaction / TypedBatch"] --> Col
-    Bulk["Bulk 엔진 (500-op 자동 청킹)"] --> Tx
-  end
-
-  subgraph Pipeline["03 · 6-모드 컨버터 및 스키마 계층"]
-    CP["ConverterPipeline (src/converters)"]
-    Mig["읽기 마이그레이션 & SoftDelete"]
-    TP["Touched-Path & 불변 필드 가드"]
-    SS["Standard Schema v1 헬퍼 (src/schema)"]
-    CP --> Mig
-    CP --> TP
-    CP --> SS
-  end
-
-  subgraph Adapters["04 · 어댑터 계약 및 교체 가능한 백엔드"]
-    IF["FirestoreAdapter (src/adapters/types.ts)"]
-    Admin["./admin → firebase-admin/firestore"]
-    Web["./web → firebase/firestore"]
-    Mem["./memory → 인프로세스 Map"]
-    IF --> Admin
-    IF --> Web
-    IF --> Mem
-  end
-
-  DM --> DB
-  YR --> DB
-  CG -. "TS · Rules · Indexes · Fixtures 생성" .-> DM
-  Core --> CP
-  Core --> IF
-```
+<ArchitectureDiagram variant="layers" locale="ko" />
 
 | 계층 | 디렉터리 | 핵심 책임 | 런타임 의존성 |
 | --- | --- | --- | --- |
@@ -99,33 +56,7 @@ flowchart TD
 
 `v0.5.0`에서는 단일 선언형 YAML 소스(`models.yaml`, 디렉터리 로드, 또는 `include`를 포함한 `odm.config.yaml`)가 **두 개의 상호 보완적 실행 경로**로 연결된다. 두 경로는 동일한 파서, 단축 문법(shorthand) 해석기, 교차 모델 검증기(`src/codegen/parser.ts`, `loader.ts`, `shorthand.ts`, `yaml-validator.ts`)를 공유한다.
 
-```mermaid
-flowchart LR
-  YAML["models.yaml / odm.config.yaml\n(fields, ref(), $param scopes, rules, indexes, seeds)"]
-  Parse["공유 로더 및 검증기\n(loader.ts · shorthand.ts · yaml-validator.ts)"]
-
-  YAML --> Parse
-
-  subgraph PathA["Path A · Zero-Codegen 런타임 (./yaml)"]
-    Comp["compileModelSchemas()\n→ Standard Schema v1"]
-    RDB["defineDatabaseFromYaml()\n+ HookRegistry / TransformRegistry"]
-    Seed["seedDatabase()\n(Memory / Emulator / Live)"]
-    Comp --> RDB --> Seed
-  end
-
-  subgraph PathB["Path B · 정적 4종 아티팩트 CLI (./codegen)"]
-    TS["models.gen.ts\n(Zod v4 / Valibot + defineModel)"]
-    Rules["firestore.rules\n(필드 및 접근 제어 규칙)"]
-    Idx["firestore.indexes.json\n(복합 색인 + 예외 + TTL)"]
-    Fix["fixtures.gen.ts\n(타입 안전 테스트 팩토리)"]
-  end
-
-  Parse --> Comp
-  Parse --> TS
-  Parse --> Rules
-  Parse --> Idx
-  Parse --> Fix
-```
+<ArchitectureDiagram variant="dual-path" locale="ko" />
 
 | 비교 항목 | Path A: 런타임 로더 (`./yaml`) | Path B: 정적 코드젠 (`./codegen` / CLI) |
 | --- | --- | --- |
@@ -162,30 +93,7 @@ flowchart LR
 
 ### 읽기 데이터 흐름 (`raw` vs `get`)
 
-```mermaid
-sequenceDiagram
-  participant App
-  participant Doc as Document / TypedQuery
-  participant A as FirestoreAdapter
-  participant P as ConverterPipeline
-  participant M as Migrations & Filters
-  participant S as Standard Schema v1
-
-  App->>Doc: get() / getRaw()
-  Doc->>A: getDocument / queryCollection
-  A-->>Doc: DocumentSnapshotLike
-  alt getRaw() — mode: raw
-    Doc->>P: fromFirestoreRaw(data)
-    P-->>App: 저장된 원본 객체 (id 주입·마이그레이션·검증 생략)
-  else get() / query — mode: get
-    Doc->>P: fromFirestoreGet(data, { id, path, parentId })
-    P->>P: id 주입 (injectId: false 제외)
-    P->>M: 선언형 마이그레이션 적용 (schemaVersion)
-    M->>M: readFilters → transforms.read → hooks.afterRead
-    M->>S: (schemas.get ?? schemas.base) 검증
-    S-->>App: 검증된 출력 객체
-  end
-```
+<ArchitectureDiagram variant="read-flow" locale="ko" />
 
 - `getRaw()`는 `fromFirestoreRaw`에서 즉시 종료되므로 스키마 검증 오버헤드 없이 레거시 문서를 점검하거나 마이그레이션 단계를 디버깅할 때 유용하다.
 - 존재하지 않는 문서는 `Document.get()`에서 `undefined`를 반환하고(`getOrThrow()`는 `DocumentNotFoundError`), 쿼리 결과에서는 제외된다.
@@ -193,18 +101,7 @@ sequenceDiagram
 
 ### 쓰기 데이터 흐름 (`create`, `set`, `update`, merge)
 
-```mermaid
-flowchart LR
-  create["create()"] --> c1["id 제거 (injectId: false 제외)"] --> c2["beforeCreate → writeFilters → transforms.write"] --> c3["검증 (create ?? set ?? base)"] --> c4["createdAt, updatedAt, parentalId 주입"]
-
-  set["set() (전체 교체)"] --> s1["1차 보호 필드 제거"] --> s2["beforeSet → writeFilters → transforms.write"] --> s3["검증 (set ?? base) → 2차 제거"] --> s4["updatedAt 주입"]
-
-  merge["set(merge) / update()"] --> m1["assertNoPathConflicts() + 불변 정책"] --> m2["beforeUpdate → writeFilters → transforms.write"] --> m3["touched-path fieldSchemas 검증 + mergeFields 필터링"] --> s4
-
-  c4 --> enc["Adapter가 ODM sentinel 인코딩\n(반복형 WeakSet DFS)"]
-  s4 --> enc
-  enc --> db[("Firestore / Memory")]
-```
+<ArchitectureDiagram variant="write-flow" locale="ko" />
 
 ::: warning 부분 업데이트 및 merge 의미론
 Standard Schema v1에는 부분 객체(partial object) 검증 프로토콜이 없다. `update()`와 merge `set()`에서 안전성을 포기하지 않기 위해 파이프라인은 3중 방어막을 적용한다.
@@ -217,27 +114,7 @@ Standard Schema v1에는 부분 객체(partial object) 검증 프로토콜이 �
 
 `archive()`와 `restore()`는 단일 트랜잭션 내에서 실행되므로 이동 도중 문서가 중복되거나 유실되지 않는다.
 
-```mermaid
-sequenceDiagram
-  participant App
-  participant T as TypedTransaction
-  participant Src as 원본 컬렉션
-  participant Arc as 형제 아카이브 컬렉션
-
-  App->>T: doc.archive()
-  T->>Src: get(sourcePath)
-  alt 문서 없음
-    T-->>App: DocumentNotFoundError 발생
-  else 문서 존재
-    T->>Arc: create(archivePath, data + archivedAt + updatedAt)
-    T->>Src: delete(sourcePath)
-  end
-
-  App->>T: archive.restore(id, target, { migrate, validate })
-  T->>Arc: get(archivePath)
-  T->>Src: create(targetPath, data - archivedAt + updatedAt)
-  T->>Arc: delete(archivePath)
-```
+<ArchitectureDiagram variant="archive-flow" locale="ko" />
 
 - 대상 경로에 문서가 이미 존재하면 `create`가 원자적으로 실패하며 원본 문서는 그대로 유지된다.
 - 컬렉션을 이동하지 않고 제자리에서 논리 삭제하려면 `softDelete`(`doc.softDelete()`, `doc.restore()`, `active()` / `trashed()` 스코프)를 사용한다.

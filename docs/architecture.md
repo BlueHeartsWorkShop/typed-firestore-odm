@@ -2,7 +2,7 @@
 
 # Architecture
 
-![Architecture overview](./images/architecture-overview-en.svg)
+<ArchitectureDiagram variant="overview" locale="en" />
 
 `typed-firestore-odm` layers schema validation, 6-mode data conversion, declarative YAML modeling, and type-safe Firestore operations over a minimal `FirestoreAdapter` contract. The core **never imports a Firebase SDK, Zod, Valibot, or `yaml`** — every runtime dependency is isolated behind dedicated subpath entrypoints.
 
@@ -21,50 +21,7 @@ Related: [Converters](./converters.md) · [Adapters](./adapters.md) · [YAML-Fir
 
 Every module in `src/` flows strictly downward with **zero circular imports**. `src/core/` holds only TypeScript type imports from `src/adapters/types.ts` — never a runtime import of any adapter implementation.
 
-```mermaid
-flowchart TD
-  subgraph Authoring["01 · Authoring & Schema Layer"]
-    DM["defineModel() + Standard Schema v1"]
-    YR["./yaml Runtime Loader (compileModelSchemas)"]
-    CG["./codegen + CLI (4-Artifact Compiler)"]
-  end
-
-  subgraph Core["02 · Zero-Dependency Core (src/core)"]
-    DB["Database / Model"] --> Col["Collection / Document"]
-    DB --> CGp["CollectionGroup"]
-    DB --> Arc["ArchiveCollection"]
-    Col --> Q["TypedQuery (Cursor & Stream)"]
-    CGp --> Q
-    Tx["TypedTransaction / TypedBatch"] --> Col
-    Bulk["Bulk Engine (500-op Auto-Chunking)"] --> Tx
-  end
-
-  subgraph Pipeline["03 · 6-Mode Converter & Schema Layer"]
-    CP["ConverterPipeline (src/converters)"]
-    Mig["Read Migrations & SoftDelete"]
-    TP["Touched-Path & Immutable Guards"]
-    SS["Standard Schema v1 Helpers (src/schema)"]
-    CP --> Mig
-    CP --> TP
-    CP --> SS
-  end
-
-  subgraph Adapters["04 · Adapter Contract & Pluggable Backends"]
-    IF["FirestoreAdapter (src/adapters/types.ts)"]
-    Admin["./admin → firebase-admin/firestore"]
-    Web["./web → firebase/firestore"]
-    Mem["./memory → in-process Map"]
-    IF --> Admin
-    IF --> Web
-    IF --> Mem
-  end
-
-  DM --> DB
-  YR --> DB
-  CG -. "emits TS · Rules · Indexes · Fixtures" .-> DM
-  Core --> CP
-  Core --> IF
-```
+<ArchitectureDiagram variant="layers" locale="en" />
 
 | Layer | Directory | Responsibility | Runtime Dependencies |
 | --- | --- | --- | --- |
@@ -99,33 +56,7 @@ The package exposes **7 isolated subpath entrypoints** (dual ESM + CJS with `.d.
 
 In `v0.5.0`, a single declarative YAML source (`models.yaml`, directory glob, or `odm.config.yaml` with `include`s) feeds **two complementary execution paths** that share the exact same parser, shorthand grammar, and cross-model validator (`src/codegen/parser.ts`, `loader.ts`, `shorthand.ts`, `yaml-validator.ts`).
 
-```mermaid
-flowchart LR
-  YAML["models.yaml / odm.config.yaml\n(fields, ref(), $param scopes, rules, indexes, seeds)"]
-  Parse["Shared Loader & Validator\n(loader.ts · shorthand.ts · yaml-validator.ts)"]
-
-  YAML --> Parse
-
-  subgraph PathA["Path A · Zero-Codegen Runtime (./yaml)"]
-    Comp["compileModelSchemas()\n→ Standard Schema v1"]
-    RDB["defineDatabaseFromYaml()\n+ HookRegistry / TransformRegistry"]
-    Seed["seedDatabase()\n(Memory / Emulator / Live)"]
-    Comp --> RDB --> Seed
-  end
-
-  subgraph PathB["Path B · Static 4-Artifact CLI (./codegen)"]
-    TS["models.gen.ts\n(Zod v4 / Valibot + defineModel)"]
-    Rules["firestore.rules\n(Field & Access Rules)"]
-    Idx["firestore.indexes.json\n(Composite + Exemptions + TTL)"]
-    Fix["fixtures.gen.ts\n(Typed Test Factories)"]
-  end
-
-  Parse --> Comp
-  Parse --> TS
-  Parse --> Rules
-  Parse --> Idx
-  Parse --> Fix
-```
+<ArchitectureDiagram variant="dual-path" locale="en" />
 
 | Dimension | Path A: Runtime Loader (`./yaml`) | Path B: Static Codegen (`./codegen` / CLI) |
 | --- | --- | --- |
@@ -162,30 +93,7 @@ All data crossing between application code and `FirestoreAdapter` passes through
 
 ### Read data flow (`raw` vs `get`)
 
-```mermaid
-sequenceDiagram
-  participant App
-  participant Doc as Document / TypedQuery
-  participant A as FirestoreAdapter
-  participant P as ConverterPipeline
-  participant M as Migrations & Filters
-  participant S as Standard Schema v1
-
-  App->>Doc: get() / getRaw()
-  Doc->>A: getDocument / queryCollection
-  A-->>Doc: DocumentSnapshotLike
-  alt getRaw() — mode: raw
-    Doc->>P: fromFirestoreRaw(data)
-    P-->>App: raw stored object (no id, no migrations, no validation)
-  else get() / query — mode: get
-    Doc->>P: fromFirestoreGet(data, { id, path, parentId })
-    P->>P: inject id (unless injectId: false)
-    P->>M: apply declarative migrations (schemaVersion)
-    M->>M: readFilters → transforms.read → hooks.afterRead
-    M->>S: validate with (schemas.get ?? schemas.base)
-    S-->>App: validated output
-  end
-```
+<ArchitectureDiagram variant="read-flow" locale="en" />
 
 - `getRaw()` stops immediately at `fromFirestoreRaw` — ideal for inspecting legacy payloads or debugging migration steps without validation overhead.
 - Missing documents yield `undefined` on `Document.get()` (or throw `DocumentNotFoundError` on `getOrThrow()`) and are omitted from query results.
@@ -193,18 +101,7 @@ sequenceDiagram
 
 ### Write data flow (`create`, `set`, `update`, merge)
 
-```mermaid
-flowchart LR
-  create["create()"] --> c1["strip id (unless injectId: false)"] --> c2["beforeCreate → writeFilters → transforms.write"] --> c3["validate (create ?? set ?? base)"] --> c4["inject createdAt, updatedAt, parentalId"]
-
-  set["set() (full replace)"] --> s1["1st strip: protected fields"] --> s2["beforeSet → writeFilters → transforms.write"] --> s3["validate (set ?? base) → 2nd strip"] --> s4["inject updatedAt"]
-
-  merge["set(merge) / update()"] --> m1["assertNoPathConflicts() + immutable policy"] --> m2["beforeUpdate → writeFilters → transforms.write"] --> m3["touched-path fieldSchemas check + filter mergeFields"] --> s4
-
-  c4 --> enc["Adapter encodes ODM sentinels\n(iterative WeakSet DFS)"]
-  s4 --> enc
-  enc --> db[("Firestore / Memory")]
-```
+<ArchitectureDiagram variant="write-flow" locale="en" />
 
 ::: warning Partial update & merge semantics
 Standard Schema v1 does not define a partial-object validation protocol. Instead of silently skipping all safety on `update()` and merge `set()`, the pipeline enforces three layered protections:
@@ -217,27 +114,7 @@ Standard Schema v1 does not define a partial-object validation protocol. Instead
 
 Both `archive()` and `restore()` execute inside a single transaction so documents are never duplicated or lost mid-flight:
 
-```mermaid
-sequenceDiagram
-  participant App
-  participant T as TypedTransaction
-  participant Src as Source Collection
-  participant Arc as Sibling Archive Collection
-
-  App->>T: doc.archive()
-  T->>Src: get(sourcePath)
-  alt missing
-    T-->>App: throws DocumentNotFoundError
-  else exists
-    T->>Arc: create(archivePath, data + archivedAt + updatedAt)
-    T->>Src: delete(sourcePath)
-  end
-
-  App->>T: archive.restore(id, target, { migrate, validate })
-  T->>Arc: get(archivePath)
-  T->>Src: create(targetPath, data - archivedAt + updatedAt)
-  T->>Arc: delete(archivePath)
-```
+<ArchitectureDiagram variant="archive-flow" locale="en" />
 
 - If the destination already exists, `create` fails atomically and the source document remains untouched.
 - For in-place logical deletion without moving collections, configure `softDelete` (`doc.softDelete()`, `doc.restore()`, and the `active()` / `trashed()` query scopes).
