@@ -1369,12 +1369,12 @@ interface SchemaDiffReport {
 
 | 엔트리포인트 / API | 설명 |
 | --- | --- |
-| `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore(store)`, `useDocument(doc, options?)`, `useQuery(query, options?)`, `optionsKey(options?)`. `useSyncExternalStore` 기반, StrictMode 안전. |
-| `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore(storeSource)`는 `ShallowRef<T \| undefined>` 반환, `useDocument(docSource, options?)`·`useQuery(querySource, options?)`는 `shallowRef` 상태와 `stop()` 반환. |
-| `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore(store)`, `documentStore(doc, options?)`, `queryStore(query, options?)`. 런타임 프레임워크 import 0개, 동기 초기 emit 지원. |
-| `diagnoseModelsConfig(config, options?)` (`./codegen`) | 모델·서브컬렉션 전반에 7가지 진단 규칙을 실행해 `DoctorReport` 반환. |
-| `diagnoseModelsYaml(yamlText, options?)` (`./codegen`) | YAML 파싱 후 `DoctorReport` 반환. |
-| `formatDoctorReport(report, { format?: 'text' \| 'json' })` (`./codegen`) | `DoctorReport`를 텍스트 또는 JSON 형식으로 포맷(`typed-firestore-odm doctor`). |
+| `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore(store)`, `useDocument(doc, options?)`, `useQuery(query, options?)`, `documentKey(doc)`, `queryKey(query)`, `optionsKey(options?)`. `useSyncExternalStore` + 안정 키 메모이제이션 기반, StrictMode 안전. |
+| `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore(storeSource, options?)`는 `ReactiveStoreRef<T>`(`ShallowRef<T \| undefined>` + `stop()`) 반환, `useDocument(docSource, options?)`·`useQuery(querySource, options?)`는 `shallowRef` 상태와 `stop()` 반환. `{ ssr?: boolean }`(Vue `isInSSRComponentSetup` 자동 감지) 시 구독 없이 `getServerSnapshot()` 사용. |
+| `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore(store, options?)`, `documentStore(doc, options?)`, `queryStore(query, options?)`. 런타임 프레임워크 import 0개, 동기 초기 emit 및 `{ ssr?: boolean }` `getServerSnapshot()` 가드 지원. |
+| `diagnoseModelsConfig(config, options?)` (`./codegen`) | 모델·서브컬렉션 전반에 8가지 진단 규칙(`missing-security-rules`, 엄격한 `missing-composite-index`, `missing-vector-index`, `invalid-vector-config`, `unknown-ref-target`, `transitions-without-optimistic-lock`, `invalid-transition-field`, `derive-unknown-source`)을 실행해 `DoctorReport`(`options.sourceFile` 포함) 반환. |
+| `diagnoseModelsYaml(yamlText, options?)` (`./codegen`) | YAML 파싱 후 `DoctorReport`(`options.sourceFile` 포함) 반환. |
+| `formatDoctorReport(report, { format?: 'text' \| 'json' })` (`./codegen`) | `DoctorReport`(`sourceFile` 포함)를 텍스트 또는 JSON 형식으로 포맷(`typed-firestore-odm doctor`). |
 
 ## 관련 매뉴얼 {#관련-매뉴얼}
 

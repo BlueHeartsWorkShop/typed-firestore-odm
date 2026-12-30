@@ -1,4 +1,4 @@
-import { shallowRef, toValue, watchEffect, type MaybeRefOrGetter, type ShallowRef } from 'vue';
+import { getCurrentInstance, shallowRef, toValue, watchEffect, type MaybeRefOrGetter, type ShallowRef } from 'vue';
 import type { ReadOptions } from '../core/conversion';
 import type { Document } from '../core/document';
 import type { AnyModel, ModelGetData } from '../core/model-types';
@@ -11,6 +11,14 @@ import {
   type ReactiveStore,
 } from '../core/realtime-store';
 
+export interface VueStoreOptions {
+  readonly ssr?: boolean | undefined;
+}
+
+export type VueReadOptions = ReadOptions & VueStoreOptions;
+
+export type ReactiveStoreRef<TState> = ShallowRef<TState | undefined> & { readonly stop: () => void };
+
 const EMPTY_ARRAY: readonly never[] = Object.freeze([]);
 const EMPTY_META: QuerySnapshotMeta<never> = Object.freeze({
   size: 0,
@@ -18,14 +26,27 @@ const EMPTY_META: QuerySnapshotMeta<never> = Object.freeze({
   changes: EMPTY_ARRAY,
 });
 
+export function isVueSsr(explicit?: boolean): boolean {
+  if (explicit !== undefined) return explicit;
+  return Boolean(
+    (getCurrentInstance() as { isInSSRComponentSetup?: boolean } | null)?.isInSSRComponentSetup,
+  );
+}
+
 export function useReactiveStore<TState>(
   storeSource: MaybeRefOrGetter<ReactiveStore<TState> | null | undefined>,
-): ShallowRef<TState | undefined> {
+  options?: MaybeRefOrGetter<VueStoreOptions | undefined>,
+): ReactiveStoreRef<TState> {
   const state = shallowRef<TState | undefined>(undefined);
-  watchEffect((onCleanup) => {
+  const stop = watchEffect((onCleanup) => {
     const store = toValue(storeSource);
     if (!store) {
       state.value = undefined;
+      return;
+    }
+    const opts = toValue(options);
+    if (isVueSsr(opts?.ssr)) {
+      state.value = store.getServerSnapshot();
       return;
     }
     const unsub = store.subscribe(() => {
@@ -34,12 +55,13 @@ export function useReactiveStore<TState>(
     state.value = store.getSnapshot();
     onCleanup(unsub);
   });
-  return state;
+
+  return Object.assign(state, { stop }) as ReactiveStoreRef<TState>;
 }
 
 export function useDocument<TModel extends AnyModel>(
   docSource: MaybeRefOrGetter<Document<TModel> | null | undefined>,
-  options?: MaybeRefOrGetter<ReadOptions | undefined>,
+  options?: MaybeRefOrGetter<VueReadOptions | undefined>,
 ): {
   data: ShallowRef<ModelGetData<TModel> | undefined>;
   loading: ShallowRef<boolean>;
@@ -59,7 +81,15 @@ export function useDocument<TModel extends AnyModel>(
       return;
     }
     const optionsVal = toValue(options);
-    const store = createDocumentStore(doc, optionsVal);
+    const { ssr, ...readOptions } = optionsVal ?? {};
+    const store = createDocumentStore(doc, readOptions);
+    if (isVueSsr(ssr)) {
+      const s = store.getServerSnapshot();
+      data.value = s.data;
+      loading.value = s.loading;
+      error.value = s.error;
+      return;
+    }
     const apply = () => {
       const s = store.getSnapshot();
       data.value = s.data;
@@ -81,7 +111,7 @@ export function useQuery<
   TRaw = Record<string, unknown>,
 >(
   querySource: MaybeRefOrGetter<TypedQuery<TModel, TOut, TModelData, TRaw> | null | undefined>,
-  options?: MaybeRefOrGetter<ReadOptions | undefined>,
+  options?: MaybeRefOrGetter<VueReadOptions | undefined>,
 ): {
   data: ShallowRef<readonly TOut[]>;
   meta: ShallowRef<QuerySnapshotMeta<TOut>>;
@@ -104,7 +134,16 @@ export function useQuery<
       return;
     }
     const optionsVal = toValue(options);
-    const store = createQueryStore(query, optionsVal);
+    const { ssr, ...readOptions } = optionsVal ?? {};
+    const store = createQueryStore(query, readOptions);
+    if (isVueSsr(ssr)) {
+      const s = store.getServerSnapshot();
+      data.value = s.data;
+      meta.value = s.meta;
+      loading.value = s.loading;
+      error.value = s.error;
+      return;
+    }
     const apply = () => {
       const s = store.getSnapshot();
       data.value = s.data;

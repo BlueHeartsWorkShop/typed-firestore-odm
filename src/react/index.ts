@@ -17,6 +17,28 @@ const IDLE_DOC_STATE = Object.freeze({ data: undefined, loading: false, error: u
 const IDLE_QUERY_STATE = Object.freeze({ data: EMPTY_ARRAY, meta: EMPTY_META, loading: false, error: undefined });
 const noopSubscribe = () => () => {};
 
+let nextObjectId = 1;
+const objectIdMap = new WeakMap<object, number>();
+
+function objectId(obj: object): number {
+    let id = objectIdMap.get(obj);
+    if (id === undefined) {
+        id = nextObjectId++;
+        objectIdMap.set(obj, id);
+    }
+    return id;
+}
+
+export function documentKey(doc: Document<any> | null | undefined): string {
+    if (!doc) return '';
+    return JSON.stringify([objectId(doc.adapter), objectId(doc.model), doc.defaultIncludeDeleted ? 1 : 0, doc.path]);
+}
+
+export function queryKey(query: TypedQuery<any, any, any, any> | null | undefined): string {
+    if (!query) return '';
+    return typeof query.toKey === 'function' ? query.toKey() : String(objectId(query));
+}
+
 export function optionsKey(options?: ReadOptions): string {
     if (!options) return '';
     return JSON.stringify({
@@ -34,11 +56,9 @@ export function useDocument<TModel extends AnyModel>(
     options?: ReadOptions
 ): DocumentStoreState<ModelGetData<TModel>> {
     type State = DocumentStoreState<ModelGetData<TModel>>;
+    const docKey = documentKey(doc);
     const key = optionsKey(options);
-    const store = useMemo(() => {
-        if (!doc) return null;
-        return createDocumentStore(doc, options);
-    }, [doc, key]);
+    const store = useMemo(() => (doc ? createDocumentStore(doc, options) : null), [docKey, key]);
 
     const idleStore: ReactiveStore<State> = useMemo(
         () => ({
@@ -63,11 +83,9 @@ export function useQuery<
     options?: ReadOptions
 ): QueryStoreState<TOut> {
     type State = QueryStoreState<TOut>;
+    const qKey = queryKey(query);
     const key = optionsKey(options);
-    const store = useMemo(() => {
-        if (!query) return null;
-        return createQueryStore(query, options);
-    }, [query, key]);
+    const store = useMemo(() => (query ? createQueryStore(query, options) : null), [qKey, key]);
 
     const idleStore: ReactiveStore<State> = useMemo(
         () => ({

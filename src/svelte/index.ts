@@ -14,7 +14,24 @@ export interface SvelteReadable<T> {
     subscribe(run: (value: T) => void): () => void;
 }
 
-export function toSvelteStore<TState>(store: ReactiveStore<TState>): SvelteReadable<TState> {
+export interface SvelteStoreOptions {
+    readonly ssr?: boolean | undefined;
+}
+
+export type SvelteReadOptions = ReadOptions & SvelteStoreOptions;
+
+export function toSvelteStore<TState>(
+    store: ReactiveStore<TState>,
+    options?: SvelteStoreOptions
+): SvelteReadable<TState> {
+    if (options?.ssr === true) {
+        return {
+            subscribe(run: (value: TState) => void): () => void {
+                run(store.getServerSnapshot());
+                return () => {};
+            },
+        };
+    }
     return {
         subscribe(run: (value: TState) => void): () => void {
             let emitted = false;
@@ -51,9 +68,10 @@ export function toSvelteStore<TState>(store: ReactiveStore<TState>): SvelteReada
 
 export function documentStore<TModel extends AnyModel>(
     doc: Document<TModel>,
-    options?: ReadOptions
+    options?: SvelteReadOptions
 ): SvelteReadable<DocumentStoreState<ModelGetData<TModel>>> {
-    return toSvelteStore(createDocumentStore(doc, options));
+    const { ssr, ...readOptions } = options ?? {};
+    return toSvelteStore(createDocumentStore(doc, readOptions), { ssr });
 }
 
 export function queryStore<
@@ -63,9 +81,10 @@ export function queryStore<
     TRaw = Record<string, unknown>,
 >(
     query: TypedQuery<TModel, TOut, TModelData, TRaw>,
-    options?: ReadOptions
+    options?: SvelteReadOptions
 ): SvelteReadable<QueryStoreState<TOut>> {
-    return toSvelteStore(createQueryStore(query, options));
+    const { ssr, ...readOptions } = options ?? {};
+    return toSvelteStore(createQueryStore(query, readOptions), { ssr });
 }
 
 export type { DocumentStoreState, QueryStoreState, ReactiveStore };

@@ -29,6 +29,7 @@ export default [
         'zod',
         'react',
         'vue',
+        'svelte',
       ],
     },
   }),

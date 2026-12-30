@@ -1369,12 +1369,12 @@ interface SchemaDiffReport {
 
 | Entrypoint / API | Description |
 | --- | --- |
-| `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore(store)`, `useDocument(doc, options?)`, `useQuery(query, options?)`, `optionsKey(options?)`. Built on `useSyncExternalStore`; StrictMode safe. |
-| `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore(storeSource)` returns `ShallowRef<T \| undefined>`; `useDocument(docSource, options?)` and `useQuery(querySource, options?)` return `shallowRef` state + `stop()`. |
-| `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore(store)`, `documentStore(doc, options?)`, `queryStore(query, options?)`. Zero runtime framework imports; synchronous initial emit. |
-| `diagnoseModelsConfig(config, options?)` (`./codegen`) | Runs 7 recursive model/subcollection diagnostic rules and returns `DoctorReport`. |
-| `diagnoseModelsYaml(yamlText, options?)` (`./codegen`) | Parses YAML and returns `DoctorReport`. |
-| `formatDoctorReport(report, { format?: 'text' \| 'json' })` (`./codegen`) | Formats a `DoctorReport` for terminal or JSON output (`typed-firestore-odm doctor`). |
+| `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore(store)`, `useDocument(doc, options?)`, `useQuery(query, options?)`, `documentKey(doc)`, `queryKey(query)`, `optionsKey(options?)`. Built on `useSyncExternalStore` with stable-key memoization; StrictMode safe. |
+| `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore(storeSource, options?)` returns `ReactiveStoreRef<T>` (`ShallowRef<T \| undefined>` + `stop()`); `useDocument(docSource, options?)` and `useQuery(querySource, options?)` return `shallowRef` state + `stop()`. Supports `{ ssr?: boolean }` (auto-detects Vue `isInSSRComponentSetup`) to use `getServerSnapshot()` without subscribing. |
+| `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore(store, options?)`, `documentStore(doc, options?)`, `queryStore(query, options?)`. Zero runtime framework imports; synchronous initial emit and `{ ssr?: boolean }` guard using `getServerSnapshot()`. |
+| `diagnoseModelsConfig(config, options?)` (`./codegen`) | Runs 8 recursive model/subcollection diagnostic rules (`missing-security-rules`, strict `missing-composite-index`, `missing-vector-index`, `invalid-vector-config`, `unknown-ref-target`, `transitions-without-optimistic-lock`, `invalid-transition-field`, `derive-unknown-source`) and returns `DoctorReport` (preserving `options.sourceFile`). |
+| `diagnoseModelsYaml(yamlText, options?)` (`./codegen`) | Parses YAML and returns `DoctorReport` (preserving `options.sourceFile`). |
+| `formatDoctorReport(report, { format?: 'text' \| 'json' })` (`./codegen`) | Formats a `DoctorReport` (including `sourceFile` when present) for terminal or JSON output (`typed-firestore-odm doctor`). |
 
 ## Related manuals {#related-manuals}
 

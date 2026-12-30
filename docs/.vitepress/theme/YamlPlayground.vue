@@ -14,7 +14,6 @@ import { generateRulesFromYaml } from '../../../src/codegen/rules';
 import { generateRulesTestsFromYaml } from '../../../src/codegen/rules-test';
 import { generateJsonSchemaFromYaml, generateOpenApiFromYaml } from '../../../src/codegen/json-schema';
 import { generateFixturesFromYaml } from '../../../src/codegen/fixtures';
-import { YamlModelError } from '../../../src/codegen/types';
 
 type Locale = 'en' | 'ko';
 type PresetId = 'blog' | 'ecommerce' | 'account' | 'minimal' | 'declarative';
@@ -409,7 +408,17 @@ interface CompilationResult {
   readonly error: string | null;
 }
 
-const compiled = computed<CompilationResult>(() => {
+interface BaseCompilationResult {
+  readonly outputs: Record<Exclude<CodeArtifactId, 'indexes'>, string>;
+  readonly error: string | null;
+}
+
+interface IndexesCompilationResult {
+  readonly indexes: string;
+  readonly error: string | null;
+}
+
+const baseCompiled = computed<BaseCompilationResult>(() => {
   const pkg = packageName.value.trim() || DEFAULT_PACKAGE;
   try {
     const models = generateFromYaml(yamlInput.value, {
@@ -423,27 +432,36 @@ const compiled = computed<CompilationResult>(() => {
     });
     const rules = generateRulesFromYaml(yamlInput.value);
     const rulesTest = generateRulesTestsFromYaml(yamlInput.value);
-    const indexes = generateIndexesFromYaml(yamlInput.value, { autoIndexes: autoIndexes.value });
     const jsonSchema = generateJsonSchemaFromYaml(yamlInput.value);
     const openapi = generateOpenApiFromYaml(yamlInput.value);
     const fixtures = generateFixturesFromYaml(yamlInput.value);
     return {
-      outputs: { models, dts, rules, rulesTest, indexes, jsonSchema, openapi, fixtures },
+      outputs: { models, dts, rules, rulesTest, jsonSchema, openapi, fixtures },
       error: null,
     };
   } catch (err) {
-    const message =
-      err instanceof YamlModelError
-        ? err.message
-        : err instanceof Error
-          ? err.message
-          : String(err);
     return {
-      outputs: { models: '', dts: '', rules: '', rulesTest: '', indexes: '', jsonSchema: '', openapi: '', fixtures: '' },
-      error: message,
+      outputs: { models: '', dts: '', rules: '', rulesTest: '', jsonSchema: '', openapi: '', fixtures: '' },
+      error: errorText(err),
     };
   }
 });
+
+const indexesCompiled = computed<IndexesCompilationResult>(() => {
+  try {
+    return {
+      indexes: generateIndexesFromYaml(yamlInput.value, { autoIndexes: autoIndexes.value }),
+      error: null,
+    };
+  } catch (err) {
+    return { indexes: '', error: errorText(err) };
+  }
+});
+
+const compiled = computed<CompilationResult>(() => ({
+  outputs: { ...baseCompiled.value.outputs, indexes: indexesCompiled.value.indexes },
+  error: baseCompiled.value.error ?? indexesCompiled.value.error,
+}));
 
 // ── Schema diff ────────────────────────────────────────────────────────────
 const diffResult = computed<{ report: SchemaDiffReport | null; error: string | null }>(() => {

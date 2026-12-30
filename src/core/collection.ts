@@ -164,6 +164,9 @@ export class Collection<in out TModel extends AnyModel> {
       false,
       this.adapter.subscribeCollection?.bind(this.adapter, this.path),
       this.adapter.findNearestCollection?.bind(this.adapter, this.path),
+      undefined,
+      this.path,
+      this.adapter,
     );
     return spec === undefined ? query : query.apply(spec);
   }

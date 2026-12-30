@@ -46,6 +46,9 @@ export class CollectionGroup<TModel extends AnyModel> {
       false,
       this.adapter.subscribeCollectionGroup?.bind(this.adapter, this.collectionId),
       this.adapter.findNearestCollectionGroup?.bind(this.adapter, this.collectionId),
+      undefined,
+      this.collectionId,
+      this.adapter,
     );
     return spec === undefined ? query : query.apply(spec);
   }

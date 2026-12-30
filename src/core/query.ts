@@ -35,6 +35,16 @@ type OrderConstraint = Extract<QueryConstraintSpec, { type: 'orderBy' }>;
 type CursorConstraint = Extract<QueryConstraintSpec, { values: readonly unknown[] }>;
 const inequalityOps: ReadonlySet<WhereFilterOp> = new Set(['<', '<=', '>', '>=', '!=', 'not-in']);
 
+const objectKeyMap = new WeakMap<object, number>();
+let nextObjectKeyId = 0;
+
+function getObjectKeyId(obj: object): number {
+  if (!objectKeyMap.has(obj)) {
+    objectKeyMap.set(obj, nextObjectKeyId++);
+  }
+  return objectKeyMap.get(obj)!;
+}
+
 export type SnapshotChangeType = 'added' | 'modified' | 'removed';
 
 export interface SnapshotChange<T> {
@@ -60,6 +70,9 @@ function snapshotRawKey(value: unknown, ancestors: object[] = []): string {
   if (value instanceof Date) return `date:${value.getTime()}`;
   if (isTimestampLike(value)) {
     return `timestamp:[${snapshotRawKey(value.seconds)},${snapshotRawKey(value.nanoseconds)}]`;
+  }
+  if (isVectorValueLike(value)) {
+    return `vector:${snapshotRawKey(value.toArray(), ancestors)}`;
   }
   if (value instanceof Uint8Array) return `bytes:[${value.join(',')}]`;
   if (value instanceof RegExp) return `regexp:[${JSON.stringify(value.source)},${value.flags}]`;
@@ -424,6 +437,8 @@ export class TypedQuery<
     private readonly subscribeSource?: QuerySubscribeSource,
     private readonly vectorSource?: VectorSearchSource | undefined,
     private readonly nearestSpec?: QueryNearestSpec<any> | undefined,
+    private readonly queryTarget?: string | undefined,
+    private readonly queryIdentity?: object | undefined,
   ) {}
 
   private clone(
@@ -443,6 +458,8 @@ export class TypedQuery<
       this.subscribeSource,
       this.vectorSource,
       nearestSpec,
+      this.queryTarget,
+      this.queryIdentity,
     );
   }
 
@@ -450,6 +467,20 @@ export class TypedQuery<
     constraint: QueryConstraintSpec,
   ): TypedQuery<TModel, TNext, TQuery, TNextRaw, TProjection> {
     return this.clone([...this.constraints, constraint]);
+  }
+
+  toKey(): string {
+    return JSON.stringify([
+      getObjectKeyId(this.queryIdentity ?? this.source),
+      getObjectKeyId(this.model),
+      this.queryTarget ?? '',
+      this.isCollectionGroup ? 1 : 0,
+      this.knownParentId ?? '',
+      this.softDeleteMode,
+      this.archiveMode ? 1 : 0,
+      snapshotRawKey(this.constraints),
+      this.nearestSpec === undefined ? '' : snapshotRawKey(this.nearestSpec),
+    ]);
   }
 
   // Firestore semantics: `where(deletedAtField, '==', null)` only matches docs where the field is explicitly `null`.

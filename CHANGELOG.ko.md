@@ -4,6 +4,26 @@
 
 이 프로젝트의 주요 변경 사항을 기록합니다. 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따르며, 버전은 [Semantic Versioning](https://semver.org/lang/ko/spec/v2.0.0.html)을 준수합니다.
 
+## [1.2.0] - 2026-12-31
+
+### 추가
+- **프레임워크 바인딩 안정 키 및 SSR 가드**:
+  - 코어 `TypedQuery.toKey()` 추가: 어댑터/소스·모델 식별자, 대상 경로, `collectionGroup` 여부, 부모 ID, soft-delete/archive 모드, 직렬화 제약, `nearest` 스펙을 `snapshotRawKey`로 결합한 결정적 키 생성.
+  - `./react`: `documentKey()` 및 `queryKey()` 공개. `useDocument`/`useQuery`가 참조 동일성 대신 논리적 키로 스토어를 메모이제이션해 인라인 `col.doc(id)`·`col.where(...)` 호출 시 불필요한 재구독 방지.
+  - `./vue`: `VueStoreOptions.ssr` 및 `isVueSsr()`(`getCurrentInstance()?.isInSSRComponentSetup` 기반, Node 테스트 비파괴) SSR 가드를 추가해 SSR 시 구독 없이 `getServerSnapshot()` 반환. `useReactiveStore`가 `.stop()` 핸들을 포함한 `ReactiveStoreRef` 반환.
+  - `./svelte`: 런타임 프레임워크 import 0개를 유지하며 `SvelteStoreOptions.ssr` / `SvelteReadOptions` 추가(`ssr: true`일 때 리스너 없이 `getServerSnapshot()` 방출).
+- **`doctor` 복합/벡터 인덱스 엄격 검증 (`./codegen`, CLI)**:
+  - `missing-composite-index`가 prefix 필드 종류(`equality` / `array`), `orderBy` 필드 순서 및 정렬 방향(`asc`/`desc`), 부등식 필드 배치까지 엄격히 검증하고 기대 인덱스 형식을 제안.
+  - `invalid-vector-config`(error) 규칙 추가: `scope.nearest`가 벡터 필드가 아니거나 Firestore 허용 범위(정수 `1..2048`)를 벗어난 벡터 차원을 감지.
+  - `missing-vector-index`가 `vectorConfig`를 생성하지 않는 일반 `asc`/`desc`/`array` 인덱스도 경고하도록 개선, `autoIndexes` 미활성 사전 필터 `nearest` 스코프 경고 추가.
+  - `DoctorOptions.sourceFile`을 `DoctorReport.sourceFile` 및 `formatDoctorReport`(텍스트/JSON)에 연결.
+
+### 개선
+- **패키징 및 Playground 폴리싱**:
+  - `tsdown.config.ts` `neverBundle`에 `'svelte'` 추가.
+  - `YamlPlayground.vue` 컴파일을 `baseCompiled`와 `indexesCompiled`로 분리해 `autoIndexes` 토글 시 `indexes` 탭만 재계산.
+  - `CHANGELOG.md` 및 `CHANGELOG.ko.md` 하단 compare 링크를 `v1.2.0`까지 최신화.
+
 ## [1.1.0] - 2026-12-31
 
 ### 추가
@@ -221,7 +241,11 @@
 - Zod 헬퍼(`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.9.0...v1.0.0
+[0.9.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.5.0...v0.6.0

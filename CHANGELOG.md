@@ -4,6 +4,26 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-31
+
+### Added
+- **Stable Query/Document Keys & SSR Guards for Framework Bindings**:
+  - Core `TypedQuery.toKey()` produces a deterministic key combining adapter/source identity, model identity, target path, collection-group flag, parent ID, soft-delete/archive modes, serialized constraints, and `nearest` spec via `snapshotRawKey`.
+  - `./react`: exported `documentKey()` and `queryKey()`; `useDocument` and `useQuery` now memoize stores by logical key so inline `col.doc(id)` / `col.where(...)` calls avoid redundant store recreation and resubscription.
+  - `./vue`: added explicit/automatic SSR guard (`VueStoreOptions.ssr`, `isVueSsr()` checking `getCurrentInstance()?.isInSSRComponentSetup` without breaking Node tests) returning `getServerSnapshot()` without subscribing; `useReactiveStore` now returns a `ReactiveStoreRef` exposing `.stop()`.
+  - `./svelte`: added `SvelteStoreOptions.ssr` / `SvelteReadOptions` returning `getServerSnapshot()` without attaching listeners when `ssr: true` while keeping zero runtime framework imports.
+- **Strict `doctor` Index & Vector Validation (`./codegen`, CLI)**:
+  - `missing-composite-index` now strictly validates prefix field kinds (`equality` / `array`), exact `orderBy` field order and sort direction (`asc`/`desc`), and inequality placement, with actionable expected-index suggestions.
+  - Added `invalid-vector-config` (error) for `scope.nearest` targeting a non-vector field or any vector field with an invalid Firestore dimension (outside integer `1..2048`).
+  - `missing-vector-index` now also flags plain `asc`/`desc`/`array` index entries that do not emit `vectorConfig`, and pre-filtered `nearest` scopes without `autoIndexes` warn about missing composite `vectorConfig` indexes.
+  - Wired `DoctorOptions.sourceFile` through `DoctorReport.sourceFile` and `formatDoctorReport` (both text and JSON outputs).
+
+### Improved
+- **Packaging & Playground Polishing**:
+  - Added `'svelte'` to `neverBundle` in `tsdown.config.ts`.
+  - Split `YamlPlayground.vue` compilation into `baseCompiled` and `indexesCompiled` so toggling `autoIndexes` only recomputes the `indexes` tab.
+  - Updated `CHANGELOG.md` and `CHANGELOG.ko.md` compare links through `v1.2.0`.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
@@ -212,7 +232,11 @@ Initial clean-room release.
 - Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.9.0...v1.0.0
+[0.9.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.5.0...v0.6.0

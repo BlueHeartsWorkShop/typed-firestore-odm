@@ -13,7 +13,7 @@ import { generateJsonSchemaFromYaml, generateOpenApiFromYaml } from '../../src/c
 import { generateRulesFromYaml } from '../../src/codegen/rules';
 import { generateRulesTestsFromYaml } from '../../src/codegen/rules-test';
 import { documentStore, queryStore, toSvelteStore } from '../../src/svelte';
-import { useDocument as useVueDocument, useQuery as useVueQuery, useReactiveStore as useVueReactiveStore } from '../../src/vue';
+import { isVueSsr, useDocument as useVueDocument, useQuery as useVueQuery, useReactiveStore as useVueReactiveStore } from '../../src/vue';
 
 const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
@@ -230,6 +230,190 @@ describe('React hook bindings (./react)', () => {
     } finally {
       slot.set(prev);
     }
+  });
+
+  it('produces deterministic documentKey/queryKey and reuses memoized stores for inline instances', async () => {
+    const reactModule = await import('../../src/react');
+    const adapterA = createMemoryAdapter();
+    const adapterB = createMemoryAdapter();
+    const colA = Task.collection(adapterA);
+    const colB = Task.collection(adapterB);
+
+    expect(reactModule.documentKey(null)).toBe('');
+    expect(reactModule.documentKey(undefined)).toBe('');
+    expect(reactModule.documentKey(colA.doc('r1'))).toBe(reactModule.documentKey(colA.doc('r1')));
+    expect(reactModule.documentKey(colA.doc('r1'))).not.toBe(reactModule.documentKey(colA.doc('r2')));
+    expect(reactModule.documentKey(colA.doc('r1'))).not.toBe(reactModule.documentKey(colB.doc('r1')));
+
+    expect(reactModule.queryKey(null)).toBe('');
+    expect(reactModule.queryKey(undefined)).toBe('');
+    expect(reactModule.queryKey(colA.where('done', '==', false)))
+      .toBe(reactModule.queryKey(colA.where('done', '==', false)));
+    expect(reactModule.queryKey(colA.where('done', '==', false)))
+      .not.toBe(reactModule.queryKey(colA.where('done', '==', true)));
+    expect(reactModule.queryKey(colA.where('done', '==', false)))
+      .not.toBe(reactModule.queryKey(colA.where('done', '==', false).orderBy('title', 'desc')));
+    expect(reactModule.queryKey(colA.where('done', '==', false)))
+      .not.toBe(reactModule.queryKey(colB.where('done', '==', false)));
+    expect(reactModule.queryKey(colA.where('done', '==', false)))
+      .not.toBe(reactModule.queryKey(colA.where('done', '==', false).includeDeleted()));
+    expect(reactModule.queryKey(colA.where('done', '==', false).includeDeleted()))
+      .not.toBe(reactModule.queryKey(colA.where('done', '==', false).onlyDeleted()));
+
+    // Non-enumerable VectorValueLike instances in nearestSpec must not collide
+    const makeVec = (values: number[]) => ({
+      toArray: () => [...values],
+    });
+    expect(
+      reactModule.queryKey(colA.query({ nearest: { field: 'done', queryVector: makeVec([1, 0]), limit: 2, distanceMeasure: 'COSINE' } })),
+    ).not.toBe(
+      reactModule.queryKey(colA.query({ nearest: { field: 'done', queryVector: makeVec([0, 1]), limit: 2, distanceMeasure: 'COSINE' } })),
+    );
+
+    // Minimal stateful useMemo dispatcher to verify store reuse across renders
+    const internals = (await import('react')).default as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H: unknown };
+      __SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?: { ReactCurrentDispatcher: { current: unknown } };
+    };
+    const slot = internals.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+      ? {
+          get: () => internals.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE!.H,
+          set: (v: unknown) => { internals.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE!.H = v; },
+        }
+      : {
+          get: () => internals.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED!.ReactCurrentDispatcher.current,
+          set: (v: unknown) => { internals.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED!.ReactCurrentDispatcher.current = v; },
+        };
+
+    const memos: Array<{ deps: unknown[]; value: unknown }> = [];
+    let memoIdx = 0;
+    const seenSubscribes: unknown[] = [];
+    const prev = slot.get();
+    slot.set({
+      useMemo: (fn: () => unknown, deps: unknown[]) => {
+        const idx = memoIdx++;
+        const existing = memos[idx];
+        if (existing && existing.deps.length === deps.length && existing.deps.every((d, i) => Object.is(d, deps[i]))) {
+          return existing.value;
+        }
+        const value = fn();
+        memos[idx] = { deps, value };
+        return value;
+      },
+      useSyncExternalStore: (sub: unknown, getSnap: () => unknown) => {
+        seenSubscribes.push(sub);
+        return getSnap();
+      },
+    });
+    try {
+      // Render 1
+      memoIdx = 0;
+      reactModule.useDocument(colA.doc('r1'));
+      reactModule.useQuery(colA.where('done', '==', false));
+
+      // Render 2 with fresh inline doc/query objects (same logical key)
+      memoIdx = 0;
+      reactModule.useDocument(colA.doc('r1'));
+      reactModule.useQuery(colA.where('done', '==', false));
+
+      expect(seenSubscribes[0]).toBe(seenSubscribes[2]);
+      expect(seenSubscribes[1]).toBe(seenSubscribes[3]);
+
+      // Render 3 with changed path/filter -> must create new stores
+      memoIdx = 0;
+      reactModule.useDocument(colA.doc('r2'));
+      reactModule.useQuery(colA.where('done', '==', true));
+
+      expect(seenSubscribes[0]).not.toBe(seenSubscribes[4]);
+      expect(seenSubscribes[1]).not.toBe(seenSubscribes[5]);
+    } finally {
+      slot.set(prev);
+    }
+  });
+});
+
+describe('SSR guards and Vue stop() handle', () => {
+  it('supports useReactiveStore.stop() and SSR mode in Vue without subscribing', async () => {
+    let val = 'v1';
+    const listeners = new Set<() => void>();
+    const subscribeSpy = vi.fn((fn: () => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    });
+    const store: ReactiveStore<string> = {
+      subscribe: subscribeSpy,
+      getSnapshot: () => val,
+      getServerSnapshot: () => 'server-initial',
+      dispose: () => listeners.clear(),
+    };
+
+    const state = useVueReactiveStore(store);
+    expect(state.value).toBe('v1');
+    expect(listeners.size).toBe(1);
+    state.stop();
+    expect(listeners.size).toBe(0);
+    val = 'v2';
+    for (const fn of listeners) fn();
+    expect(state.value).toBe('v1');
+
+    subscribeSpy.mockClear();
+    const ssrState = useVueReactiveStore(store, { ssr: true });
+    expect(ssrState.value).toBe('server-initial');
+    expect(subscribeSpy).not.toHaveBeenCalled();
+    ssrState.stop();
+
+    const adapter = createMemoryAdapter();
+    const docSubSpy = vi.spyOn(adapter, 'subscribeDocument');
+    const colSubSpy = vi.spyOn(adapter, 'subscribeCollection');
+    const col = Task.collection(adapter);
+    const doc = await col.create({ title: 'SSR Task', done: false }, 's1');
+
+    const ssrDoc = useVueDocument(doc, { ssr: true });
+    expect(ssrDoc.loading.value).toBe(true);
+    expect(ssrDoc.data.value).toBeUndefined();
+    expect(docSubSpy).not.toHaveBeenCalled();
+    ssrDoc.stop();
+
+    const ssrQuery = useVueQuery(col.where('done', '==', false), { ssr: true });
+    expect(ssrQuery.loading.value).toBe(true);
+    expect(ssrQuery.data.value).toEqual([]);
+    expect(colSubSpy).not.toHaveBeenCalled();
+    ssrQuery.stop();
+
+    expect(isVueSsr(true)).toBe(true);
+    expect(isVueSsr(false)).toBe(false);
+    expect(isVueSsr(undefined)).toBe(false);
+  });
+
+  it('supports SSR mode in Svelte stores without subscribing', async () => {
+    const subscribeSpy = vi.fn(() => () => {});
+    const store: ReactiveStore<string> = {
+      subscribe: subscribeSpy,
+      getSnapshot: () => 'client',
+      getServerSnapshot: () => 'server',
+      dispose: () => {},
+    };
+    const seen: string[] = [];
+    const unsub = toSvelteStore(store, { ssr: true }).subscribe(v => seen.push(v));
+    expect(seen).toEqual(['server']);
+    expect(subscribeSpy).not.toHaveBeenCalled();
+    unsub();
+
+    const adapter = createMemoryAdapter();
+    const docSubSpy = vi.spyOn(adapter, 'subscribeDocument');
+    const colSubSpy = vi.spyOn(adapter, 'subscribeCollection');
+    const col = Task.collection(adapter);
+    const doc = await col.create({ title: 'Svelte SSR', done: false }, 'sv1');
+
+    const docSeen: boolean[] = [];
+    documentStore(doc, { ssr: true }).subscribe(s => docSeen.push(s.loading))();
+    expect(docSeen).toEqual([true]);
+    expect(docSubSpy).not.toHaveBeenCalled();
+
+    const qSeen: boolean[] = [];
+    queryStore(col.where('done', '==', false), { ssr: true }).subscribe(s => qSeen.push(s.loading))();
+    expect(qSeen).toEqual([true]);
+    expect(colSubSpy).not.toHaveBeenCalled();
   });
 });
 
