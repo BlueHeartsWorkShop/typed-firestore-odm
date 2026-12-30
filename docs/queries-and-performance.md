@@ -2,444 +2,283 @@
 
 # Queries and Performance
 
-A production guide to Firestore read/write cost control, index compliance, cursor pagination, bulk ingestion, and converter hotpath tuning in `typed-firestore-odm`.
+Choose Firestore reads by the shape of the result you need, then budget separately for SDK calls, documents and index entries read, payload size, and converter work. This manual covers v0.5.0 and uses Firestore Standard edition for billing and index examples.
 
-Related: [API reference](./api.md) · [Adapters](./adapters.md) · [Converters](./converters.md) · [Schemas and migrations](./schemas-and-migrations.md) · [Transactions and errors](./transactions-and-errors.md) · [Testing](./testing.md)
-
----
+[API reference](./api.md) · [Adapters](./adapters.md) · [Converters](./converters.md) · [Schemas and migrations](./schemas-and-migrations.md) · [Transactions and errors](./transactions-and-errors.md)
 
 ## 1. Firestore Billing & RPC Cost Matrix
 
-Every ODM method maps deterministically to underlying Admin SDK, Web modular SDK, or Memory adapter calls. Use this matrix during design review to estimate **RPC count**, **network payload**, and **Firestore billed reads/writes** before shipping a query.
+The table counts SDK operations initiated by the adapter. On the wire, SDK caching and retries can change the number of requests. Use Firestore's billing rules for document reads, index-entry reads, and any dependent Security Rules reads.
 
-| ODM Operation | Admin SDK Call & RPCs | Web SDK Call & RPCs | Firestore Billed Operations | Network Payload |
-| --- | --- | --- | --- | --- |
-| `doc.get()` / `doc.getRaw()` / `doc.exists()` | `doc.get()` — **1 RPC** | `getDoc()` — **1 RPC** | 1 read if document exists; **0 reads** if missing *(note: Security Rules `get()`/`exists()` calls can bill extra reads on Web)* | Full document bytes (or empty if missing) |
-| `collection.getMany(N)` | `db.getAll(...refs)` — **1 RPC** for all `N` IDs | Deduplicated per collection, chunked by 30 via `where(documentId(), 'in', chunk)` — **`ceil(U / 30)` parallel RPCs** (`U` = unique IDs) | **Admin:** 1 read per existing document returned. **Web:** 1 read per matched document, **minimum 1 read per query RPC** (even if 0 docs match) | Full bytes of matched documents only |
-| `collection.getMany([])` | No SDK call — **0 RPCs** | No SDK call — **0 RPCs** | **0 reads** | 0 bytes |
-| `query.get()` / `collection.getAll()` | `query.get()` — **1 RPC** | `getDocs(query)` — **1 RPC** | 1 read per matched document, **minimum 1 read** if 0 docs match | Full bytes of all matched documents |
-| `query.first()` | Applies `limit(1)` to forward queries — **1 RPC** | Same — **1 RPC** | 1 read if matched, **minimum 1 read** if 0 docs match | Up to 1 document for forward queries |
-| `count()` / `sum(f)` / `average(f)` / `aggregate(spec)` | `query.aggregate(spec).get()` — **1 RPC** | `getAggregateFromServer(query, spec)` — **1 RPC** | **1 document read per 1,000 index entries matched** (rounded up, **minimum 1 read** per query even if 0 match) | **Zero document payload** (scalar numeric result only) |
-| `query.select(...fields).get()` | Native `query.select(...fields)` — **1 RPC** | `getDocs(query)` + client-side `projectFields()` — **1 RPC** | **Unchanged:** 1 read per matched document (min 1) | **Admin:** reduced to projected fields. **Web:** **full document payload** (no wire savings) |
-| `query.paginate({ pageSize })` | `query.limit(pageSize + 1).get()` — **1 RPC** per page | Same — **1 RPC** per page | Up to `pageSize + 1` reads (min 1). The lookahead `+1` doc is read and billed whenever `hasMore` is `true` | Up to `pageSize + 1` documents |
-| `query.stream({ pageSize })` | Loops `paginate()` with default `pageSize = 100` — **`ceil(total / pageSize)` RPCs** *(lookahead detects exact boundary on the last full page)* | Same | `total` reads + up to 1 lookahead read per non-final page (min 1 on empty collection) | Bounded to **`pageSize + 1` documents** in memory at a time |
-| `collection.bulkCreate(N, { chunkSize, concurrency })` | `db.batch()` with `batch.create()` — **`ceil(N / chunkSize)` commits** | **`runTransaction()`** per chunk (because Web SDK lacks native `create`) — **`ceil(N / chunkSize)` transactions** | **Admin:** `N` writes. **Web:** `N` writes **+ `N` precondition existence reads** | `N` document payloads sent in chunks of `chunkSize` |
-| `collection.bulkUpdate(N, { chunkSize, concurrency })` | `db.batch()` with `batch.update()` — **`ceil(N / chunkSize)` commits** | `writeBatch()` with `batch.update()` — **`ceil(N / chunkSize)` commits** | `N` writes (0 extra reads) | `N` partial update payloads |
-| `collection.bulkDelete(N, { chunkSize, concurrency })` | `db.batch()` with `batch.delete()` — **`ceil(N / chunkSize)` commits** | `writeBatch()` with `batch.delete()` — **`ceil(N / chunkSize)` commits** | `N` deletes (billed as writes) | Document paths only |
+| Operation | Admin SDK | Web SDK | Cost and payload |
+| --- | --- | --- | --- |
+| `doc.get()`, `doc.getRaw()`, `doc.exists()` | `doc.get()` | `getDoc()` | Point lookup. A returned snapshot can contain the full document even when the caller only checks existence. |
+| `collection.getMany(ids)` | Sequential `db.getAll(...refs)` calls, up to 500 references per call. | Default `'getDoc'` makes one `getDoc()` per unique path, up to 20 concurrently. Opt-in `'inQuery'` queries groups of up to 30 IDs per collection, up to 20 queries concurrently. | Full snapshots for existing documents. Under `'inQuery'`, each backend query has its own minimum read charge. |
+| `query.get()`, `collection.getAll()` | `query.get()` | `getDocs()` | Matching documents, any applicable index-entry reads, and a minimum charge for a backend query. |
+| `query.first()` | Uses `limit(1)` on the forward path. An effective `limitToLast()` keeps its existing window. | Same ODM behavior. | An effective `limit(0)` returns empty without requesting snapshots from the backend. |
+| `count()`, `sum(field)`, `average(field)`, `aggregate(spec)` | `query.aggregate(spec).get()` | `getAggregateFromServer()` | Numeric results without document payloads. When index-entry reads are billed, one read covers up to 1,000 entries. Aggregations that scan zero entries have a one-read minimum. |
+| `query.select(...fields).get()` | Server-side projection. | Full snapshots followed by client-side projection. | Admin can shrink response bytes. Projection alone does not reduce the count of matched documents. |
+| `query.paginate({ pageSize })` | One query per page with `limit(pageSize + 1)`. | Same ODM behavior. | The lookahead document is fetched and may be fetched again on the next page. |
+| `query.stream(options)` | Repeated pagination. | Same ODM behavior. | Query cost per fetched page, including lookahead. Limits on yielded items can leave fetched items unused. |
 
-> [!TIP]
-> **Cost check before using `getMany(ids)` on Web vs Admin:**
-> - **Admin (`getAll`)**: Fetching 100 IDs sends **1 RPC** and handles duplicates natively without inflating query count.
-> - **Web (`in` chunks)**: `createWebAdapter` deduplicates IDs per collection path inside a `Map<string, Set<string>>` (`src/adapters/web.ts`) before slicing into groups of 30, then runs all chunks concurrently via `Promise.all`. Passing 100 unique IDs sends **4 parallel RPCs** (`ceil(100 / 30)`). Input ordering, duplicates, and `undefined` placeholders for missing documents are reconstructed on return.
+::: tip Known IDs on Web
+With 100 unique IDs from one collection, `'getDoc'` schedules 100 point reads and `'inQuery'` schedules four queries. Both rebuild the result in input order, with duplicates repeated and missing documents represented by `undefined` at the `getMany()` boundary. By default `getMany()` also returns `undefined` for soft-deleted documents. An empty ID array makes no adapter call. Check that Security Rules permit the query shape before opting into `'inQuery'`.
+:::
+
+[Firestore billing](https://firebase.google.com/docs/firestore/pricing) · [Firestore Security Rules and queries](https://firebase.google.com/docs/firestore/security/rules-query)
 
 ### When to Choose Each Read Operation
 
-```mermaid
-flowchart TD
-  Start["Need data from Firestore"] --> Q1{"Need only totals, counts, or averages?"}
-  Q1 -->|Yes| Agg["Use count() / sum() / average() / aggregate()\n(1 read per 1,000 index entries, 0 doc payload)"]
-  Q1 -->|No| Q2{"Know exact document IDs?"}
-  Q2 -->|Yes| GM["Use collection.getMany(ids)\n(Admin: 1 RPC, Web: ceil(U/30) parallel RPCs)"]
-  Q2 -->|No| Q3{"Result set can exceed memory or single screen?"}
-  Q3 -->|UI page| Pag["Use query.paginate({ pageSize, cursor })\n(limit(pageSize + 1), zero extra RPCs)"]
-  Q3 -->|Batch export / backfill| Str["Use query.stream({ pageSize: 200, validate: false })\n(memory bounded to 1 page)"]
-  Q3 -->|Small bounded query| Q4{"Admin SDK & only need subset of fields?"}
-  Q4 -->|Yes| Sel["Use query.select(...fields).get()\n(native wire reduction, auto validate: false)"]
-  Q4 -->|No| Get["Use query.limit(N).get() or query.first()"]
-```
+Read a single known document with `doc(id).get()`, fetch known IDs with `getMany(ids)`, or use an aggregation when only summary values are needed. Use `paginate()` for an API or UI page and `stream()` for a scan whose consumer can process data incrementally.
+
+<ManualDiagram variant="read-decision" locale="en" />
 
 ### Aggregation Mechanics & Edge Cases
 
-Both `createAdminAdapter` and `createWebAdapter` strip any `select` constraints before invoking server-side aggregation (`src/adapters/admin.ts`, `src/adapters/web.ts`), so calling `col.select('name').count()` still succeeds.
-
-- **Empty result sets:**
-  - `count()` returns `0`
-  - `sum(field)` returns `0`
-  - `average(field)` returns `null`
-- **Combined aggregations in 1 RPC:** Always prefer a single `aggregate({ ... })` call over calling `count()`, `sum()`, and `average()` separately. Three separate calls bill three separate minimum-1-read index scans and add two extra network round-trips.
-- **Nested fields:** Dot-notation paths work in `sum` and `average` (e.g., `avgWeight: { type: 'average', field: 'meta.weight' }`).
-- **Missing or non-numeric fields:** Firestore ignores documents where the field is missing or non-numeric when computing `sum`/`average`. In `MemoryAdapter`, only finite numbers (`typeof value === 'number' && Number.isFinite(value)`) are accumulated (`src/adapters/memory.ts`).
+Admin and Web remove `select` before executing an aggregation. An empty result yields `0` for count and sum and `null` for average. A combined aggregation shares one SDK query, but Firestore can restrict a combined aggregation over different fields to documents containing all those fields. Memory computes each result from the matched in-memory snapshots and treats JavaScript values with `typeof value === 'number'` as numeric. Verify sparse-field aggregates against the target service. [Firestore aggregation queries](https://firebase.google.com/docs/firestore/query-data/aggregation-queries)
 
 ```ts
-// 1 RPC instead of 3 RPCs
-const stats = await orders
-  .where('status', '==', 'paid')
-  .aggregate({
-    totalOrders: { type: 'count' },
-    grossRevenue: { type: 'sum', field: 'amount' },
-    avgOrderValue: { type: 'average', field: 'amount' },
-  });
-// stats: { totalOrders: number; grossRevenue: number; avgOrderValue: number | null }
+import { defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';
+import { z } from 'zod';
+
+const Order = defineModel({
+  name: 'orders',
+  schema: z.object({ status: z.enum(['open', 'paid']), amount: z.number() }),
+});
+const orders = Order.collection(createMemoryAdapter());
+
+const paid = orders.where('status', '==', 'paid');
+const totals = await paid.aggregate({
+  orderCount: { type: 'count' },
+  gross: { type: 'sum', field: 'amount' },
+  mean: { type: 'average', field: 'amount' },
+});
 ```
 
 ### `select(...fields)` Behavior & Pitfalls
 
-1. **Admin vs Web wire cost:**
-   - **Admin SDK** emits native `query.select(...fields)` — Firestore strips unrequested fields on the server before transmitting bytes.
-   - **Web SDK** lacks server-side field projection; `createWebAdapter` executes `getDocs()` for full documents and runs `projectFields(raw, selectFields)` client-side (`src/adapters/shared.ts`).
-2. **Automatic validation bypass:** Inside `TypedQuery.resolveReadOptions()` (`src/core/query.ts`), whenever a query contains any `select` constraint and `options?.validate` is `undefined`, the ODM automatically sets `{ validate: false }` so partial documents do not throw `SchemaValidationError`. Passing `{ validate: true }` explicitly re-enables full schema validation (and throws if required fields were omitted).
-3. **Never omit `orderBy` fields from `select()` when paginating:** `paginate()` extracts cursor values from `lastSnapshot.data()`. If you run `.orderBy('price', 'desc').select('name').paginate({ pageSize: 20 })`, `getFieldByPath(data, 'price')` returns `undefined` and breaks the next page's cursor. Always include every `orderBy` field in `select(...)`.
-4. **Path conflict handling:** `projectFields()` skips `undefined` values, ignores empty path segments, and silently drops a nested projection if an earlier selected path already populated that key with a non-plain-object value (e.g., selecting both `'meta'` as a primitive and `'meta.tag'`).
+- Use `select(...fields)` to constrain the returned shape. Admin projects on the server; Web and Memory project locally.
+- A projected converted read defaults to `validate: false`. Passing `{ validate: true }` applies the document schema and can throw `SchemaValidationError` when required fields are missing. Migrations and read callbacks still run under either setting.
+- Include every effective order field in a paginated projection, including implicitly ordered inequality fields. Selecting a parent map covers its child paths. The document key is handled separately.
 
 ### Static scopes and soft-delete queries
 
-YAML `scopes` reuse static `QuerySpec` constraints. The generator creates callbacks that call `q.apply(spec)`. Call a named scope on a collection or collection group to start a query and chain builders on its result. For model callbacks and YAML examples, see [YAML Codegen](./yaml-codegen.md#static-scopes).
+With soft deletion enabled, ordinary collection queries add `where(marker, '==', null)` unless the caller already filters on the marker or includes deleted documents. The marker defaults to `deletedAt`. `includeDeleted()` suppresses the implicit filter. `onlyDeleted()` supplies a non-null filter unless an existing filter implies deletion; a conflicting null-only filter throws `QueryConstraintError`. The built-in `active()` and `trashed()` scopes are zero-argument helpers for active and deleted records. A missing marker fails the implicit active query.
 
-When soft deletion is enabled, `active()` applies `where(marker, '==', null)` and `trashed()` applies `where(marker, '!=', null)`. The marker defaults to `deletedAt`. The built-in scopes take zero arguments.
+YAML static scopes generate callbacks that apply reusable `QuerySpec` constraints. Chain further query builders on the returned query. [YAML codegen](./yaml-codegen.md)
 
 ```ts
+const User = defineModel({
+  name: 'users',
+  schema: z.object({ displayName: z.string() }),
+  softDelete: true,
+});
+const users = User.collection(createMemoryAdapter());
+
 await users.scopes.active().get();
 await users.scopes.trashed().limit(20).get();
 ```
 
----
-
 ## 2. Firestore Composite Index & `CollectionGroup` Index Rules
 
-`typed-firestore-odm` does **not** bypass Firestore's server-side index requirements, and **`createMemoryAdapter()` does NOT validate indexes**. A query that passes every unit test can fail in production or against the Emulator with `FAILED_PRECONDITION` (`code: 9` on Admin / `'failed-precondition'` on Web) until the index is deployed.
+Firestore enforces deployed indexes. Memory evaluates queries without consulting Firestore index configuration. Use the effective filters and ordering, including the soft-delete marker and pagination order, when reviewing a missing-index error. Admin and Web map SDK failed-precondition errors to `OdmError` with code `'invalid-argument'`. Inspect the message and underlying cause for the Firestore index diagnostic.
 
 ### When Single-Field Indexes Suffice vs When Composite Indexes Are Required
 
-Firestore automatically maintains ascending and descending single-field indexes for every non-exempt field in a **collection** scope (not collection group scope).
+| Query shape | Standard edition index planning |
+| --- | --- |
+| Equality or range on one field | The default collection-scope single-field index generally covers it unless exempted. |
+| Multiple equality filters | Firestore can merge indexes for eligible query shapes. |
+| Equality plus inequality on another field, or several ordered fields | Plan a composite index. Use the backend index diagnostic to confirm field order, direction and scope. |
+| Array membership with additional constraints | A composite index can avoid index merging. Use array indexing for the membership field. |
 
-| Query Pattern | Index Required | Notes |
-| --- | --- | --- |
-| Single `where('a', '==', v)` | Automatic single-field | Works out of the box on a `Collection` |
-| Single range `where('a', '>', v)` (with optional `orderBy('a')`) | Automatic single-field | Direction (asc/desc) is automatically indexed |
-| Multiple equality filters `where('a', '==', 1).where('b', '==', 2)` | Usually automatic (index merging) | Firestore merges single-field indexes for pure equality queries; composite index recommended if selectivity/latency degrades |
-| Equality + range/inequality on **different** fields: `where('status', '==', 'open').where('createdAt', '>=', t)` | **Composite index required** | Equality field(s) first, then range/order field(s) |
-| Equality + `orderBy` on **different** fields: `where('category', '==', 'books').orderBy('price', 'desc')` | **Composite index required** | Exact field order and sort direction must match |
-| Multiple `orderBy` fields: `orderBy('priority', 'desc').orderBy('createdAt', 'asc')` | **Composite index required** | Adding `orderBy('__name__', 'desc')` as tie-breaker requires matching `__name__` entry in composite index (or exact direction alignment) |
-| `array-contains` / `array-contains-any` + another equality or `orderBy` | **Composite index required** | Configure field as `arrayConfig: "CONTAINS"` |
-| `aggregate()` with `where`/`orderBy` spanning multiple fields | **Composite index required** | Aggregations use the exact same index rules as regular queries (plus the aggregated field when applicable) |
+[Firestore index overview](https://firebase.google.com/docs/firestore/query-data/index-overview)
 
 ### Operator Limits & Constraints
 
-| Operator | Limit / Constraint | Source / Operational Impact |
-| --- | --- | --- |
-| `in` | Max **30** elements per query (or up to 30 disjunctions across `in` / `array-contains-any` / `not-in` combined in modern Firestore) | `WebAdapter.getMany()` automatically chunks IDs at **30** per `where(documentId(), 'in', chunk)` query |
-| `array-contains-any` | Max **30** elements; cannot be combined with another `array-contains-any` or `array-contains` | Validate/cap filter arrays before constructing the query |
-| `not-in` | Max **10** elements; cannot contain `null`; excludes documents missing the field | `MemoryAdapter` explicitly rejects `value.includes(null)` and requires `actual !== null` |
-| `!=` | Treated as an inequality filter; excludes documents missing the field and `null` when comparing against `null` | Documents without the queried field never appear in results |
-| Multiple inequality fields | Legacy Firestore allowed inequalities on only 1 field; current Firestore supports multi-field inequalities (with matching composite indexes), but avoid combining broad inequalities to prevent excessive index entry scans | Prefer equality filters first to narrow scan width |
-| Missing `orderBy` field | Documents lacking any field referenced in `orderBy()` are **silently omitted** from query results | Ensure optional fields have explicit defaults if documents must remain sortable |
+| Constraint | v0.5.0 behavior or server requirement |
+| --- | --- |
+| `in`, `array-contains-any` | The adapter validates a nonempty array of at most 30 values. Firestore's separate limit is 30 disjunctions after expansion. |
+| `not-in` | The adapter validates a nonempty array of at most 10 values. Firestore applies its own restrictions on combinations such as `not-in` with `!=`. |
+| Array membership filters | Shared adapter validation allows at most one `array-contains` or `array-contains-any` filter in a query. |
+| Missing order field | Documents missing an ordered field are excluded from Firestore results. |
 
-> [!WARNING]
-> **Watch out for `!=`, `not-in`, and `orderBy` on optional fields:** Firestore indexes only fields that exist on the document (including explicit `null`). A missing field is absent from the index and will **never** match `!=`, `not-in`, or any query with `orderBy(optionalField)`.
+Shared validation rejects invalid filter values such as `undefined` with `QueryConstraintError`. [Firestore query limitations](https://firebase.google.com/docs/firestore/query-data/queries#query_limitations)
 
 ### `CollectionGroup` Index Scope Exemptions
 
-Firestore's automatic single-field indexes apply only to `COLLECTION` scope — **not** `COLLECTION_GROUP` scope. Any `CollectionGroup` query with `where(...)`, `orderBy(...)`, or `aggregate()` on a field **requires** an explicit `COLLECTION_GROUP` index override (for single-field queries) or composite index with `"queryScope": "COLLECTION_GROUP"`.
-
-> [!NOTE]
-> Even `CollectionGroup.orderBy('__name__')` (the default used by `CollectionGroup.paginate()` / `stream()`) works on document paths, and `CollectionGroup.count()` with no filters works without custom field overrides. As soon as you filter or sort on a custom field across a collection group (e.g., `comments.where('votes', '>=', 5).orderBy('votes', 'desc')`), deploy `firestore.indexes.json`!
+Single-field indexes created for collection scope do not cover filtered or ordered queries across a collection group. Use a group-scope single-field index for a simple query on a custom field, or a group-scope composite for a compound query that requires one. The configuration below pairs `status == 'visible'` with descending `votes` for the `comments` collection group.
 
 ```json
 {
   "indexes": [
     {
-      "collectionGroup": "orders",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "createdAt", "order": "DESCENDING" },
-        { "fieldPath": "__name__", "order": "DESCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "comments",
       "queryScope": "COLLECTION_GROUP",
       "fields": [
         { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "votes", "order": "DESCENDING" },
-        { "fieldPath": "__name__", "order": "DESCENDING" }
+        { "fieldPath": "votes", "order": "DESCENDING" }
       ]
     }
   ],
-  "fieldOverrides": [
-    {
-      "collectionGroup": "comments",
-      "fieldPath": "votes",
-      "indexes": [
-        { "order": "ASCENDING", "queryScope": "COLLECTION" },
-        { "order": "DESCENDING", "queryScope": "COLLECTION" },
-        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" },
-        { "order": "DESCENDING", "queryScope": "COLLECTION_GROUP" }
-      ]
-    },
-    {
-      "collectionGroup": "users",
-      "fieldPath": "largeRawPayload",
-      "indexes": []
-    }
-  ]
+  "fieldOverrides": []
 }
 ```
-
-> [!TIP]
-> **Disable indexing on large unqueried blobs (`"indexes": []`):** Exempting high-churn, unqueried strings/maps (such as webhook payloads or prose bodies) reduces write latency, storage cost, and index fan-out limits (max 40,000 index entries per document in Firestore).
 
 ### `firestore.indexes.json` `fieldOverrides`
 
-Use `index: false` to exempt a field from single-field indexing and `ttl: true` to generate a Firestore TTL policy on a `date` or `timestamp` field. A TTL-only override contains the default collection-scope ascending, descending, and array indexes. Combining the two flags emits `ttl: true` with `indexes: []`. Composite indexes are declared separately.
-
-```json
-{
-  "indexes": [],
-  "fieldOverrides": [
-    {
-      "collectionGroup": "comments",
-      "fieldPath": "largeRawPayload",
-      "indexes": []
-    },
-    {
-      "collectionGroup": "sessions",
-      "fieldPath": "expiresAt",
-      "ttl": true,
-      "indexes": []
-    }
-  ]
-}
-```
-
-The CLI writes this configuration with `--indexes firestore.indexes.json`. See [YAML Codegen](./yaml-codegen.md#single-field-index-overrides-and-ttl) for field syntax.
-
----
+In YAML codegen, `index: false` emits a single-field exemption and `ttl: true` enables TTL on a `date` or `timestamp` field. Together they emit `ttl: true` with `indexes: []`. Use the CLI's `--indexes` flag with an output path. Keep composite indexes explicit and exempt only single-field indexes your queries can do without. [YAML codegen](./yaml-codegen.md)
 
 ## 3. Cursor Pagination (`paginate`) & Streaming (`stream`) Deep Dive
 
-Avoid offset-based pagination in Firestore — offsets still read and bill every skipped document. `typed-firestore-odm` implements cursor pagination directly on `TypedQuery`, `Collection`, and `CollectionGroup` (`src/core/query.ts`, `src/core/collection-group.ts`).
+Use a cursor to resume after the last snapshot in the previous page. Query shape and sort directions must remain consistent across requests. Each page is a separate read, so concurrent writes can shift the result set.
 
 ### How `paginate()` Works Internally (`limit(pageSize + 1)`)
 
-`paginate({ pageSize, cursor, validate })` executes **exactly 1 query RPC per page** without a separate `count()` call:
+`paginate({ pageSize, cursor?, validate? })` returns `Promise<PageResult<TResult>>`. The result has `items`, `nextCursor` and `hasMore`.
 
-1. Validates that `pageSize` is a positive integer and rejects queries with `limit()` or `limitToLast()`.
-2. Adds missing inequality fields in lexical order before the `__name__` tie-breaker. Appends `__name__` when it has no explicit order. Added fields use the last explicit direction, defaulting to ascending.
-3. Checks that the final `select()` covers every order field except `__name__`. Selecting a parent field covers its nested fields.
-4. Applies `startAfter(...cursor)` if supplied, then fetches with `limit(pageSize + 1)`.
-5. If another page exists, builds `nextCursor` from the last returned document's sort values and key. Converts up to `pageSize` documents. With `select()`, validation defaults to `false`.
+1. A nonpositive or noninteger `pageSize` throws `RangeError`. A query containing `limit()` or `limitToLast()` throws `Error`.
+2. Unless `__name__` is explicitly ordered, append missing inequality fields in lexical order, then `__name__`. Added fields use the last explicit direction or `'asc'` when none is set.
+3. Check the effective projection. An omitted order field other than `__name__` throws `Error`.
+4. If a cursor is present, replace existing start bounds with `startAfter(...cursor)` and preserve end bounds. Fetch at most `pageSize + 1` snapshots.
+5. Compute `hasMore` from the snapshot count and build `nextCursor` from the last snapshot within the page when there is a lookahead. A missing cursor value throws `Error`. Convert up to `pageSize` snapshots afterward. Projection defaults to skipping schema validation unless explicitly overridden.
 
 ```ts
-// First page
-const page1 = await orders
-  .where('status', '==', 'paid')
-  .orderBy('createdAt', 'desc')
-  .paginate({ pageSize: 25 });
-
-// Subsequent page (pass nextCursor back verbatim)
-if (page1.hasMore && page1.nextCursor !== undefined) {
-  const page2 = await orders
-    .where('status', '==', 'paid')
-    .orderBy('createdAt', 'desc')
-    .paginate({ pageSize: 25, cursor: page1.nextCursor });
+const query = orders.where('status', '==', 'paid').orderBy('amount', 'desc');
+const firstPage = await query.paginate({ pageSize: 25 });
+if (firstPage.nextCursor !== undefined) {
+  const secondPage = await query.paginate({ pageSize: 25, cursor: firstPage.nextCursor });
 }
 ```
 
 ### Default `__name__` Ordering (`id` vs `path`)
 
-When building `nextCursor`, the ODM extracts `'__name__'` differently depending on query scope (`src/core/query.ts`):
+| Scope | Cursor component for `__name__` |
+| --- | --- |
+| Collection | Snapshot ID, for example `p1`. |
+| Collection group | Relative document path, for example `users/ada/posts/p1`. |
 
-| Query Scope | Value Extracted for `'__name__'` | Adapter Translation |
-| --- | --- | --- |
-| `Collection` | `lastSnapshot.id` (single document ID) | Admin: `FieldPath.documentId()` · Web: `documentId()` |
-| `CollectionGroup` | `lastSnapshot.path` (full relative document path, e.g., `users/ada/posts/p1`) | Admin: `FieldPath.documentId()` · Web: `documentId()` |
-
-Firestore requires full document paths when filtering or cursored on `documentId()` inside a `CollectionGroup` query because two different parent documents can share the same child document ID (e.g., `users/ada/posts/shared` and `users/grace/posts/shared`).
+Admin translates the field to `FieldPath.documentId()`, and Web translates it to `documentId()`. The full relative path disambiguates the same child ID under different parents.
 
 ### Cursors for Documents with Equal Sort Values
 
-If documents A, B and C all have `createdAt = 1000`, `.orderBy('createdAt', 'desc')` also orders by document key descending. With a page size of two, the first page returns C and B. The next page uses cursor `[1000, 'B']` and starts with A.
+If A, B and C all have the same numeric `rank` of 100, `orderBy('rank', 'desc')` adds document-key descending order. A page of two yields C and B, and the cursor `[100, 'B']` resumes at A. Cursor values come from snapshot data before model transforms.
 
 ### Exact-Boundary Behavior & Serialization
 
-- **Exact multiple (`total = 4`, `pageSize = 2`):**
-  - Page 1 fetches `limit(3)` → returns 3 snapshots → `hasMore = true`, returns `[doc1, doc2]`, `nextCursor = ['doc2']`.
-  - Page 2 fetches `startAfter('doc2').limit(3)` → returns 2 snapshots (`[doc3, doc4]`) → `snapshots.length (2) <= pageSize (2)` → `hasMore = false`, `nextCursor = undefined`. No empty 3rd RPC is ever issued.
-- **Serializing cursors over HTTP/JSON:** `nextCursor` is a `readonly unknown[]`. If an `orderBy` field is a `Timestamp`, `JSON.stringify` loses its type and turns it into `{ seconds, nanoseconds }`, which Firestore rejects or mis-orders if passed back as a plain object. Rehydrate `Timestamp` (Admin or Web class, or ISO string → `Date`/`Timestamp`) before calling `paginate({ cursor })`.
+With four snapshots and `pageSize: 2`, the first query fetches three, and the second fetches the final two, including the previous lookahead. The second page has `hasMore: false` and `nextCursor: undefined`. A complete scan stops without an extra empty page at that exact boundary.
+
+::: info HTTP cursor encoding
+`nextCursor` is `readonly unknown[] | undefined`. Preserve value order and types across HTTP. For an SDK timestamp, serialize seconds and nanoseconds explicitly and reconstruct the matching SDK timestamp before passing the cursor back. Millisecond-only encoding can collapse distinct timestamp sort values.
+:::
 
 ### Memory-Bounded Export & Backfill with `stream()`
 
-`stream({ pageSize = 100, validate })` is an `AsyncGenerator` wrapping `paginate()`. Only **one page (`pageSize + 1` snapshots)** resides in memory at any moment, and breaking out of `for await` stops further RPCs immediately.
+`stream(options?: StreamOptions): AsyncGenerator<TResult, void, void>` yields one item at a time and fetches each page as the consumer advances.
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `pageSize?: number` | `100` | Positive integer. Each page can fetch one extra snapshot. |
+| `validate?: boolean` | Query/model read behavior | Passed through to pagination. Projection skips schema validation by default. |
+| `signal?: AbortSignal` | None | Checked before fetching, after each page fetch, and before yielding. An in-flight SDK call is allowed to settle. |
+| `maxPages?: number` | Unlimited | Nonnegative integer limit on fetched pages. |
+| `maxItems?: number` | Unlimited | Nonnegative integer limit on yielded items. A page is fetched and converted before the limit can stop yielding partway through it. |
+
+Invalid numeric options throw `RangeError`. Zero for either bound exits without fetching. Aborting throws `signal.reason` when defined, or an `Error` named `AbortError`. A repeated cursor while advancing pages throws `Error`.
 
 ```ts
-// Memory-bounded backfill: 200 docs/page, skip Zod validation for trusted internal data
-let processed = 0;
-const pendingUpdates: Array<{ id: string; data: { schemaVersion: number } }> = [];
+import type { StreamOptions } from '@blueheartsworkshop/typed-firestore-odm';
 
-for await (const doc of users
-  .where('schemaVersion', '==', 1)
-  .orderBy('__name__', 'asc')
-  .stream({ pageSize: 200, validate: false })) {
-  pendingUpdates.push({ id: doc.id, data: { schemaVersion: 2 } });
+type OrderRow = Awaited<ReturnType<typeof orders.getAll>>[number];
 
-  if (pendingUpdates.length === 500) {
-    await users.bulkUpdate(pendingUpdates.splice(0, 500));
-    processed += 500;
+async function exportPaidOrders(
+  signal: AbortSignal,
+  write: (order: OrderRow) => Promise<void>,
+) {
+  const options: StreamOptions = { pageSize: 200, maxItems: 5_000, signal };
+  for await (const order of orders.where('status', '==', 'paid').stream(options)) {
+    await write(order);
   }
 }
-
-if (pendingUpdates.length > 0) {
-  await users.bulkUpdate(pendingUpdates);
-  processed += pendingUpdates.length;
-}
 ```
-
-> [!TIP]
-> **Tuning `stream({ pageSize })`:**
-> - **Small documents (< 2 KiB):** `pageSize: 200`–`500` reduces round-trip overhead and keeps memory under a few MiB.
-> - **Large documents (100 KiB–1 MiB):** Lower to `pageSize: 20`–`50` to prevent heap spikes or gRPC response size timeouts.
-> - **Timeout safety:** In Cloud Functions or long backfills, persist `nextCursor` from `paginate()` in a checkpoint document instead of relying solely on a single unbounded `stream()` loop.
-
----
 
 ## 4. Bulk Write Engineering (`bulkCreate` / `bulkUpdate` / `bulkDelete`)
 
-All three bulk helpers slice inputs into fixed chunks and commit each chunk as a single Firestore batch (`src/core/references.ts`).
+Buffer a bounded set of writes from a scan, commit the buffer, then continue. Streaming bounds the read working set, while each bulk call prepares its full input before sending chunks.
+
+<ManualDiagram variant="paginate-bulk" locale="en" />
 
 ### Options & Validation Rules
 
-| Option | Default | Allowed Range | Behavior on Invalid Value |
-| --- | --- | --- | --- |
-| `chunkSize` | `500` | Integer `1..500` | Throws `RangeError('chunkSize must be an integer between 1 and 500')` |
-| `concurrency` | `1` | Integer `>= 1` | Throws `RangeError('concurrency must be an integer >= 1')` |
+| Collection method | Items | Return type |
+| --- | --- | --- |
+| `bulkCreate(items, options?)` | `readonly BulkCreateItem<TModel>[]` with optional `id` and create `data`. | `Promise<readonly Document<TModel>[]>` |
+| `bulkUpdate(items, options?)` | `readonly BulkUpdateItem<TModel>[]` with required `id` and update `data`. | `Promise<void>` |
+| `bulkDelete(ids, options?)` | `readonly string[]` of IDs. | `Promise<void>` |
 
-- Passing an empty array (`[]`) returns immediately with **0 RPCs** (`bulkCreate([])` returns `[]`).
-- `bulkCreate` pre-allocates `Document` references (generating IDs up front when `item.id` is omitted) and returns `readonly Document<TModel>[]` in the **exact input order**.
+`BulkWriteOptions` has optional `chunkSize` and `concurrency`. The chunk size defaults to its effective maximum, which is 500 reduced by the adapter's `maxBatchWrites` and, for create, `maxBatchCreateWrites` when present. Web create defaults to 20 through `maxBatchCreateWrites`. Chunk sizes outside 1 through the maximum and concurrency values below 1 throw `RangeError`, as do noninteger values. Default concurrency is 1.
 
 ### Chunk Size & Concurrency Tuning
 
-| Workload Profile | Recommended `chunkSize` | Recommended `concurrency` | Rationale |
-| --- | --- | --- | --- |
-| Small docs (< 1 KiB), low contention | `500` (default) | `1`–`4` | Minimizes commit RPC count while staying below 10 MiB payload limit |
-| Medium docs (~10–25 KiB) | `200`–`400` | `1`–`2` | Prevents hitting the **10 MiB batch request payload limit** |
-| Large docs (100–500 KiB) | `15`–`50` | `1` | Keeps each commit well under 10 MiB with retry headroom |
-| Brand-new collection (cold partitions) | `200`–`500` | `1` (ramp up gradually) | Respects Firestore's **500/50/5 ramp-up rule** |
-| `bulkCreate` on **Web SDK** | `50`–`200` | `1`–`2` | Each chunk runs as a transaction with `N` precondition reads (see warning below) |
+| Workload | Adapter path | What to measure |
+| --- | --- | --- |
+| Admin create, update, delete | One batch commit per chunk. | Commit latency, payload size, and contention as chunk size and concurrency change. |
+| Web create | One transaction per chunk with existence checks and possible transaction retries. | Precondition reads, Security Rules limits, and retries. |
+| Web update or delete | One write batch per chunk. | Commit latency and rejected writes. |
+| Memory | Local batch commits. | Behavior and error recovery in tests. |
 
-> [!WARNING]
-> **Hidden Web SDK cost on `bulkCreate`:** The Web modular SDK has no native `batch.create()`. In `src/adapters/web.ts`, `createBatch().commit()` checks `writes.some(write => write.type === 'create')`. When `true`, it executes the **entire chunk inside `runTransaction()`**, reading every document first to verify it does not exist. On Web, `bulkCreate(500)` performs **500 reads + 500 writes** per chunk and is subject to transaction timeouts and contention retries. Run large `bulkCreate` jobs from the **Admin SDK** whenever possible.
+One call's concurrency limits its own in-flight chunks. Coordinate multiple callers separately. Keep repeated writes to the same ID ordered when their effects depend on one another.
 
 ### Non-Atomicity Across Chunks & Partial Failure Recovery
 
-Each chunk commits atomically, **but chunks are NOT atomic with respect to one another**. If a 1,200-item `bulkCreate` splits into 3 chunks (`[500, 500, 200]`) and chunk 2 fails due to a duplicate ID, transient network error, or payload overflow:
+All items are prepared before the first commit. A preparation failure, such as a converter validation error, surfaces directly. When a chunk fails, the scheduler stops assigning further chunks after observing the failure and waits for any already running chunks. Earlier successful chunks remain committed.
 
-- Chunk 1 (items `0..499`) is **already committed** in Firestore.
-- Chunk 2 (items `500..999`) is rolled back completely.
-- With `concurrency > 1`, chunk 3 (items `1000..1199`) may **also** have already committed!
+| `PartialBulkWriteError` field | Recovery information |
+| --- | --- |
+| `succeededIds` | IDs reported as committed, in input chunk order. |
+| `failedChunks` | Failed chunks with `chunkIndex`, `ids`, and `error`. |
+| `skippedIds` | IDs from chunks never started. |
+| `errors` | Underlying failures in chunk order. |
 
-**Idempotent Recovery Patterns:**
-
-1. **Deterministic IDs + `set` / retryable checks:** When importing from an external dataset, assign deterministic IDs (e.g., hash of source key) instead of random IDs so you can inspect or safely re-run failed chunks without creating duplicate records.
-2. **Sequential checkpointing (`concurrency: 1`):** For resumable backfills, keep `concurrency: 1` and write a checkpoint cursor/index to a separate metadata doc after each batch succeeds.
-3. **Splitting on `ALREADY_EXISTS`:** `bulkCreate` fails an entire chunk if even one ID already exists. Pre-filter existing IDs with `collection.getMany(ids, { validate: false })` if partial overlap is expected.
-4. **No duplicate-ID mutations in one batch:** Never include the same document ID twice in a single `bulkCreate` chunk.
-
-```ts
-// Checkpointed, idempotent bulk import using deterministic IDs
-const CHUNK = 250;
-for (let offset = resumeFrom; offset < rows.length; offset += CHUNK) {
-  const slice = rows.slice(offset, offset + CHUNK);
-  await items.bulkUpdate(
-    slice.map(row => ({ id: row.externalId, data: { syncedAt: new Date() } })),
-    { chunkSize: CHUNK, concurrency: 1 },
-  );
-  await checkpointDoc.set({ lastOffset: offset + slice.length }, { merge: true });
-}
-```
+::: warning Retry boundaries
+Persist outcomes before resuming. Reconcile uncertain commits and use idempotent patches where possible. Blindly replaying `increment()` can apply a side effect twice. For create jobs, caller-assigned IDs make it possible to reconcile already-existing documents after a retry.
+:::
 
 ### Firestore Write Rate Limits & The 500/50/5 Rule
 
-Firestore distributes writes across key-range tablet splits automatically, which takes time to warm up:
-
-- **500/50/5 rule:** Start a new collection or hot key prefix at **≤ 500 writes/sec**, then increase traffic by at most **50% every 5 minutes** until reaching target throughput.
-- **Avoid sequential / monotonic document IDs:** IDs like `00001`, `00002`, `2026-12-27T00:00:01Z`, or auto-incrementing integers concentrate all writes on a single tablet split and cause contention (`ABORTED` / `DEADLINE_EXCEEDED`). Use Firestore's random auto-ID (`collection.doc()`), UUIDv4, or hash-prefixed keys.
-- **Avoid indexing monotonically increasing timestamps at huge write rates** if the field is never queried (exempt via `"indexes": []` in `firestore.indexes.json`).
-- **Hard platform limits to respect:**
-  - **1 MiB** maximum document size
-  - **10 MiB** maximum write batch / transaction payload size
-  - **500** maximum writes per batch (`chunkSize <= 500` enforced by ODM)
-  - **~1 write/sec** sustained on any single document (hot counter? shard it!)
-
----
+When ramping up traffic to a new collection or key range, Firestore recommends starting at up to 500 operations per second and increasing by 50% every five minutes, with traffic distributed across the key range. This guidance is a traffic ramp, while `chunkSize` limits operations per chunk. [Firestore best practices](https://firebase.google.com/docs/firestore/best-practices#ramping_up_traffic)
 
 ## 5. Runtime Hotpath & Validation Trade-offs
 
-Once network I/O is controlled, the dominant CPU cost in `typed-firestore-odm` is schema validation and recursive object copying inside `ConverterPipeline` (`src/converters/pipeline.ts`).
+Measure SDK latency and converter CPU separately. Validation settings change converter work; the query and its projection determine the data fetched from Firestore.
 
 ### Choosing `get()`, `get({ validate: false })`, `validateOnGet: false`, or `getRaw()`
 
-| API / Option | Injects `id`? | Runs `readFilters`? | Runs Schema Validation & Transforms? | Best Used For |
-| --- | --- | --- | --- | --- |
-| `get()` (default) | Yes *(unless `injectId: false`)* | Yes | Yes (`get ?? base`) | External API boundaries, user-facing reads, post-migration verification |
-| `get({ validate: false })` | Yes | Yes | **No** | Hot loops over trusted internal data, `paginate`/`stream` backfills, read-heavy dashboards |
-| `validateOnGet: false` (on model) | Yes | Yes | **No** *(override per call with `{ validate: true }`)* | High-QPS read-mostly models where writes are strictly validated |
-| `select(...fields).get()` | Yes | Yes | **No** *(auto-set; override with `{ validate: true }`)* | Partial projections (note: wire savings on Admin SDK only) |
-| `getRaw()` | **No** | **No** | **No** | Archive copies, migration inspection, debugging invalid stored docs |
+| Read choice | Converter behavior | Typical use |
+| --- | --- | --- |
+| `get()` | Runs migrations if configured, ID injection, filters, field transforms, `afterRead` and validation by default. | Normal application reads. |
+| `get({ validate: false })` | Runs conversion and skips the final schema, including parsing, defaults and transforms implemented there. | A caller with a separate validation boundary. |
+| `validateOnGet: false` | Disables that schema by default for converted reads of the model. Explicit `validate: true` overrides it. | Models with a deliberate default policy. |
+| `getRaw()` | Returns adapter snapshot data before converter migration, ID injection and validation. Query variants still apply query constraints, including projection and soft-delete filtering. | Stored-data diagnostics and version checks. |
 
-Resolution precedence (`src/converters/pipeline.ts`):
-
-```ts
-const shouldValidate = options?.validate ?? (this.options.validateOnGet !== false);
-```
-
-- Per-call `options.validate` **always wins** over model-level `validateOnGet`.
-- Skipping validation also **skips schema transforms** (e.g., `z.string().trim()`, `.transform()`, `.default()`). If your application depends on schema output transforms or `readFilters`, verify whether `validate: false` preserves required invariants.
-
-**When skipping validation is safe vs mandatory:**
-
-- **Safe to skip:**
-  - Read-heavy internal dashboards / analytics lists after writes already passed `validateOnWrite`
-  - Trusted backfill / export streams reading documents solely to re-index or aggregate
-  - `select(...)` projections where full-document schema validation would fail by design
-- **Mandatory to validate (`{ validate: true }`):**
-  - Untrusted/legacy collections written by external tools or older app versions
-  - Immediately after a schema migration or lazy-migration `readFilter` rollout
-  - Any boundary feeding payment, permission, or security-critical logic
-  - Admin tools inspecting potentially drifted documents
+[Converter stages](./converters.md) · [Schema evolution](./schemas-and-migrations.md)
 
 ### `ConverterPipeline` Hotpath Mechanics
 
-`src/converters/pipeline.ts` includes three structural fast paths verified by `tests/unit/hotpath.test.ts` and `tests/bench/pipeline.bench.ts`:
+Profile representative document shapes before changing validation policy. Nested maps, callback work, and validators can contribute different amounts of CPU time depending on the input.
 
 #### 1. O(1) Exclusion Lookup (`excludedSet`) & `hasNestedExclusions`
 
-At construction time, `ConverterPipeline` precomputes:
-- `excludedSet: ReadonlySet<string>` containing `'id'`, `immutableFields` (default `['id', 'createdAt']`), and `ignoreAttributesAtUpdate`.
-- `hasNestedExclusions: boolean` — `true` only if any entry contains a dot (`.`).
-- `nestedPrefixes: ReadonlySet<string>` — every parent prefix (e.g., `'meta'` and `'meta.audit'` for `'meta.audit.createdBy'`).
-
-On `toFirestoreUpdate()` and `toFirestoreSet()`:
-- **Flat exclusions fast path (`hasNestedExclusions === false`):** Loops through `Object.keys(data)` once with O(1) `Set.has()`. If no key is excluded, **`stripUpdateFields()` returns the exact original object reference** (zero allocation, zero copy). A new `{}` is allocated lazily only when the first excluded key is encountered.
-- **Nested exclusions path (`hasNestedExclusions === true`):** Recurses **only** into plain objects whose path appears in `nestedPrefixes` (never enters `FieldValueSentinel`, `TimestampLike`, arrays, or untouched sibling maps). If stripping removes every child of a previously non-empty nested map, the emptied parent key is dropped so Firestore does not overwrite the stored map with `{}` — while explicitly passed empty maps (`{ meta: {} }`) are preserved.
+The pipeline builds exclusion sets once. The exact-path lookup uses a `Set`, and dotted keys can require additional prefix lookups. `hasNestedExclusions` and tracked prefixes restrict recursive map traversal to relevant branches. Stripping returns the original object when no value is removed or modified.
 
 #### 2. Zero-Copy Write Validation Without Sentinels
 
-Inside `validateWrite(schema, data)`:
-1. Runs `containsSentinel(data)` — a short-circuiting recursive check that immediately returns `false` on `Date`, `Uint8Array`, and `TimestampLike`.
-2. **Fast path (no sentinels):** Calls `safeValidateSchema(schema, data)` directly on the input object — **zero cloning, zero placeholder retries, zero sentinel restoration**.
-3. **Sentinel path (contains `increment`, `serverTimestamp`, `arrayUnion`, `arrayRemove`, or `deleteField`):**
-   - Deep-copies the payload via `copyForValidation()` to isolate sentinels.
-   - If the schema rejects sentinel paths, retries with `placeholdersFor()` (`increment` → `[operand, 0]`, `arrayUnion`/`arrayRemove` → copied elements, `serverTimestamp` → `[timestampLike, Date]`, `deleteField` → `[OMIT]`) so sibling fields still receive schema transforms.
-   - Non-sentinel validation errors still throw `SchemaValidationError`.
-   - Restores original sentinel objects onto the validated output via `restoreSentinels()`.
-
-> [!TIP]
-> **Keep hot models fast:**
-> - Prefer flat `immutableFields` (e.g., `['id', 'createdAt']`) over dot-notation entries unless nested stripping is genuinely needed.
-> - Reserve `FieldValue` sentinels (`increment`, `arrayUnion`, `serverTimestamp`) for updates/concurrent counters where server-side atomicity matters — plain writes take the zero-copy validation path automatically.
-> - Run `pnpm bench` after changing schemas or pipeline options (see [Testing](./testing.md)).
-
----
+The whole-document write validator scans for sentinels. If none are present, it passes the data directly to the schema without creating a validation copy. The validator itself can still allocate parsed output, and other pipeline stages can allocate their own objects.
 
 ## 6. Production Query & Write Checklist
 
-- [ ] Every collection query has a bounded `limit(N)` or uses `paginate()` / `stream()`.
-- [ ] Totals, counts, and averages use `count()` / `sum()` / `average()` / `aggregate()` instead of `getAll()`.
-- [ ] Multi-ID lookups use `collection.getMany(ids)` instead of `Promise.all(ids.map(id => doc(id).get()))`.
-- [ ] Every `select(...)` combined with `paginate()` / `stream()` includes all `orderBy` fields in the selection.
-- [ ] All composite indexes and `COLLECTION_GROUP` field overrides exist in `firestore.indexes.json` and were tested against the Emulator.
-- [ ] Large `bulkCreate` workloads run on the Admin SDK (not Web SDK) to avoid extra precondition transaction reads.
-- [ ] `bulk*` chunk size is tuned so payload stays well below **10 MiB**, and partial failure recovery is idempotent.
-- [ ] Cold collections / high-throughput writes use random/UUID IDs and respect the **500/50/5** ramp-up rule.
-- [ ] Read validation trade-offs (`validate: false` vs `validate: true`) are intentional and documented per boundary.
+- [ ] Pick a point lookup, query, or aggregate according to the caller's required result.
+- [ ] Verify Web batch strategy, projection behavior, and Security Rules with the actual query shape.
+- [ ] Check deployed indexes and test pages with duplicate sort values, exact page boundaries, and missing optional fields.
+- [ ] Bound scan duration and buffered writes, then exercise partial failures and checkpoint recovery.

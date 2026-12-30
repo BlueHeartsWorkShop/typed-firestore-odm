@@ -23,9 +23,6 @@ const isKo = computed(() => props.locale === 'ko');
 
 <template>
   <figure class="dg-root">
-    <!-- ================================================================
-         1. SCHEMA SPLITTING & ZERO-DOWNTIME MIGRATION LIFECYCLE
-         ================================================================ -->
     <template v-if="variant === 'schema-evolution'">
       <div class="dg-shell">
         <div class="dg-hero-bar">
@@ -34,530 +31,477 @@ const isKo = computed(() => props.locale === 'ko');
             <span class="dg-mono-muted">src/converters/{pipeline,migrations,touched-validation}.ts</span>
           </div>
           <div class="dg-hero-title">
-            {{ isKo ? '스키마 역할 분할 & 무중단 마이그레이션 파이프라인' : 'Schema Role Splitting & Zero-Downtime Migration Lifecycle' }}
+            {{ isKo ? '스키마의 역할과 마이그레이션' : 'Schema Roles and Migration' }}
           </div>
           <div class="dg-hero-sub">
-            {{
-              isKo
-                ? 'create · set · get · fieldSchemas 경계 분리와 인메모리 지연 마이그레이션(v1→v2→v3) + 백필 전략'
-                : 'Boundary-specific schemas (create, set, get, fieldSchemas) paired with in-memory lazy migrations & bulk backfill'
-            }}
+            {{ isKo ? '작업별 검증 스키마를 선택하고 기존 문서는 읽기 시 변환하거나 별도 백필로 저장합니다.' : 'Choose a schema for each operation and migrate existing documents on read or through an explicit backfill.' }}
           </div>
         </div>
+        <div class="dg-scroll">
+          <svg
+            class="dg-svg"
+            viewBox="0 0 960 370"
+            role="img"
+            :aria-label="isKo ? '스키마의 역할과 읽기·백필 마이그레이션' : 'Schema roles, read migrations, and backfill'"
+          >
+            <title>{{ isKo ? '스키마의 역할과 읽기·백필 마이그레이션' : 'Schema roles, read migrations, and backfill' }}</title>
+            <defs>
+              <marker id="se-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+              </marker>
+            </defs>
 
-        <svg
-          class="dg-svg"
-          viewBox="0 0 960 350"
-          role="img"
-          :aria-label="isKo ? '스키마 분할 및 무중단 마이그레이션' : 'Schema splitting and zero-downtime migration'"
-        >
-          <defs>
-            <marker id="se-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
-            </marker>
-            <marker id="se-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
-            </marker>
-            <marker id="se-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
-            </marker>
-          </defs>
+            <rect x="20" y="18" width="920" height="126" rx="13" class="svg-band-amber" />
+            <text x="36" y="40" class="svg-zone-label">{{ isKo ? '작업별 검증 스키마' : 'SCHEMA BY OPERATION' }}</text>
+            <rect x="36" y="52" width="222" height="78" rx="10" class="svg-node" />
+            <text x="50" y="77" class="svg-mono svg-node-title">schemas.create</text>
+            <text x="50" y="96" class="svg-node-sub">{{ isKo ? '대체: schemas.set → schemas.base' : 'Fallback: schemas.set → schemas.base' }}</text>
+            <text x="50" y="112" class="svg-node-sub">{{ isKo ? '자동 타임스탬프와 버전 기록 전 검증' : 'Validates before automatic stamps' }}</text>
+            <rect x="270" y="52" width="202" height="78" rx="10" class="svg-node" />
+            <text x="284" y="77" class="svg-mono svg-node-title">schemas.set</text>
+            <text x="284" y="96" class="svg-node-sub">{{ isKo ? '대체 스키마: schemas.base' : 'Fallback: schemas.base' }}</text>
+            <text x="284" y="112" class="svg-node-sub">{{ isKo ? '전체 교체 검증' : 'Validates full replacements' }}</text>
+            <rect x="484" y="52" width="204" height="78" rx="10" class="svg-node-blue" />
+            <text x="498" y="77" class="svg-mono svg-node-title">fieldSchemas</text>
+            <text x="498" y="96" class="svg-node-sub">{{ isKo ? 'update 및 병합 set의' : 'Touched paths in update' }}</text>
+            <text x="498" y="112" class="svg-node-sub">{{ isKo ? '변경 경로 검증' : 'and merge set' }}</text>
+            <rect x="700" y="52" width="224" height="78" rx="10" class="svg-node-emerald" />
+            <text x="714" y="77" class="svg-mono svg-node-title">schemas.get</text>
+            <text x="714" y="96" class="svg-node-sub">{{ isKo ? '대체 스키마: schemas.base' : 'Fallback: schemas.base' }}</text>
+            <text x="714" y="112" class="svg-node-sub">{{ isKo ? '읽기 파이프라인의 마지막 검증' : 'Final validation in the read pipeline' }}</text>
 
-          <!-- Top: 4 Schema Roles -->
-          <rect x="20" y="18" width="920" height="118" rx="13" class="svg-band-amber" />
-          <text x="36" y="40" class="svg-zone-label">SCHEMA ROLES BY BOUNDARY</text>
-
-          <rect x="36" y="54" width="206" height="68" rx="9" class="svg-node" />
-          <text x="50" y="76" class="svg-mono svg-amber-sm">schemas.create ?? set ?? base</text>
-          <text x="50" y="95" class="svg-node-sub">{{ isKo ? '필수 초기값 · 서버 타임스탬프 전' : 'Required init fields, pre-stamp' }}</text>
-          <text x="50" y="112" class="svg-mono svg-muted-sm">mode: create</text>
-
-          <rect x="256" y="54" width="206" height="68" rx="9" class="svg-node" />
-          <text x="270" y="76" class="svg-mono svg-amber-sm">schemas.set ?? base</text>
-          <text x="270" y="95" class="svg-node-sub">{{ isKo ? '보호 필드 제거 후 전체 교체 검증' : 'Full replace after protected strip' }}</text>
-          <text x="270" y="112" class="svg-mono svg-muted-sm">mode: set (non-merge)</text>
-
-          <rect x="476" y="54" width="212" height="68" rx="9" class="svg-node-blue" />
-          <text x="490" y="76" class="svg-mono svg-blue-title">fieldSchemas (touched)</text>
-          <text x="490" y="95" class="svg-node-sub">{{ isKo ? '부분 업데이트 접촉 경로만 검증' : 'Validates only touched dot-paths' }}</text>
-          <text x="490" y="112" class="svg-mono svg-blue-sub">mode: update / merge set</text>
-
-          <rect x="702" y="54" width="222" height="68" rx="9" class="svg-node-emerald" />
-          <text x="716" y="76" class="svg-mono svg-emerald-sub">schemas.get ?? base</text>
-          <text x="716" y="95" class="svg-node-sub">{{ isKo ? 'id · TimestampLike · 마이그레이션 후' : 'Includes id + TimestampLike' }}</text>
-          <text x="716" y="112" class="svg-mono svg-muted-sm">mode: get</text>
-
-          <!-- Bottom: Zero-Downtime Migration Track -->
-          <rect x="20" y="156" width="920" height="176" rx="13" class="svg-band-blue" />
-          <text x="36" y="178" class="svg-zone-label">
-            {{ isKo ? 'ZERO-DOWNTIME EVOLUTION · 지연 읽기 마이그레이션 + 선택적 백필' : 'ZERO-DOWNTIME EVOLUTION · LAZY READ MIGRATIONS + OPTIONAL BACKFILL' }}
-          </text>
-
-          <rect x="36" y="196" width="166" height="72" rx="10" class="svg-node" />
-          <text x="119" y="220" text-anchor="middle" class="svg-mono svg-node-title">Legacy Doc (v1)</text>
-          <text x="119" y="238" text-anchor="middle" class="svg-node-sub">schemaVersion: 1</text>
-          <text x="119" y="255" text-anchor="middle" class="svg-mono svg-muted-sm">{ fullName: 'Ada' }</text>
-
-          <line x1="202" y1="232" x2="236" y2="232" class="svg-edge-blue" marker-end="url(#se-blue)" />
-
-          <rect x="240" y="196" width="214" height="72" rx="10" class="svg-node-blue" />
-          <text x="347" y="218" text-anchor="middle" class="svg-mono svg-blue-title">migrations: { 2, 3 }</text>
-          <text x="347" y="237" text-anchor="middle" class="svg-node-sub">rename · copy · default · coerce · drop</text>
-          <text x="347" y="255" text-anchor="middle" class="svg-blue-sub">{{ isKo ? '인메모리 순차 업그레이드 (쓰기 0회)' : 'In-memory ordered steps (0 writes)' }}</text>
-
-          <line x1="454" y1="232" x2="488" y2="232" class="svg-edge-amber" marker-end="url(#se-amber)" />
-
-          <rect x="492" y="196" width="186" height="72" rx="10" class="svg-node-amber" />
-          <text x="585" y="218" text-anchor="middle" class="svg-mono svg-node-title">schemas.get (v3)</text>
-          <text x="585" y="237" text-anchor="middle" class="svg-amber-sm">{{ isKo ? '최신 v3 형태로 검증 완료' : 'Validated as latest v3' }}</text>
-          <text x="585" y="255" text-anchor="middle" class="svg-mono svg-muted-sm">{ displayName: 'Ada' }</text>
-
-          <line x1="678" y1="232" x2="712" y2="232" class="svg-edge-emerald" marker-end="url(#se-emerald)" />
-
-          <rect x="716" y="196" width="208" height="72" rx="10" class="svg-node-emerald" />
-          <text x="820" y="218" text-anchor="middle" class="svg-mono svg-node-title">Batch Backfill</text>
-          <text x="820" y="237" text-anchor="middle" class="svg-emerald-sub">stream() + bulkUpdate()</text>
-          <text x="820" y="255" text-anchor="middle" class="svg-node-sub">{{ isKo ? '메모리 일정 · 500-op 청킹' : 'Bounded RAM · 500-op chunks' }}</text>
-
-          <rect x="36" y="282" width="888" height="34" rx="8" class="svg-dark-strip" />
-          <text x="480" y="303" text-anchor="middle" class="svg-mono svg-dark-strip-tx">
-            {{
-              isKo
-                ? '안전 롤아웃 순서: ① 읽기 마이그레이션 배포 → ② 신규 쓰기 전환 → ③ stream()+bulkUpdate() 백필 → ④ 구 필드 제거'
-                : 'Safe Rollout: (1) Deploy read migrations → (2) Dual/new writes → (3) stream()+bulkUpdate() backfill → (4) Drop legacy fields'
-            }}
-          </text>
-        </svg>
+            <rect x="20" y="162" width="920" height="190" rx="13" class="svg-band-blue" />
+            <text x="36" y="184" class="svg-zone-label">{{ isKo ? '읽기 시 지연 마이그레이션 · fromFirestoreGet()' : 'LAZY MIGRATION ON READ · fromFirestoreGet()' }}</text>
+            <rect x="36" y="198" width="128" height="42" rx="10" class="svg-node-blue" />
+            <text x="100" y="223" text-anchor="middle" class="svg-mono svg-chip-tx">applyMigrations</text>
+            <line x1="164" y1="219" x2="179" y2="219" class="svg-edge-blue" marker-end="url(#se-blue)" />
+            <rect x="184" y="198" width="108" height="42" rx="10" class="svg-node" />
+            <text x="238" y="223" text-anchor="middle" class="svg-mono svg-chip-tx">injectId</text>
+            <line x1="292" y1="219" x2="307" y2="219" class="svg-edge-blue" marker-end="url(#se-blue)" />
+            <rect x="312" y="198" width="110" height="42" rx="10" class="svg-node" />
+            <text x="367" y="223" text-anchor="middle" class="svg-mono svg-chip-tx">readFilters</text>
+            <line x1="422" y1="219" x2="437" y2="219" class="svg-edge-blue" marker-end="url(#se-blue)" />
+            <rect x="442" y="198" width="176" height="42" rx="10" class="svg-node" />
+            <text x="530" y="223" text-anchor="middle" class="svg-mono svg-chip-tx">transforms[field].read</text>
+            <line x1="618" y1="219" x2="633" y2="219" class="svg-edge-blue" marker-end="url(#se-blue)" />
+            <rect x="638" y="198" width="128" height="42" rx="10" class="svg-node" />
+            <text x="702" y="223" text-anchor="middle" class="svg-mono svg-chip-tx">hooks.afterRead</text>
+            <line x1="766" y1="219" x2="781" y2="219" class="svg-edge-blue" marker-end="url(#se-blue)" />
+            <rect x="786" y="198" width="138" height="42" rx="10" class="svg-node-blue" />
+            <text x="855" y="223" text-anchor="middle" class="svg-mono svg-chip-tx">validateSchema</text>
+            <text x="480" y="264" text-anchor="middle" class="svg-node-sub">
+              {{ isKo ? '설정된 읽기 단계만 실행합니다. 마이그레이션은 메모리에서 버전 순으로 적용되며 검증을 꺼도 실행됩니다.' : 'Configured read steps run in order. Migrations run in memory in version order, even when validation is disabled.' }}
+            </text>
+            <text x="480" y="281" text-anchor="middle" class="svg-node-sub">
+              {{ isKo ? '읽기만으로는 저장된 문서가 바뀌지 않습니다. 스키마 버전을 설정하면 create와 전체 set에 현재 버전이 기록됩니다.' : 'Reads leave stored documents unchanged. Creates and full sets stamp the current version when configured.' }}
+            </text>
+            <rect x="36" y="296" width="888" height="42" rx="8" class="svg-dark-strip" />
+            <text x="480" y="314" text-anchor="middle" class="svg-dark-strip-tx">
+              {{ isKo ? '일괄 마이그레이션 · stream()으로 순회하고 bulkUpdate()로 명시적으로 저장' : 'Eager backfill · scan with stream() and persist explicitly with bulkUpdate()' }}
+            </text>
+            <text x="480" y="330" text-anchor="middle" class="svg-dark-strip-sub">
+              {{ isKo ? '새 필드로 쿼리하기 전에 바뀐 필드와 버전을 저장합니다.' : 'Persist changed fields and the version before querying on the new fields.' }}
+            </text>
+          </svg>
+        </div>
       </div>
     </template>
 
-    <!-- ================================================================
-         2. STRIP UPDATE FIELDS ALGORITHM (Replaces Mermaid in schemas-and-migrations)
-         ================================================================ -->
     <template v-else-if="variant === 'strip-algorithm'">
       <div class="dg-shell">
         <div class="dg-bar">
-          <span class="dg-bar-tag">HOTPATH ALGORITHM</span>
-          <span class="dg-bar-title">
-            {{ isKo ? 'stripUpdateFields() O(1) 고속 경로 및 중첩 맵 가지치기 분기' : 'stripUpdateFields() O(1) Fast Path & Nested Map Pruning Graph' }}
-          </span>
+          <span class="dg-bar-tag">UPDATE VALIDATION</span>
+          <span class="dg-bar-title">{{ isKo ? '불변 필드 보호와 변경 경로 검증' : 'Immutable Field Guard and Touched-Path Validation' }}</span>
         </div>
+        <div class="dg-scroll">
+          <svg
+            class="dg-svg"
+            viewBox="0 0 960 382"
+            role="img"
+            :aria-label="isKo ? 'update의 불변 필드 보호, 경로 충돌 검사 및 부분 검증' : 'Update guard, path conflict detection, and partial validation'"
+          >
+            <title>{{ isKo ? 'update의 불변 필드 보호, 경로 충돌 검사 및 부분 검증' : 'Update guard, path conflict detection, and partial validation' }}</title>
+            <defs>
+              <marker id="sa-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+              </marker>
+            </defs>
 
-        <svg
-          class="dg-svg"
-          viewBox="0 0 960 320"
-          role="img"
-          :aria-label="isKo ? 'stripUpdateFields 알고리즘 흐름도' : 'stripUpdateFields algorithm flowchart'"
-        >
-          <defs>
-            <marker id="sa-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
-            </marker>
-            <marker id="sa-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
-            </marker>
-            <marker id="sa-red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-red" />
-            </marker>
-          </defs>
+            <rect x="20" y="18" width="920" height="124" rx="13" class="svg-band-amber" />
+            <text x="36" y="40" class="svg-zone-label">{{ isKo ? 'update 입력 · 불변 필드 처리 후 경로 충돌 검사' : 'UPDATE INPUT · IMMUTABLE GUARD, THEN PATH CONFLICT CHECK' }}</text>
+            <rect x="36" y="54" width="444" height="74" rx="10" class="svg-node-amber" />
+            <text x="50" y="76" class="svg-mono svg-node-title">onImmutableUpdate</text>
+            <text x="50" y="96" class="svg-node-sub">
+              {{ isKo ? '\'error\': 불변 경로나 상위 맵을 쓰면 TypeError' : '\'error\': writing to an immutable path or its ancestor throws TypeError' }}
+            </text>
+            <text x="50" y="114" class="svg-node-sub">{{ isKo ? '\'strip\' (기본값): 불변 경로를 제거한 뒤 처리' : '\'strip\' (default): remove immutable paths and continue' }}</text>
+            <line x1="480" y1="91" x2="519" y2="91" class="svg-edge-amber" marker-end="url(#sa-amber)" />
+            <rect x="524" y="54" width="400" height="74" rx="10" class="svg-node" />
+            <text x="538" y="79" class="svg-mono svg-node-title">assertNoPathConflicts()</text>
+            <text x="538" y="98" class="svg-node-sub">{{ isKo ? '보호 경로를 제거한 뒤 상위·하위 경로의 충돌을 검사' : 'Check for ancestor–descendant conflicts after stripping' }}</text>
+            <text x="538" y="114" class="svg-node-sub">{{ isKo ? '예: \'a\'와 \'a.b\'가 남으면 TypeError' : 'Example: surviving keys \'a\' and \'a.b\' throw TypeError' }}</text>
 
-          <!-- Entry -->
-          <rect x="24" y="114" width="154" height="68" rx="10" class="svg-node" />
-          <text x="101" y="140" text-anchor="middle" class="svg-mono svg-node-title">Payload Entry</text>
-          <text x="101" y="160" text-anchor="middle" class="svg-node-sub">excludedSet (O(1))</text>
+            <rect x="20" y="160" width="920" height="134" rx="13" class="svg-band-blue" />
+            <text x="36" y="182" class="svg-zone-label">{{ isKo ? 'stripUpdateFields() · 경로별 처리' : 'stripUpdateFields() · PATH HANDLING' }}</text>
+            <rect x="36" y="195" width="270" height="66" rx="10" class="svg-node" />
+            <text x="50" y="220" class="svg-node-title">{{ isKo ? '보호 경로 검사' : 'Check protected paths' }}</text>
+            <text x="50" y="239" class="svg-node-sub">{{ isKo ? '키를 순회하고 제외 경로와 그 하위 경로를 제거' : 'Drop excluded paths and their descendants' }}</text>
+            <rect x="320" y="195" width="288" height="66" rx="10" class="svg-node-amber" />
+            <text x="334" y="220" class="svg-node-title">{{ isKo ? '전체 맵 교체 보호' : 'Guard whole-map replacements' }}</text>
+            <text x="334" y="239" class="svg-node-sub">{{ isKo ? '보호된 하위 필드가 있으면 부모 경로 제거' : 'Update drops parents of protected fields' }}</text>
+            <rect x="622" y="195" width="302" height="66" rx="10" class="svg-node-blue" />
+            <text x="636" y="220" class="svg-node-title">{{ isKo ? '중첩 맵 가지치기 · 병합 set' : 'Nested pruning · merge set' }}</text>
+            <text x="636" y="239" class="svg-node-sub">{{ isKo ? '관련 맵만 순회하고 제거로 비워진 부모는 생략' : 'Recurse into relevant maps and omit emptied parents' }}</text>
+            <text x="480" y="279" text-anchor="middle" class="svg-node-sub">
+              {{ isKo ? '중첩 제외 경로가 없으면 키만 순회합니다. 제거할 경로가 없으면 원본을 반환합니다.' : 'Without nested exclusions, stripping scans keys without recursion. If nothing changes, it returns the input.' }}
+            </text>
 
-          <line x1="178" y1="148" x2="214" y2="148" class="svg-edge-amber" marker-end="url(#sa-amber)" />
-
-          <!-- Decision 1 -->
-          <rect x="218" y="106" width="194" height="84" rx="10" class="svg-node-amber" />
-          <text x="315" y="132" text-anchor="middle" class="svg-mono svg-node-title">hasNestedExclusions?</text>
-          <text x="315" y="152" text-anchor="middle" class="svg-node-sub">{{ isKo ? '보호 필드에 점(.) 포함 여부' : 'Any dotted protected field?' }}</text>
-          <text x="315" y="172" text-anchor="middle" class="svg-amber-sm">e.g. 'profile.email'</text>
-
-          <!-- Branch NO (Fast Path) -->
-          <path d="M315,106 L315,48 L452,48" class="svg-edge-emerald" marker-end="url(#sa-emerald)" />
-          <rect x="330" y="28" width="96" height="20" rx="6" class="svg-label-pill" />
-          <text x="378" y="42" text-anchor="middle" class="svg-mono svg-emerald-sub">No (Fast)</text>
-
-          <rect x="456" y="18" width="224" height="60" rx="10" class="svg-node-emerald" />
-          <text x="568" y="42" text-anchor="middle" class="svg-mono svg-node-title">Top-Level Key Scan</text>
-          <text x="568" y="61" text-anchor="middle" class="svg-emerald-sub">{{ isKo ? '제외 키 없으면 제로카피 즉시 반환' : 'Zero-copy return if no match' }}</text>
-
-          <line x1="680" y1="48" x2="726" y2="48" class="svg-edge-emerald" marker-end="url(#sa-emerald)" />
-          <rect x="730" y="18" width="206" height="60" rx="10" class="svg-node" />
-          <text x="833" y="42" text-anchor="middle" class="svg-mono svg-chip-tx">Return input (0 alloc)</text>
-          <text x="833" y="61" text-anchor="middle" class="svg-node-sub">{{ isKo ? '또는 매칭 최상위 키만 필터' : 'or strip matched top keys' }}</text>
-
-          <!-- Branch YES (Recursive) -->
-          <path d="M315,190 L315,244 L452,244" class="svg-edge-amber" marker-end="url(#sa-amber)" />
-          <rect x="330" y="224" width="106" height="20" rx="6" class="svg-label-pill" />
-          <text x="383" y="238" text-anchor="middle" class="svg-mono svg-amber-sm">Yes (Deep)</text>
-
-          <rect x="456" y="198" width="224" height="92" rx="10" class="svg-node-blue" />
-          <text x="568" y="220" text-anchor="middle" class="svg-mono svg-blue-title">Recursive Plain-Obj Walk</text>
-          <text x="568" y="239" text-anchor="middle" class="svg-node-sub">{{ isKo ? 'Date·Array·Sentinel은 그대로 보존' : 'Skip Date, Array, Sentinel' }}</text>
-          <text x="568" y="257" text-anchor="middle" class="svg-node-sub">{{ isKo ? 'path === P || path.startsWith(P.)' : 'Match exact or prefix <P>.' }}</text>
-          <text x="568" y="275" text-anchor="middle" class="svg-blue-sub">onImmutableUpdate: strip | error</text>
-
-          <line x1="680" y1="244" x2="726" y2="244" class="svg-edge-amber" marker-end="url(#sa-amber)" />
-
-          <rect x="730" y="198" width="206" height="92" rx="10" class="svg-node-amber" />
-          <text x="833" y="220" text-anchor="middle" class="svg-mono svg-node-title">Empty Parent Prune</text>
-          <text x="833" y="239" text-anchor="middle" class="svg-node-sub">{{ isKo ? '제거로 비워진 부모 맵 자동 생략' : 'Omit parent emptied by strip' }}</text>
-          <text x="833" y="257" text-anchor="middle" class="svg-amber-sm">{{ isKo ? '호출자가 직접 넘긴 {}는 유지' : 'Preserve caller-passed {}' }}</text>
-          <text x="833" y="275" text-anchor="middle" class="svg-mono svg-muted-sm">Prevents map wipe</text>
-        </svg>
+            <rect x="20" y="312" width="920" height="52" rx="8" class="svg-dark-strip" />
+            <text x="480" y="334" text-anchor="middle" class="svg-dark-strip-tx">
+              {{ isKo ? '쓰기 필터·변환·훅 처리 후 필요 시 보호 규칙과 충돌 검사를 다시 적용' : 'Recheck protection and path conflicts after write filters, transforms, or hooks when applicable' }}
+            </text>
+            <text x="480" y="350" text-anchor="middle" class="svg-dark-strip-sub">
+              {{ isKo ? '설정에 따라 남은 변경 경로를 fieldSchemas로 검증하고 수정 시각을 추가합니다.' : 'Validate surviving paths with fieldSchemas and append the update timestamp when enabled.' }}
+            </text>
+          </svg>
+        </div>
       </div>
     </template>
 
-    <!-- ================================================================
-         3. READ OPERATION COST & DECISION TREE (Replaces Mermaid in queries-and-performance)
-         ================================================================ -->
     <template v-else-if="variant === 'read-decision'">
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">QUERIES &amp; PERFORMANCE · COST MODEL</span>
-            <span class="dg-mono-muted">Firestore Billing &amp; Read Primitive Selector</span>
+            <span class="dg-pill-amber">QUERIES &amp; PERFORMANCE</span>
+            <span class="dg-mono-muted">src/core/{document,collection,query}.ts</span>
           </div>
           <div class="dg-hero-title">
-            {{ isKo ? '읽기 오퍼레이션 비용 최적화 의사결정 트리' : 'Read Operation Cost & Primitive Decision Tree' }}
+            {{ isKo ? '조회 목적에 맞는 API 선택' : 'Choose a Read API' }}
           </div>
           <div class="dg-hero-sub">
-            {{
-              isKo
-                ? '단건 조회·배치 조회·서버 집계·커서 페이지네이션·스트리밍 중 최소 Firestore 과금 경로 선택'
-                : 'Choose the lowest-billing Firestore primitive across point reads, getMany, server aggregates, paginate(), and stream()'
-            }}
+            {{ isKo ? '문서 ID, 검색 조건, 필요한 결과 형태에 따라 읽기 API를 선택합니다.' : 'Choose by document ID, query constraints, and the result you need.' }}
           </div>
         </div>
+        <div class="dg-scroll">
+          <svg
+            class="dg-svg"
+            viewBox="0 0 960 414"
+            role="img"
+            :aria-label="isKo ? '읽기 목적에 따른 Firestore ODM API 선택' : 'Firestore ODM read APIs by workload'"
+          >
+            <title>{{ isKo ? '읽기 목적에 따른 Firestore ODM API 선택' : 'Firestore ODM read APIs by workload' }}</title>
+            <defs>
+              <marker id="rd-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+              </marker>
+              <marker id="rd-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+              </marker>
+              <marker id="rd-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
+              </marker>
+            </defs>
+            <rect x="24" y="171" width="174" height="72" rx="10" class="svg-node-amber" />
+            <text x="111" y="196" text-anchor="middle" class="svg-node-title">{{ isKo ? '조회 목적' : 'Read workload' }}</text>
+            <text x="111" y="215" text-anchor="middle" class="svg-node-sub">{{ isKo ? '필요한 결과는?' : 'What do you need?' }}</text>
 
-        <svg
-          class="dg-svg"
-          viewBox="0 0 960 360"
-          role="img"
-          :aria-label="isKo ? '읽기 오퍼레이션 선택 트리' : 'Read operation decision tree'"
-        >
-          <defs>
-            <marker id="rd-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
-            </marker>
-            <marker id="rd-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
-            </marker>
-            <marker id="rd-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
-            </marker>
-          </defs>
+            <path d="M198,182 C233,182 235,64 269,64" class="svg-edge-emerald" marker-end="url(#rd-emerald)" />
+            <rect x="274" y="18" width="220" height="92" rx="10" class="svg-node" />
+            <text x="288" y="43" class="svg-node-title">{{ isKo ? '문서 ID를 알고 있음' : 'Known document IDs' }}</text>
+            <text x="288" y="62" class="svg-node-sub">{{ isKo ? '단건 또는 여러 건 조회' : 'Fetch one or many documents' }}</text>
+            <line x1="494" y1="64" x2="527" y2="64" class="svg-edge-emerald" marker-end="url(#rd-emerald)" />
+            <rect x="532" y="18" width="404" height="92" rx="10" class="svg-node-emerald" />
+            <text x="546" y="43" class="svg-mono svg-node-title">doc(id).get() · col.getMany(ids)</text>
+            <text x="546" y="62" class="svg-node-sub">{{ isKo ? 'Admin: db.getAll()에 최대 500개씩 전달' : 'Admin: db.getAll() in batches of up to 500' }}</text>
+            <text x="546" y="78" class="svg-node-sub">{{ isKo ? 'Web batchGetStrategy: \'getDoc\' (기본값) 또는 \'inQuery\'' : 'Web batchGetStrategy: \'getDoc\' (default) or \'inQuery\'' }}</text>
+            <text x="546" y="94" class="svg-node-sub">{{ isKo ? '\'inQuery\': 컬렉션별 쿼리당 ID 최대 30개' : '\'inQuery\': up to 30 IDs per query within each collection' }}</text>
 
-          <!-- Root -->
-          <rect x="24" y="138" width="166" height="80" rx="12" class="svg-node-amber" />
-          <text x="107" y="168" text-anchor="middle" class="svg-mono svg-node-title">Read Workload</text>
-          <text x="107" y="188" text-anchor="middle" class="svg-amber-sm">{{ isKo ? '접근 패턴 분류' : 'Classify access' }}</text>
-          <text x="107" y="206" text-anchor="middle" class="svg-mono svg-muted-sm">Minimize billed reads</text>
+            <path d="M198,194 C233,194 235,149 269,149" class="svg-edge-blue" marker-end="url(#rd-blue)" />
+            <rect x="274" y="120" width="220" height="58" rx="10" class="svg-node" />
+            <text x="288" y="145" class="svg-node-title">{{ isKo ? '조건에 맞는 문서' : 'Matching documents' }}</text>
+            <text x="288" y="164" class="svg-node-sub">{{ isKo ? '필터·정렬·개수 제한' : 'Filter, sort, and limit' }}</text>
+            <line x1="494" y1="149" x2="527" y2="149" class="svg-edge-blue" marker-end="url(#rd-blue)" />
+            <rect x="532" y="120" width="404" height="58" rx="10" class="svg-node-blue" />
+            <text x="546" y="145" class="svg-mono svg-node-title">col.query().where(…).get()</text>
+            <text x="546" y="164" class="svg-node-sub">{{ isKo ? '쿼리 조건에 맞는 문서를 반환' : 'Returns the documents matching the query' }}</text>
 
-          <!-- 4 Branches -->
-          <path d="M190,152 C230,152 230,54 270,54" class="svg-edge-emerald" marker-end="url(#rd-emerald)" />
-          <path d="M190,170 C230,170 230,136 270,136" class="svg-edge-blue" marker-end="url(#rd-blue)" />
-          <path d="M190,188 C230,188 230,220 270,220" class="svg-edge-amber" marker-end="url(#rd-amber)" />
-          <path d="M190,206 C230,206 230,304 270,304" class="svg-edge-blue" marker-end="url(#rd-blue)" />
+            <path d="M198,206 C233,206 235,217 269,217" class="svg-edge-emerald" marker-end="url(#rd-emerald)" />
+            <rect x="274" y="188" width="220" height="58" rx="10" class="svg-node" />
+            <text x="288" y="213" class="svg-node-title">{{ isKo ? '집계값만 필요' : 'Aggregate values' }}</text>
+            <text x="288" y="232" class="svg-node-sub">{{ isKo ? '개수·합계·평균' : 'Count, sum, or average' }}</text>
+            <line x1="494" y1="217" x2="527" y2="217" class="svg-edge-emerald" marker-end="url(#rd-emerald)" />
+            <rect x="532" y="188" width="404" height="58" rx="10" class="svg-node-emerald" />
+            <text x="546" y="213" class="svg-mono svg-node-title">query.count() · query.aggregate(spec)</text>
+            <text x="546" y="232" class="svg-node-sub">{{ isKo ? 'Admin·Web은 서버 집계를 사용' : 'Admin and Web use server-side aggregates' }}</text>
 
-          <!-- Row 1: IDs known -->
-          <rect x="274" y="22" width="218" height="64" rx="10" class="svg-node" />
-          <text x="290" y="45" class="svg-chip-tx">{{ isKo ? '문서 ID를 알고 있음' : 'Document ID(s) known' }}</text>
-          <text x="290" y="65" class="svg-node-sub">{{ isKo ? '단건 또는 다건 키 조회' : 'Single or multi-key lookup' }}</text>
-          <line x1="492" y1="54" x2="532" y2="54" class="svg-edge-emerald" marker-end="url(#rd-emerald)" />
-          <rect x="536" y="22" width="400" height="64" rx="10" class="svg-node-emerald" />
-          <text x="552" y="45" class="svg-mono svg-node-title">doc(id).get() · col.getMany(ids)</text>
-          <text x="552" y="65" class="svg-emerald-sub">{{ isKo ? 'Admin: db.getAll 500청크 · Web: IN 30×20병렬 (최소 1 read/doc)' : 'Admin: db.getAll 500-chunks · Web: 30-ID IN × 20 parallel' }}</text>
+            <path d="M198,218 C233,218 235,285 269,285" class="svg-edge-amber" marker-end="url(#rd-amber)" />
+            <rect x="274" y="256" width="220" height="58" rx="10" class="svg-node" />
+            <text x="288" y="281" class="svg-node-title">{{ isKo ? '목록을 페이지로 조회' : 'Page through a list' }}</text>
+            <text x="288" y="300" class="svg-node-sub">{{ isKo ? '다음 페이지를 요청' : 'Request the next page' }}</text>
+            <line x1="494" y1="285" x2="527" y2="285" class="svg-edge-amber" marker-end="url(#rd-amber)" />
+            <rect x="532" y="256" width="404" height="58" rx="10" class="svg-node-amber" />
+            <text x="546" y="281" class="svg-mono svg-node-title">query.paginate({ pageSize, cursor })</text>
+            <text x="546" y="300" class="svg-node-sub">{{ isKo ? 'items, nextCursor, hasMore 반환' : 'Returns items, nextCursor, and hasMore' }}</text>
 
-          <!-- Row 2: Only count/sum/avg -->
-          <rect x="274" y="104" width="218" height="64" rx="10" class="svg-node" />
-          <text x="290" y="127" class="svg-chip-tx">{{ isKo ? '개수·합계·평균만 필요' : 'Need count / sum / average' }}</text>
-          <text x="290" y="147" class="svg-node-sub">{{ isKo ? '문서 본문 불필요' : 'No document payloads needed' }}</text>
-          <line x1="492" y1="136" x2="532" y2="136" class="svg-edge-blue" marker-end="url(#rd-blue)" />
-          <rect x="536" y="104" width="400" height="64" rx="10" class="svg-node-blue" />
-          <text x="552" y="127" class="svg-mono svg-blue-title">query.count() · query.aggregate(spec)</text>
-          <text x="552" y="147" class="svg-blue-sub">{{ isKo ? '인덱스 엔트리 1,000건당 1 read 과금 (최대 99.9% 절감)' : '1 billed read per 1,000 index entries (up to 99.9% savings)' }}</text>
-
-          <!-- Row 3: UI pagination -->
-          <rect x="274" y="188" width="218" height="64" rx="10" class="svg-node" />
-          <text x="290" y="211" class="svg-chip-tx">{{ isKo ? 'API / UI 목록 페이지네이션' : 'API / UI paginated listing' }}</text>
-          <text x="290" y="231" class="svg-node-sub">{{ isKo ? '다음 페이지 커서 필요' : 'Needs nextCursor + hasMore' }}</text>
-          <line x1="492" y1="220" x2="532" y2="220" class="svg-edge-amber" marker-end="url(#rd-amber)" />
-          <rect x="536" y="188" width="400" height="64" rx="10" class="svg-node-amber" />
-          <text x="552" y="211" class="svg-mono svg-node-title">query.paginate({ pageSize, cursor })</text>
-          <text x="552" y="231" class="svg-amber-sm">{{ isKo ? '내부 limit(pageSize+1) · __name__ 결정적 타이브레이크' : 'Internal limit(pageSize+1) · deterministic __name__ tie-break' }}</text>
-
-          <!-- Row 4: Full scan / backfill -->
-          <rect x="274" y="272" width="218" height="64" rx="10" class="svg-node" />
-          <text x="290" y="295" class="svg-chip-tx">{{ isKo ? '대용량 내보내기 / 백필' : 'Large export / migration backfill' }}</text>
-          <text x="290" y="315" class="svg-node-sub">{{ isKo ? 'OOM 방지 필수' : 'Must stay memory-bounded' }}</text>
-          <line x1="492" y1="304" x2="532" y2="304" class="svg-edge-blue" marker-end="url(#rd-blue)" />
-          <rect x="536" y="272" width="400" height="64" rx="10" class="svg-node-blue" />
-          <text x="552" y="295" class="svg-mono svg-blue-title">query.stream({ pageSize }) + bulkUpdate()</text>
-          <text x="552" y="315" class="svg-blue-sub">{{ isKo ? 'AsyncIterable 청크 스트리밍 + 500-op 동시성 제어 쓰기' : 'AsyncIterable cursor chunks + 500-op concurrency-bounded writes' }}</text>
-        </svg>
+            <path d="M198,230 C233,230 235,360 269,360" class="svg-edge-blue" marker-end="url(#rd-blue)" />
+            <rect x="274" y="324" width="220" height="72" rx="10" class="svg-node" />
+            <text x="288" y="349" class="svg-node-title">{{ isKo ? '문서를 순차 처리' : 'Process results incrementally' }}</text>
+            <text x="288" y="368" class="svg-node-sub">{{ isKo ? '내보내기 또는 백필' : 'Export or backfill' }}</text>
+            <line x1="494" y1="360" x2="527" y2="360" class="svg-edge-blue" marker-end="url(#rd-blue)" />
+            <rect x="532" y="324" width="404" height="72" rx="10" class="svg-node-blue" />
+            <text x="546" y="349" class="svg-mono svg-node-title">query.stream()</text>
+            <text x="546" y="368" class="svg-node-sub">pageSize · signal · maxPages · maxItems</text>
+            <text x="546" y="384" class="svg-node-sub">{{ isKo ? '커서로 페이지를 가져와 문서를 하나씩 전달' : 'Fetches cursor pages and yields individual documents' }}</text>
+          </svg>
+        </div>
       </div>
     </template>
 
-    <!-- ================================================================
-         4. PAGINATION & BULK CHUNKING ENGINE
-         ================================================================ -->
     <template v-else-if="variant === 'paginate-bulk'">
       <div class="dg-shell">
         <div class="dg-bar">
-          <span class="dg-bar-tag">STREAMING &amp; BULK ENGINE</span>
-          <span class="dg-bar-title">
-            {{ isKo ? 'stream() → 500-op 청킹 → 부분 실패 복구(PartialBulkWriteError) 파이프라인' : 'stream() → 500-op Auto-Chunking → PartialBulkWriteError Recovery Pipeline' }}
-          </span>
+          <span class="dg-bar-tag">PAGINATION &amp; BULK WRITES</span>
+          <span class="dg-bar-title">{{ isKo ? '커서 페이지네이션, 스트리밍, 벌크 쓰기' : 'Cursor Pagination, Streaming, and Bulk Writes' }}</span>
         </div>
+        <div class="dg-scroll">
+          <svg
+            class="dg-svg"
+            viewBox="0 0 960 400"
+            role="img"
+            :aria-label="isKo ? '커서 페이지의 반복 조회와 벌크 쓰기 청크 처리' : 'Cursor page iteration and chunked bulk writes'"
+          >
+            <title>{{ isKo ? '커서 페이지의 반복 조회와 벌크 쓰기 청크 처리' : 'Cursor page iteration and chunked bulk writes' }}</title>
+            <defs>
+              <marker id="pb-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+              </marker>
+              <marker id="pb-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+              </marker>
+              <marker id="pb-red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-red" />
+              </marker>
+            </defs>
 
-        <svg
-          class="dg-svg"
-          viewBox="0 0 960 230"
-          role="img"
-          :aria-label="isKo ? '스트리밍 및 벌크 청킹 파이프라인' : 'Streaming and bulk chunking pipeline'"
-        >
-          <defs>
-            <marker id="pb-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
-            </marker>
-            <marker id="pb-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
-            </marker>
-            <marker id="pb-red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-red" />
-            </marker>
-          </defs>
+            <rect x="20" y="18" width="920" height="132" rx="13" class="svg-band-blue" />
+            <text x="36" y="40" class="svg-zone-label">{{ isKo ? '읽기 · 커서로 다음 페이지 요청' : 'READ · FETCH THE NEXT CURSOR PAGE' }}</text>
+            <rect x="36" y="54" width="286" height="80" rx="10" class="svg-node-blue" />
+            <text x="50" y="79" class="svg-mono svg-node-title">paginate({ pageSize, cursor })</text>
+            <text x="50" y="98" class="svg-node-sub">startAfter(…cursor) · limit(pageSize + 1)</text>
+            <text x="50" y="114" class="svg-node-sub">{{ isKo ? '정렬에 __name__이 없으면 끝에 추가' : 'Appends __name__ if absent from ordering' }}</text>
+            <line x1="322" y1="94" x2="345" y2="94" class="svg-edge-blue" marker-end="url(#pb-blue)" />
+            <rect x="350" y="54" width="276" height="80" rx="10" class="svg-node" />
+            <text x="364" y="79" class="svg-mono svg-node-title">{ items, nextCursor, hasMore }</text>
+            <text x="364" y="98" class="svg-node-sub">{{ isKo ? '여분 문서로 hasMore를 확인' : 'Uses the extra row to detect hasMore' }}</text>
+            <text x="364" y="114" class="svg-node-sub">{{ isKo ? '다음 커서는 현재 페이지의 마지막 스냅샷 기준' : 'Next cursor uses the last page snapshot' }}</text>
+            <line x1="626" y1="94" x2="649" y2="94" class="svg-edge-blue" marker-end="url(#pb-blue)" />
+            <rect x="654" y="54" width="270" height="80" rx="10" class="svg-node-blue" />
+            <text x="668" y="79" class="svg-mono svg-node-title">stream(options)</text>
+            <text x="668" y="98" class="svg-node-sub">{{ isKo ? 'pageSize 기본값 100 · signal로 중단 확인' : 'pageSize defaults to 100 · checks signal' }}</text>
+            <text x="668" y="114" class="svg-node-sub">{{ isKo ? 'maxPages · maxItems로 상한 지정' : 'Bound work with maxPages and maxItems' }}</text>
 
-          <rect x="24" y="40" width="180" height="84" rx="10" class="svg-node-blue" />
-          <text x="114" y="66" text-anchor="middle" class="svg-mono svg-blue-title">query.stream()</text>
-          <text x="114" y="86" text-anchor="middle" class="svg-node-sub">pageSize: 100 (default)</text>
-          <text x="114" y="104" text-anchor="middle" class="svg-blue-sub">O(pageSize) RAM</text>
+            <rect x="20" y="168" width="920" height="156" rx="13" class="svg-band-amber" />
+            <text x="36" y="190" class="svg-zone-label">{{ isKo ? '쓰기 · bulkUpdate() / bulkDelete()' : 'WRITE · bulkUpdate() / bulkDelete()' }}</text>
+            <rect x="36" y="205" width="274" height="103" rx="10" class="svg-node-amber" />
+            <text x="50" y="230" class="svg-mono svg-node-title">chunkSize · concurrency</text>
+            <text x="50" y="249" class="svg-node-sub">{{ isKo ? '먼저 전체 입력을 검증' : 'Validate all inputs before committing' }}</text>
+            <text x="50" y="265" class="svg-node-sub">{{ isKo ? '어댑터 한도 내에서 최대 500개로 분할' : 'Split at the adapter limit, capped at 500' }}</text>
+            <text x="50" y="281" class="svg-node-sub">{{ isKo ? '기본 concurrency: 1' : 'Default concurrency: 1' }}</text>
+            <line x1="310" y1="256" x2="337" y2="256" class="svg-edge-amber" marker-end="url(#pb-amber)" />
+            <rect x="342" y="205" width="252" height="103" rx="10" class="svg-node" />
+            <text x="356" y="230" class="svg-mono svg-node-title">batch.commit()</text>
+            <text x="356" y="249" class="svg-node-sub">{{ isKo ? '청크마다 독립적으로 원자적 커밋' : 'One atomic commit per chunk' }}</text>
+            <text x="356" y="265" class="svg-node-sub">MAX_BATCH_WRITES = 500</text>
+            <text x="356" y="281" class="svg-node-sub">{{ isKo ? '모두 성공하면 Promise<void> 완료' : 'Resolves with void if all chunks succeed' }}</text>
+            <line x1="594" y1="256" x2="621" y2="256" class="svg-edge-red" marker-end="url(#pb-red)" />
+            <rect x="626" y="205" width="298" height="103" rx="10" class="svg-node-red" />
+            <text x="640" y="230" class="svg-mono svg-node-title">PartialBulkWriteError</text>
+            <text x="640" y="249" class="svg-node-sub">{{ isKo ? '성공한 ID: succeededIds' : 'Committed IDs: succeededIds' }}</text>
+            <text x="640" y="265" class="svg-node-sub">{{ isKo ? '실패한 청크: failedChunks' : 'Failed batches: failedChunks' }}</text>
+            <text x="640" y="281" class="svg-node-sub">{{ isKo ? '시도하지 않은 ID: skippedIds' : 'Unattempted IDs: skippedIds' }}</text>
 
-          <line x1="204" y1="82" x2="238" y2="82" class="svg-edge-amber" marker-end="url(#pb-amber)" />
-
-          <rect x="242" y="40" width="212" height="84" rx="10" class="svg-node-amber" />
-          <text x="348" y="66" text-anchor="middle" class="svg-mono svg-node-title">Bulk Chunker</text>
-          <text x="348" y="86" text-anchor="middle" class="svg-node-sub">chunkSize ≤ 500 (default 500)</text>
-          <text x="348" y="104" text-anchor="middle" class="svg-amber-sm">concurrency: N (500/50/5)</text>
-
-          <line x1="454" y1="82" x2="488" y2="82" class="svg-edge-amber" marker-end="url(#pb-amber)" />
-
-          <rect x="492" y="40" width="194" height="84" rx="10" class="svg-node" />
-          <text x="589" y="66" text-anchor="middle" class="svg-mono svg-node-title">WriteBatch Commits</text>
-          <text x="589" y="86" text-anchor="middle" class="svg-node-sub">{{ isKo ? '청크 단위 원자적 커밋' : 'Atomic per chunk only' }}</text>
-          <text x="589" y="104" text-anchor="middle" class="svg-mono svg-muted-sm">Chunk #1 · #2 · #3 …</text>
-
-          <!-- Success & Partial Error split -->
-          <path d="M686,62 L728,62 L728,44 L754,44" class="svg-edge-emerald" marker-end="url(#pb-emerald)" />
-          <path d="M686,102 L728,102 L728,130 L754,130" class="svg-edge-red" marker-end="url(#pb-red)" />
-
-          <rect x="758" y="18" width="178" height="54" rx="9" class="svg-node-emerald" />
-          <text x="847" y="41" text-anchor="middle" class="svg-mono svg-emerald-sub">All Chunks OK</text>
-          <text x="847" y="59" text-anchor="middle" class="svg-node-sub">return BulkWriteResult</text>
-
-          <rect x="758" y="96" width="178" height="72" rx="9" class="svg-node-red" />
-          <text x="847" y="118" text-anchor="middle" class="svg-mono svg-red-sm">PartialBulkWriteError</text>
-          <text x="847" y="137" text-anchor="middle" class="svg-node-sub">completedChunks</text>
-          <text x="847" y="154" text-anchor="middle" class="svg-node-sub">failedChunks[] → retry</text>
-
-          <rect x="24" y="180" width="912" height="32" rx="8" class="svg-dark-strip" />
-          <text x="480" y="200" text-anchor="middle" class="svg-mono svg-dark-strip-tx">
-            {{
-              isKo
-                ? '주의: 벌크 작업은 청크 간 비원자적입니다 — 재시도 가능한 멱등(idempotent) 업데이트로 설계하고 failedChunks를 재실행하세요'
-                : 'Note: Bulk ops are non-atomic across chunks — design idempotent updates and replay failedChunks on PartialBulkWriteError'
-            }}
-          </text>
-        </svg>
+            <rect x="20" y="342" width="920" height="40" rx="8" class="svg-dark-strip" />
+            <text x="480" y="363" text-anchor="middle" class="svg-dark-strip-tx">
+              {{ isKo ? '부분 실패 시 커밋 여부와 쓰기의 멱등성을 확인한 뒤 재시도 범위를 정합니다.' : 'After a partial failure, check commit status and write idempotency before retrying.' }}
+            </text>
+          </svg>
+        </div>
       </div>
     </template>
 
-    <!-- ================================================================
-         5. TRANSACTION LIFECYCLE & ERROR RECOVERY PLAYBOOK
-         ================================================================ -->
     <template v-else-if="variant === 'tx-lifecycle'">
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">TRANSACTIONS · ERRORS · RECOVERY</span>
-            <span class="dg-mono-muted">src/core/{transaction,bulk,archiving,errors}.ts</span>
+            <span class="dg-pill-amber">TRANSACTIONS &amp; ERRORS</span>
+            <span class="dg-mono-muted">src/core/{database,transaction,errors}.ts · src/adapters/web.ts</span>
           </div>
           <div class="dg-hero-title">
-            {{ isKo ? '원자적 쓰기 선택 기준 & 트랜잭션 읽기-우선(Read-Before-Write) 모델' : 'Atomic Write Primitive Selector & Read-Before-Write Transaction Model' }}
+            {{ isKo ? '트랜잭션 실행 순서와 오류 처리' : 'Transaction Order and Error Handling' }}
           </div>
           <div class="dg-hero-sub">
-            {{
-              isKo
-                ? '단건 쓰기 · db.batch(≤500) · db.transaction(OCC 재시도) · bulkWrite 경계와 에러 복구 분기'
-                : 'Decision boundary across single writes, db.batch (≤500), db.transaction (OCC retries), and bulk chunking'
-            }}
+            {{ isKo ? '트랜잭션에서는 읽기를 끝낸 뒤 쓰기를 등록합니다. Web의 create()는 존재 여부도 검사합니다.' : 'Finish transaction reads before queuing writes. Web create() also checks document existence.' }}
           </div>
         </div>
+        <div class="dg-scroll">
+          <svg
+            class="dg-svg"
+            viewBox="0 0 960 590"
+            role="img"
+            :aria-label="isKo ? '트랜잭션의 읽기 우선 규칙, Web create 승격 및 오류 계층' : 'Transaction read-before-write rule, Web create promotion, and error hierarchy'"
+          >
+            <title>{{ isKo ? '트랜잭션의 읽기 우선 규칙, Web create 승격 및 오류 계층' : 'Transaction read-before-write rule, Web create promotion, and error hierarchy' }}</title>
+            <defs>
+              <marker id="tl-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+              </marker>
+              <marker id="tl-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+              </marker>
+              <marker id="tl-red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-red" />
+              </marker>
+              <marker id="tl-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
+              </marker>
+            </defs>
 
-        <svg
-          class="dg-svg"
-          viewBox="0 0 960 350"
-          role="img"
-          :aria-label="isKo ? '트랜잭션 라이프사이클 및 쓰기 선택 모델' : 'Transaction lifecycle and write selection model'"
-        >
-          <defs>
-            <marker id="tx-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
-            </marker>
-            <marker id="tx-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
-            </marker>
-            <marker id="tx-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
-            </marker>
-            <marker id="tx-red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-red" />
-            </marker>
-          </defs>
+            <rect x="20" y="18" width="920" height="98" rx="13" class="svg-band" />
+            <text x="36" y="40" class="svg-zone-label">{{ isKo ? '작업에 맞는 쓰기 API' : 'WRITE API BY WORKLOAD' }}</text>
+            <rect x="36" y="50" width="206" height="54" rx="10" class="svg-node" />
+            <text x="50" y="75" class="svg-mono svg-node-title">doc.update()</text>
+            <text x="50" y="94" class="svg-node-sub">{{ isKo ? '문서 한 건 수정' : 'Update a single document' }}</text>
+            <rect x="256" y="50" width="212" height="54" rx="10" class="svg-node-blue" />
+            <text x="270" y="75" class="svg-mono svg-node-title">db.batch(fn)</text>
+            <text x="270" y="94" class="svg-node-sub">{{ isKo ? '여러 쓰기를 한 번에 커밋' : 'Commit writes together' }}</text>
+            <rect x="482" y="50" width="220" height="54" rx="10" class="svg-node-amber" />
+            <text x="496" y="75" class="svg-mono svg-node-title">db.transaction(fn)</text>
+            <text x="496" y="94" class="svg-node-sub">{{ isKo ? '읽은 값에 따라 쓰기' : 'Write based on reads' }}</text>
+            <rect x="716" y="50" width="208" height="54" rx="10" class="svg-node-emerald" />
+            <text x="730" y="75" class="svg-mono svg-node-title">bulkUpdate()</text>
+            <text x="730" y="94" class="svg-node-sub">{{ isKo ? '여러 배치로 나눠 처리' : 'Split work into batches' }}</text>
 
-          <!-- Top: Write Primitive Strip -->
-          <rect x="20" y="18" width="920" height="106" rx="13" class="svg-band" />
-          <text x="36" y="40" class="svg-zone-label">CHOOSE THE RIGHT WRITE PRIMITIVE</text>
+            <rect x="20" y="128" width="920" height="148" rx="13" class="svg-band-amber" />
+            <text x="36" y="150" class="svg-zone-label">{{ isKo ? 'db.transaction(fn) · 읽기 후 쓰기' : 'db.transaction(fn) · READS BEFORE WRITES' }}</text>
+            <rect x="36" y="163" width="198" height="66" rx="10" class="svg-node-blue" />
+            <text x="50" y="188" class="svg-node-title">{{ isKo ? '문서 읽기' : 'Read documents' }}</text>
+            <text x="50" y="207" class="svg-node-sub">tx.get() · tx.getMany()</text>
+            <line x1="234" y1="196" x2="260" y2="196" class="svg-edge-amber" marker-end="url(#tl-amber)" />
+            <rect x="265" y="163" width="198" height="66" rx="10" class="svg-node" />
+            <text x="279" y="188" class="svg-node-title">{{ isKo ? '쓰기 여부 결정' : 'Decide what to write' }}</text>
+            <text x="279" y="207" class="svg-node-sub">{{ isKo ? '콜백은 다시 실행될 수 있음' : 'The callback may run again' }}</text>
+            <line x1="463" y1="196" x2="489" y2="196" class="svg-edge-amber" marker-end="url(#tl-amber)" />
+            <rect x="494" y="163" width="198" height="66" rx="10" class="svg-node-amber" />
+            <text x="508" y="188" class="svg-node-title">{{ isKo ? '쓰기 등록' : 'Queue writes' }}</text>
+            <text x="508" y="207" class="svg-node-sub">tx.create() · tx.update()</text>
+            <line x1="692" y1="196" x2="718" y2="196" class="svg-edge-emerald" marker-end="url(#tl-emerald)" />
+            <rect x="723" y="163" width="201" height="66" rx="10" class="svg-node-emerald" />
+            <text x="737" y="188" class="svg-node-title">{{ isKo ? '원자적 커밋' : 'Commit atomically' }}</text>
+            <text x="737" y="207" class="svg-node-sub">{{ isKo ? '성공하면 콜백 결과 반환' : 'Returns the callback result' }}</text>
+            <path d="M823,229 V253 H135 V233" class="svg-edge-red-dashed" marker-end="url(#tl-red)" />
+            <rect x="307" y="242" width="346" height="22" rx="7" class="svg-label-pill" />
+            <text x="480" y="257" text-anchor="middle" class="svg-red-sm">{{ isKo ? '충돌 시 어댑터가 콜백을 다시 실행할 수 있음' : 'An adapter may retry the callback on contention' }}</text>
 
-          <rect x="36" y="52" width="206" height="58" rx="9" class="svg-node" />
-          <text x="50" y="73" class="svg-mono svg-chip-tx">doc.create / update</text>
-          <text x="50" y="92" class="svg-node-sub">{{ isKo ? '1개 문서 · 서버 센티넬 포함' : 'Single doc · atomic sentinels' }}</text>
+            <rect x="20" y="294" width="920" height="130" rx="13" class="svg-band-blue" />
+            <text x="36" y="316" class="svg-zone-label">{{ isKo ? 'Web · create()가 있는 배치는 트랜잭션으로 커밋' : 'WEB · BATCHES WITH create() COMMIT VIA A TRANSACTION' }}</text>
+            <rect x="36" y="330" width="254" height="78" rx="10" class="svg-node-blue" />
+            <text x="50" y="355" class="svg-mono svg-node-title">runTransaction()</text>
+            <text x="50" y="374" class="svg-node-sub">{{ isKo ? '단건 create()에도 적용' : 'Also used for standalone create()' }}</text>
+            <text x="50" y="390" class="svg-node-sub">{{ isKo ? '쓰기 전에 전제 조건 검사' : 'Checks preconditions before writes' }}</text>
+            <line x1="290" y1="369" x2="324" y2="369" class="svg-edge-blue" marker-end="url(#tl-blue)" />
+            <rect x="329" y="330" width="258" height="78" rx="10" class="svg-node" />
+            <text x="343" y="355" class="svg-mono svg-node-title">Promise.all(…)</text>
+            <text x="343" y="374" class="svg-node-sub">{{ isKo ? '필요한 문서의 존재 여부를 병렬 확인' : 'Reads required existence checks in parallel' }}</text>
+            <text x="343" y="390" class="svg-node-sub">{{ isKo ? '검사를 통과하면 쓰기 등록' : 'Queues writes if checks pass' }}</text>
+            <line x1="587" y1="369" x2="621" y2="369" class="svg-edge-red" marker-end="url(#tl-red)" />
+            <rect x="626" y="330" width="298" height="78" rx="10" class="svg-node-red" />
+            <text x="640" y="355" class="svg-mono svg-node-title">DocumentAlreadyExistsError</text>
+            <text x="640" y="374" class="svg-node-sub">code: 'already-exists'</text>
+            <text x="640" y="390" class="svg-node-sub">{{ isKo ? 'create 대상이 이미 있으면 발생' : 'Thrown if the create target exists' }}</text>
 
-          <rect x="256" y="52" width="212" height="58" rx="9" class="svg-node-blue" />
-          <text x="270" y="73" class="svg-mono svg-blue-title">db.batch(fn)</text>
-          <text x="270" y="92" class="svg-node-sub">{{ isKo ? '≤500 쓰기 · 읽기 의존성 없음' : '≤500 writes · no prior reads' }}</text>
-
-          <rect x="482" y="52" width="220" height="58" rx="9" class="svg-node-amber" />
-          <text x="496" y="73" class="svg-mono svg-node-title">db.transaction(fn)</text>
-          <text x="496" y="92" class="svg-amber-sm">{{ isKo ? '읽기 후 조건부 원자적 쓰기' : 'Read-modify-write + OCC retry' }}</text>
-
-          <rect x="716" y="52" width="208" height="58" rx="9" class="svg-node-emerald" />
-          <text x="730" y="73" class="svg-mono svg-emerald-sub">bulkCreate / Update / Del</text>
-          <text x="730" y="92" class="svg-node-sub">{{ isKo ? '>500건 자동 청킹 (비원자적)' : '>500 auto-chunk (non-atomic)' }}</text>
-
-          <!-- Bottom: Transaction Read-Before-Write & Retry Loop -->
-          <rect x="20" y="142" width="920" height="190" rx="13" class="svg-band-amber" />
-          <text x="36" y="164" class="svg-zone-label">TRANSACTION EXECUTION &amp; RETRY LOOP</text>
-
-          <rect x="36" y="182" width="186" height="78" rx="10" class="svg-node-blue" />
-          <text x="129" y="206" text-anchor="middle" class="svg-mono svg-blue-title">Phase 1: ALL Reads</text>
-          <text x="129" y="225" text-anchor="middle" class="svg-node-sub">tx.get / tx.getOrThrow</text>
-          <text x="129" y="243" text-anchor="middle" class="svg-node-sub">tx.getMany([refs])</text>
-
-          <line x1="222" y1="221" x2="258" y2="221" class="svg-edge-amber" marker-end="url(#tx-amber)" />
-
-          <rect x="262" y="182" width="194" height="78" rx="10" class="svg-node" />
-          <text x="359" y="206" text-anchor="middle" class="svg-mono svg-node-title">Phase 2: Pure Logic</text>
-          <text x="359" y="225" text-anchor="middle" class="svg-node-sub">{{ isKo ? '외부 부작용(이메일/결제) 금지' : 'No external side effects' }}</text>
-          <text x="359" y="243" text-anchor="middle" class="svg-amber-sm">{{ isKo ? '재시도 시 여러 번 실행됨' : 'May re-run on contention' }}</text>
-
-          <line x1="456" y1="221" x2="492" y2="221" class="svg-edge-amber" marker-end="url(#tx-amber)" />
-
-          <rect x="496" y="182" width="196" height="78" rx="10" class="svg-node-amber" />
-          <text x="594" y="206" text-anchor="middle" class="svg-mono svg-node-title">Phase 3: Queue Writes</text>
-          <text x="594" y="225" text-anchor="middle" class="svg-node-sub">tx.create / set / update</text>
-          <text x="594" y="243" text-anchor="middle" class="svg-node-sub">tx.delete / tx.archive</text>
-
-          <line x1="692" y1="221" x2="728" y2="221" class="svg-edge-emerald" marker-end="url(#tx-emerald)" />
-
-          <rect x="732" y="182" width="192" height="78" rx="10" class="svg-node-emerald" />
-          <text x="828" y="206" text-anchor="middle" class="svg-mono svg-emerald-sub">Atomic Commit</text>
-          <text x="828" y="225" text-anchor="middle" class="svg-node-sub">{{ isKo ? '충돌 없으면 결과 반환' : 'Returns callback value' }}</text>
-          <text x="828" y="243" text-anchor="middle" class="svg-mono svg-muted-sm">OdmObserver.onOperation</text>
-
-          <!-- Contention retry loop back -->
-          <path d="M828,260 L828,306 L129,306 L129,264" class="svg-edge-red-dashed" marker-end="url(#tx-red)" />
-          <rect x="318" y="294" width="320" height="24" rx="7" class="svg-label-pill" />
-          <text x="478" y="310" text-anchor="middle" class="svg-mono svg-red-sm">
-            {{ isKo ? 'ABORTED / OCC 충돌 → 자동 재시도 (onRetry 발화)' : 'ABORTED / OCC conflict → auto retry (fires onRetry)' }}
-          </text>
-        </svg>
+            <rect x="20" y="442" width="920" height="130" rx="13" class="svg-band" />
+            <text x="36" y="464" class="svg-zone-label">{{ isKo ? '오류 계층 · src/core/errors.ts' : 'ERROR HIERARCHY · src/core/errors.ts' }}</text>
+            <rect x="36" y="479" width="252" height="78" rx="10" class="svg-node-amber" />
+            <text x="50" y="504" class="svg-mono svg-node-title">OdmError extends Error</text>
+            <text x="50" y="523" class="svg-node-sub">code · retryable</text>
+            <text x="50" y="539" class="svg-node-sub">operation · path · model · cause</text>
+            <line x1="288" y1="518" x2="320" y2="518" class="svg-edge-amber" marker-end="url(#tl-amber)" />
+            <rect x="325" y="479" width="599" height="78" rx="10" class="svg-node" />
+            <text x="339" y="499" class="svg-node-sub">{{ isKo ? '대표 하위 클래스' : 'Selected subclasses' }}</text>
+            <text x="339" y="521" class="svg-mono svg-chip-tx">DocumentNotFoundError · DocumentAlreadyExistsError · TransactionConflictError</text>
+            <text x="339" y="541" class="svg-mono svg-chip-tx">QueryConstraintError · InvalidPathError · PartialBulkWriteError · MigrationError</text>
+          </svg>
+        </div>
       </div>
     </template>
 
-    <!-- ================================================================
-         6. TESTING PYRAMID & DUAL-ADAPTER VERIFICATION
-         ================================================================ -->
     <template v-else-if="variant === 'testing-pyramid'">
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
             <span class="dg-pill-amber">TESTING &amp; BENCHMARKING · v0.5.0</span>
-            <span class="dg-mono-muted">MemoryAdapter · YAML Seeds · Firestore Emulator · Vitest Bench</span>
+            <span class="dg-mono-muted">tests/{unit,emulator,bench} · .github/workflows/ci.yml</span>
           </div>
           <div class="dg-hero-title">
-            {{ isKo ? '3단계 검증 피라미드: 초고속 단위 → 에뮬레이터 이중 어댑터 → 핫패스 벤치마크' : '3-Tier Verification Pyramid: Fast Unit → Dual-Adapter Emulator → Hotpath Bench' }}
+            {{ isKo ? '단위 테스트, 에뮬레이터, 벤치마크' : 'Unit Tests, Emulator Tests, and Benchmarks' }}
           </div>
           <div class="dg-hero-sub">
-            {{
-              isKo
-                ? 'MemoryAdapter로 ms 단위 피드백을 얻고, Firestore Emulator로 Admin+Web 규칙·색인·트랜잭션을 최종 검증합니다'
-                : 'Sub-millisecond feedback on MemoryAdapter, real Rules/Indexes/Tx verification on Emulator, plus Vitest CPU benchmarks'
-            }}
+            {{ isKo ? 'Memory로 로직을 검증하고, Emulator에서 Admin·Web 연동을 확인하며, Vitest로 성능을 측정합니다.' : 'Verify logic in Memory, exercise Admin and Web integrations on the emulator, and measure performance with Vitest.' }}
           </div>
         </div>
+        <div class="dg-scroll">
+          <svg
+            class="dg-svg"
+            viewBox="0 0 960 292"
+            role="img"
+            :aria-label="isKo ? 'Memory 단위 테스트, Firestore Emulator 통합 테스트 및 성능 벤치마크' : 'Memory unit tests, Firestore Emulator integration tests, and benchmarks'"
+          >
+            <title>{{ isKo ? 'Memory 단위 테스트, Firestore Emulator 통합 테스트 및 성능 벤치마크' : 'Memory unit tests, Firestore Emulator integration tests, and benchmarks' }}</title>
+            <defs>
+              <marker id="tp-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
+              </marker>
+              <marker id="tp-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+              </marker>
+            </defs>
 
-        <svg
-          class="dg-svg"
-          viewBox="0 0 960 300"
-          role="img"
-          :aria-label="isKo ? '3단계 테스트 검증 피라미드' : '3-tier testing verification pyramid'"
-        >
-          <defs>
-            <marker id="tp-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
-            </marker>
-            <marker id="tp-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
-            </marker>
-          </defs>
+            <rect x="24" y="24" width="284" height="190" rx="13" class="svg-node-emerald" />
+            <rect x="40" y="40" width="130" height="20" rx="10" class="svg-badge-emerald-bg" />
+            <text x="105" y="54" text-anchor="middle" class="svg-badge-emerald-tx">{{ isKo ? '단위 테스트' : 'UNIT TESTS' }}</text>
+            <text x="40" y="84" class="svg-node-title">Memory adapter</text>
+            <text x="40" y="106" class="svg-mono svg-chip-tx">pnpm test</text>
+            <text x="40" y="132" class="svg-node-sub">maxBatchWrites: 500</text>
+            <text x="40" y="152" class="svg-node-sub">{{ isKo ? '기본적으로 undefined 쓰기를 거부' : 'Rejects undefined writes by default' }}</text>
+            <text x="40" y="172" class="svg-node-sub">{{ isKo ? '문서 오류에 OdmError 하위 클래스 사용' : 'Uses OdmError subclasses for document errors' }}</text>
+            <text x="40" y="192" class="svg-mono svg-node-sub">DocumentAlreadyExistsError</text>
+            <line x1="308" y1="119" x2="333" y2="119" class="svg-edge-amber" marker-end="url(#tp-amber)" />
 
-          <!-- Tier 1 -->
-          <rect x="24" y="24" width="286" height="206" rx="13" class="svg-node-emerald" />
-          <rect x="40" y="40" width="94" height="20" rx="10" class="svg-badge-emerald-bg" />
-          <text x="87" y="53.5" text-anchor="middle" class="svg-mono svg-badge-emerald-tx">TIER 1 · UNIT</text>
-          <text x="40" y="84" class="svg-node-title">MemoryAdapter + YAML Seeds</text>
-          <text x="40" y="106" class="svg-mono svg-emerald-sub">pnpm test (&lt; 1s)</text>
-          <text x="40" y="132" class="svg-node-sub">• {{ isKo ? '네트워크·JDK 불필요, 테스트별 clear()' : 'Zero network/JDK, per-test clear()' }}</text>
-          <text x="40" y="152" class="svg-node-sub">• {{ isKo ? '스키마·마이그레이션·필터·아카이브 검증' : 'Schemas, migrations, filters, archive' }}</text>
-          <text x="40" y="172" class="svg-node-sub">• {{ isKo ? 'seedDatabase() / fixtures.gen.ts 활용' : 'seedDatabase() & fixtures.gen.ts' }}</text>
-          <text x="40" y="206" class="svg-mono svg-muted-sm">Test double (no Rules/Indexes)</text>
+            <rect x="338" y="24" width="284" height="190" rx="13" class="svg-node-amber" />
+            <rect x="354" y="40" width="130" height="20" rx="10" class="svg-badge-amber-bg" />
+            <text x="419" y="54" text-anchor="middle" class="svg-badge-amber-tx">{{ isKo ? '통합 테스트' : 'INTEGRATION TESTS' }}</text>
+            <text x="354" y="84" class="svg-node-title">Firestore Emulator</text>
+            <text x="354" y="106" class="svg-mono svg-chip-tx">pnpm test:emulator:exec</text>
+            <text x="354" y="132" class="svg-node-sub">Temurin JDK 25 (CI)</text>
+            <text x="354" y="152" class="svg-node-sub">{{ isKo ? 'Admin 및 Web SDK 연동 검증' : 'Exercises Admin and Web SDK integrations' }}</text>
+            <text x="354" y="172" class="svg-node-sub">{{ isKo ? '트랜잭션·쿼리·변환 동작 검증' : 'Covers transactions, queries, and converters' }}</text>
+            <text x="354" y="192" class="svg-mono svg-node-sub">127.0.0.1:8080</text>
+            <line x1="622" y1="119" x2="647" y2="119" class="svg-edge-blue" marker-end="url(#tp-blue)" />
 
-          <line x1="310" y1="127" x2="334" y2="127" class="svg-edge-amber" marker-end="url(#tp-amber)" />
-
-          <!-- Tier 2 -->
-          <rect x="338" y="24" width="286" height="206" rx="13" class="svg-node-amber" />
-          <rect x="354" y="40" width="126" height="20" rx="10" class="svg-badge-amber-bg" />
-          <text x="417" y="53.5" text-anchor="middle" class="svg-mono svg-badge-amber-tx">TIER 2 · EMULATOR</text>
-          <text x="354" y="84" class="svg-node-title">Admin + Web Dual-Adapter</text>
-          <text x="354" y="106" class="svg-mono svg-amber-sm">pnpm test:emulator:exec</text>
-          <text x="354" y="132" class="svg-node-sub">• {{ isKo ? '동일 스위트를 Admin & Web 양쪽 실행' : 'Same suite on Admin & Web SDKs' }}</text>
-          <text x="354" y="152" class="svg-node-sub">• {{ isKo ? 'Zod v4 + Valibot 교차 검증' : 'Zod v4 + Valibot matrix' }}</text>
-          <text x="354" y="172" class="svg-node-sub">• {{ isKo ? 'firestore.rules · 실제 Timestamp · OCC' : 'Real Rules, Timestamps, Tx OCC' }}</text>
-          <text x="354" y="206" class="svg-mono svg-muted-sm">127.0.0.1:8080 · JDK 21+</text>
-
-          <line x1="624" y1="127" x2="648" y2="127" class="svg-edge-blue" marker-end="url(#tp-blue)" />
-
-          <!-- Tier 3 -->
-          <rect x="652" y="24" width="284" height="206" rx="13" class="svg-node-blue" />
-          <rect x="668" y="40" width="108" height="20" rx="10" class="svg-badge-blue-bg" />
-          <text x="722" y="53.5" text-anchor="middle" class="svg-mono svg-badge-blue-tx">TIER 3 · BENCH</text>
-          <text x="668" y="84" class="svg-blue-title">Vitest CPU Hotpath Bench</text>
-          <text x="668" y="106" class="svg-mono svg-blue-sub">pnpm bench</text>
-          <text x="668" y="132" class="svg-node-sub">• {{ isKo ? 'ConverterPipeline 제로카피 측정' : 'ConverterPipeline zero-copy ops/s' }}</text>
-          <text x="668" y="152" class="svg-node-sub">• {{ isKo ? 'stripUpdateFields & Touched 검증' : 'stripUpdateFields & Touched cost' }}</text>
-          <text x="668" y="172" class="svg-node-sub">• {{ isKo ? '네트워크 노이즈 배제한 순수 CPU 회귀' : 'Pure CPU regression (no network)' }}</text>
-          <text x="668" y="206" class="svg-mono svg-muted-sm">tests/bench/*.bench.ts</text>
-
-          <!-- Bottom CI bar -->
-          <rect x="24" y="248" width="912" height="34" rx="8" class="svg-dark-strip" />
-          <text x="480" y="269" text-anchor="middle" class="svg-mono svg-dark-strip-tx">
-            CI Gate: pnpm check:release &amp;&amp; pnpm typecheck &amp;&amp; pnpm build &amp;&amp; pnpm test &amp;&amp; pnpm test:emulator:exec
-          </text>
-        </svg>
+            <rect x="652" y="24" width="284" height="190" rx="13" class="svg-node-blue" />
+            <rect x="668" y="40" width="130" height="20" rx="10" class="svg-badge-blue-bg" />
+            <text x="733" y="54" text-anchor="middle" class="svg-badge-blue-tx">{{ isKo ? '성능 측정' : 'BENCHMARKS' }}</text>
+            <text x="668" y="84" class="svg-node-title">Vitest</text>
+            <text x="668" y="106" class="svg-mono svg-chip-tx">pnpm bench</text>
+            <text x="668" y="132" class="svg-node-sub">{{ isKo ? 'ConverterPipeline 빠른 경로 측정' : 'Measures ConverterPipeline fast paths' }}</text>
+            <text x="668" y="152" class="svg-node-sub">{{ isKo ? '평면·중첩 필드 제거 비용 비교' : 'Compares flat and nested field stripping' }}</text>
+            <text x="668" y="172" class="svg-node-sub">{{ isKo ? 'Memory에서 조회·집계·벌크 작업 측정' : 'Measures reads, aggregation, and bulk in Memory' }}</text>
+            <text x="668" y="192" class="svg-mono svg-node-sub">tests/bench/*.bench.ts</text>
+            <rect x="24" y="232" width="912" height="42" rx="8" class="svg-dark-strip" />
+            <text x="480" y="250" text-anchor="middle" class="svg-mono svg-dark-strip-tx">CI · pnpm typecheck → pnpm build → pnpm check:release</text>
+            <text x="480" y="266" text-anchor="middle" class="svg-mono svg-dark-strip-sub">pnpm test → pnpm test:emulator:exec</text>
+          </svg>
+        </div>
       </div>
     </template>
   </figure>
