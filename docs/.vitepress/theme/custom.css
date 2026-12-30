@@ -327,6 +327,12 @@ html {
   box-shadow: var(--tf-shadow-sm);
 }
 
+.vp-doc img[src*='architecture-overview'] {
+  border-radius: 16px;
+  box-shadow: var(--tf-shadow-md);
+  margin: 20px 0 24px;
+}
+
 .vp-doc table {
   display: table;
   width: 100%;
