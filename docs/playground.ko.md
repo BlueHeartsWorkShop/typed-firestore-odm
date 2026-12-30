@@ -4,21 +4,21 @@ aside: false
 
 [English](./playground.md)
 
-# YAML 코드 생성 플레이그라운드
+# YAML-First 인터랙티브 플레이그라운드
 
-YAML 모델 정의를 편집하면 생성되는 TypeScript가 실시간으로 갱신됩니다. 이 플레이그라운드는 `@blueheartsworkshop/typed-firestore-odm/codegen`과 정확히 동일한 엔진을 브라우저에서 로컬로 실행하며, 서버 왕복이 전혀 없습니다.
+단일 `models.yaml` 정의를 편집하면 브라우저에서 **4종의 프로덕션 아티팩트**(**`models.gen.ts`**, **`firestore.rules`**, **`firestore.indexes.json`**, **`fixtures.gen.ts`**)가 실시간으로 생성됩니다. `@blueheartsworkshop/typed-firestore-odm/codegen` 엔진이 로컬 브라우저에서 직접 실행되며 서버 왕복이 전혀 없습니다.
 
 <YamlPlayground locale="ko" />
 
 ## 다음 단계
 
-- 전체 YAML 문법은 [YAML 코드 생성](./yaml-codegen.ko.md)에서 확인하고, 터미널에서는 `typed-firestore-odm generate` / `validate` / `seed --dry-run` / `odm.config.yaml`로 실행하세요.
-- 생성된 `models` 맵을 Admin, Web, 인메모리 어댑터와 함께 `createTypedDatabase`에 전달하세요. 내보내는 모든 심볼과 런타임 요구 사항은 [API 레퍼런스](./api.ko.md)를 참고하세요.
-- 제로코드진 런타임 로더: `@blueheartsworkshop/typed-firestore-odm/yaml`에서 `{ defineDatabaseFromYaml, loadDatabaseFromFile }`를 임포트하여 코드 생성 없이 YAML 모델을 직접 실행하세요.
+- **코드젠 없는 런타임 직접 로드**: `@blueheartsworkshop/typed-firestore-odm/yaml` (`defineDatabaseFromYaml` / `loadDatabaseFromFile`)으로 같은 YAML을 런타임에서 바로 실행할 수 있습니다.
+- **4종 아티팩트 CLI 생성**: 터미널에서 `typed-firestore-odm generate --indexes --rules --fixtures`로 파일을 생성하고, CI에서는 `typed-firestore-odm validate`, 시딩은 `typed-firestore-odm seed --dry-run`으로 실행하세요.
+- `ref(target)`, `$param` 스코프, `hooks`/`transforms`, `seeds`, 멀티파일 `odm.config.yaml` 등 전체 문법은 [YAML-First 가이드](./yaml-codegen.ko.md)에서, 모든 내보내기 심볼은 [API 레퍼런스](./api.ko.md)에서 확인하세요.
 
 ```ts
 import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
-import { createTypedDatabase } from './db/models.gen';
+import { loadDatabaseFromFile } from '@blueheartsworkshop/typed-firestore-odm/yaml';
 
-const db = createTypedDatabase(createAdminAdapter(firestore));
+const db = loadDatabaseFromFile('./models.yaml', createAdminAdapter(firestore));
 ```

@@ -59,6 +59,15 @@ export default withMermaid(
 
     head: [
       ['link', { rel: 'icon', type: 'image/svg+xml', href: '/typed-firestore-odm/favicon.svg' }],
+      ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
+      ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
+      [
+        'link',
+        {
+          rel: 'stylesheet',
+          href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap',
+        },
+      ],
       ['meta', { name: 'theme-color', content: '#f59e0b' }],
       ['meta', { name: 'keywords', content: seoKeywords }],
       ['meta', { name: 'author', content: 'BlueHeartsWorkShop' }],
@@ -110,15 +119,23 @@ export default withMermaid(
           'Type-safe Firestore ODM with Standard Schema v1, YAML-First declarative models, converter pipelines, and Admin/Web/Memory adapters. Runtime YAML loader and CLI (init, generate, validate, seed).',
         themeConfig: {
           nav: [
-            { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|comparison)' },
+            { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|recipes|comparison)' },
             {
-              text: 'Production Manuals',
+              text: 'Manuals',
               link: '/schemas-and-migrations',
               activeMatch: '^/(schemas-and-migrations|queries-and-performance|transactions-and-errors|testing)',
             },
             { text: 'Playground', link: '/playground', activeMatch: '^/playground' },
-            { text: 'API Reference', link: '/api', activeMatch: '^/api' },
-            { text: 'Releasing', link: '/releasing' },
+            { text: 'API', link: '/api', activeMatch: '^/api' },
+            {
+              text: 'v0.5.0',
+              items: [
+                { text: 'Changelog', link: `${repoUrl}/blob/main/CHANGELOG.md` },
+                { text: 'GitHub Releases', link: `${repoUrl}/releases` },
+                { text: 'npm Package', link: 'https://www.npmjs.com/package/@blueheartsworkshop/typed-firestore-odm' },
+                { text: 'Releasing Guide', link: '/releasing' },
+              ],
+            },
           ],
           sidebar: [
             {
@@ -169,15 +186,23 @@ export default withMermaid(
           'Standard Schema v1, YAML-First 선언형 모델, 컨버터 파이프라인, Admin/Web/Memory 어댑터를 지원하는 타입 안전 Firestore ODM. 런타임 YAML 로더 (@blueheartsworkshop/typed-firestore-odm/yaml) 및 CLI (init, generate, validate, seed).',
         themeConfig: {
           nav: [
-            { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|comparison)' },
+            { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|recipes|comparison)' },
             {
-              text: '프로덕션 매뉴얼',
+              text: '매뉴얼',
               link: '/ko/schemas-and-migrations',
               activeMatch: '^/ko/(schemas-and-migrations|queries-and-performance|transactions-and-errors|testing)',
             },
             { text: '플레이그라운드', link: '/ko/playground', activeMatch: '^/ko/playground' },
-            { text: 'API 레퍼런스', link: '/ko/api', activeMatch: '^/ko/api' },
-            { text: '릴리스', link: '/ko/releasing' },
+            { text: 'API', link: '/ko/api', activeMatch: '^/ko/api' },
+            {
+              text: 'v0.5.0',
+              items: [
+                { text: '변경 이력 (Changelog)', link: `${repoUrl}/blob/main/CHANGELOG.ko.md` },
+                { text: 'GitHub Releases', link: `${repoUrl}/releases` },
+                { text: 'npm 패키지', link: 'https://www.npmjs.com/package/@blueheartsworkshop/typed-firestore-odm' },
+                { text: '릴리스 가이드', link: '/ko/releasing' },
+              ],
+            },
           ],
           sidebar: [
             {
@@ -235,6 +260,7 @@ export default withMermaid(
     },
 
     themeConfig: {
+      logo: '/logo.svg',
       search: {
         provider: 'local',
       },
