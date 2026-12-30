@@ -2,7 +2,7 @@
 
 # 테스트
 
-`@blueheartsworkshop/typed-firestore-odm` v0.5.0은 문제가 발생할 경계에 맞춰 테스트합니다. 타입 기반 모델 동작과 쓰기 규칙은 Memory에서, Admin과 Web SDK 경로는 Firestore Emulator에서 검증합니다. 로컬 처리 비용은 Vitest 벤치마크로 측정합니다.
+`@blueheartsworkshop/typed-firestore-odm` v0.6.0은 문제가 발생할 경계에 맞춰 테스트합니다. 타입 기반 모델 동작과 쓰기 규칙은 Memory에서, Admin과 Web SDK 경로는 Firestore Emulator에서 검증합니다. 로컬 처리 비용은 Vitest 벤치마크로 측정합니다.
 
 관련 문서 · [API 레퍼런스](./api.ko.md) · [어댑터](./adapters.ko.md) · [컨버터](./converters.ko.md) · [스키마와 마이그레이션](./schemas-and-migrations.ko.md) · [트랜잭션과 오류](./transactions-and-errors.ko.md) · [쿼리와 성능](./queries-and-performance.ko.md)
 

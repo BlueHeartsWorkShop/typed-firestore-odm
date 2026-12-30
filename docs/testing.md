@@ -2,7 +2,7 @@
 
 # Testing
 
-Test `@blueheartsworkshop/typed-firestore-odm` v0.5.0 at the boundary where a failure would occur. Use Memory to check typed model behavior and write invariants, the Firestore Emulator to exercise the Admin and Web SDK paths, and Vitest benchmarks to measure local cost.
+Test `@blueheartsworkshop/typed-firestore-odm` v0.6.0 at the boundary where a failure would occur. Use Memory to check typed model behavior and write invariants, the Firestore Emulator to exercise the Admin and Web SDK paths, and Vitest benchmarks to measure local cost.
 
 Related · [API reference](./api.md) · [Adapters](./adapters.md) · [Converters](./converters.md) · [Schemas and migrations](./schemas-and-migrations.md) · [Transactions and errors](./transactions-and-errors.md) · [Queries and performance](./queries-and-performance.md)
 

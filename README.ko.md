@@ -11,16 +11,14 @@
 
 **TypeScript를 위한 YAML 우선(YAML-First), Prisma 스타일 Firestore ODM입니다.** `models.yaml`에 모델을 한 번만 선언하면 `@blueheartsworkshop/typed-firestore-odm/yaml`로 코드 생성 없이 바로 실행할 수 있고(Zod·Valibot 불필요), 필요하면 정적 TypeScript, Zod/Valibot 스키마, `firestore.indexes.json`, `firestore.rules`, 테스트 픽스처도 생성할 수 있습니다. 코드를 선호한다면 TypeScript 우선 API에서 [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
-## v0.4.0 릴리즈 하이라이트 (2026-12-28)
+## v0.6.0 릴리즈 하이라이트 (2026-12-30)
 
-- `unknownUpdatePath`를 독립 설정해 검증기와 일치하지 않는 부분 업데이트 경로를 통과시키거나 제거하거나 거부합니다.
-- `QuerySpec`으로 재사용 가능한 정적 YAML `scopes`를 선언합니다.
-- `readOnly`, `writeOnly`, `createOnly`로 `get`, `create`, `set` 스키마를 분리해 생성합니다.
-- `index: false`와 `ttl: true`로 단일 필드 색인 제외와 TTL 정책을 생성합니다.
-- `--rules` 또는 `generateFirestoreRules`로 Firestore Security Rules를 생성합니다.
-- `--fixtures` 또는 `generateFixtures`로 타입 지정 테스트 픽스처 팩토리를 생성합니다.
-- 변환 읽기에 `schemaVersion`, `versionField`, `migrations`를 적용합니다. 지원 연산은 `rename`, `copy`, `default`, `coerce`, `drop`입니다.
-- `softDelete`를 켜면 `doc.softDelete()`, `doc.restore()`, `active()`, `trashed()`로 원본 문서의 삭제 상태를 관리할 수 있습니다.
+- **제로-코드젠 정적 타입 (`Register` / `RegisteredModels`)**: `@blueheartsworkshop/typed-firestore-odm/yaml` 또는 `./yaml/runtime`의 `Register`를 모듈 보강해 런타임 스키마 파일 생성 없이도 Prisma/TanStack 수준의 자동 완성과 엄격한 dot-path 타입 추론을 제공합니다.
+- **순수 `.d.ts` 생성기 (`--types-only`, `--no-register`)**: Zod·Valibot 의존성 없이 `generateTypeDeclarations` / `generateTypesFromYaml`, CLI `--types-only` / `--no-register`, `odm.config.yaml`의 `typesOnly` / `typesOut`으로 순수 타입 선언을 생성합니다.
+- **브라우저/Edge 안전 런타임 (`@blueheartsworkshop/typed-firestore-odm/yaml/runtime`)**: `node:fs`와 `yaml` 파서를 전혀 번들하지 않는 순수 런타임(`defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`)을 제공합니다.
+- **Vite / Rollup 플러그인 (`@blueheartsworkshop/typed-firestore-odm/vite`)**: `typedFirestoreYaml()`(peer dependency 없음, 빌드 타임 전용)이 YAML 모델을 `virtual:typed-firestore-odm/models`로 컴파일하고 HMR 갱신 및 `.d.ts` 자동 방출을 처리합니다.
+- **5종 아티팩트 브라우저 플레이그라운드**: [GitHub Pages](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/playground)에서 `models.gen.ts`, `odm.d.ts`, `firestore.rules`, `firestore.indexes.json`, `fixtures.gen.ts`를 실시간 미리보기할 수 있습니다.
+- **이전 YAML-First 기반 (`v0.5.0`)**: `ref(target)` 관계 검증, `$param` 스코프, 이름 기반 `hooks`/`transforms`, 선언형 `seeds`, 다중 파일 `include` / `odm.config.yaml`, CLI `init --config` / `validate` / `seed --dry-run`.
 
 ![아키텍처 개요](https://raw.githubusercontent.com/BlueHeartsWorkShop/typed-firestore-odm/main/docs/images/architecture-overview-ko.svg)
 
@@ -33,9 +31,11 @@
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | peer dependency 없음 |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
-| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError` (YAML → TypeScript 모델) | peer dependency 없음 (`yaml`은 번들됨) |
-| `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `loadModels`, `loadOdmConfig` (코드 생성 없는 런타임 YAML ODM) | peer dependency 없음 (`yaml` 번들됨, Zod/Valibot **불필요**) |
-| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `seed [input] --dry-run`, `odm.config.yaml` 자동 탐색. `generate`는 `-o`, `--schema`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check` 지원 | peer dependency 없음 |
+| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateTypeDeclarations`, `generateTypesFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError` (YAML → TS 모델 & 순수 `.d.ts`) | peer dependency 없음 (`yaml`은 번들됨) |
+| `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `loadModels`, `loadOdmConfig`, `Register`, `RegisteredModels` (Node 코드 생성 없는 런타임 YAML ODM) | peer dependency 없음 (`yaml` 번들됨, Zod/Valibot **불필요**) |
+| `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` | `defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`, `Register`, `RegisteredModels` (브라우저/Edge 순수 런타임) | peer dependency 없음 (`node:fs`·`yaml` 파서 0KB) |
+| `@blueheartsworkshop/typed-firestore-odm/vite` | `typedFirestoreYaml` (Vite / Rollup 플러그인: 가상 YAML 모듈, HMR, `.d.ts` 자동 방출) | peer dependency 없음 (`yaml` 번들됨, 빌드 타임 전용) |
+| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `seed [input] --dry-run`, `odm.config.yaml` 자동 탐색. `generate`는 `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check` 지원 | peer dependency 없음 |
 
 코어 엔트리포인트는 격리되어 있어 `firebase-admin`, `firebase`, `zod`를 절대 import하지 않습니다. 셋 모두 선택적 peer dependency이므로 사용하는 것만 설치하면 됩니다. 런타임 의존성은 `@standard-schema/spec` 하나뿐입니다.
 
@@ -118,10 +118,33 @@ await grace.softDelete();
 
 런타임이 YAML 필드를 Standard Schema 검증기로 직접 컴파일합니다. 이 패키지 외에 설치할 것이 없고 생성 단계도 없습니다.
 
-### 2B단계: 선택 사항 — 정적 TypeScript 코드 생성 (Prisma 스타일)
+### 2B단계: Vite + 브라우저/Edge 제로-코드젠 (웹·Edge 권장)
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite';
+import { typedFirestoreYaml } from '@blueheartsworkshop/typed-firestore-odm/vite';
+
+export default defineConfig({
+  plugins: [typedFirestoreYaml({ schema: './models.yaml', typesOut: './src/odm.d.ts' })],
+});
+```
+
+```ts
+// client.ts (node:fs·yaml 파서 0KB, Register 모듈 보강으로 완전한 정적 자동 완성)
+import { config } from 'virtual:typed-firestore-odm/models';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
+import { defineDatabaseFromConfig } from '@blueheartsworkshop/typed-firestore-odm/yaml/runtime';
+
+const db = defineDatabaseFromConfig(config, createWebAdapter(firestore));
+const admins = await db.collections.users.scopes.byRole({ role: 'admin' }).get();
+```
+
+### 2C단계: 선택 사항 — 정적 TypeScript 코드 생성 (또는 `--types-only`)
 
 ```sh
-npx typed-firestore-odm generate            # odm.config.yaml 사용, 또는 models.yaml 지정
+npx typed-firestore-odm generate --types-only -o src/odm.d.ts   # 순수 .d.ts (Register)
+npx typed-firestore-odm generate                                 # 전체 models.gen.ts + 아티팩트
 ```
 
 점 경로 타이핑이 적용된 `defineModel` 코드와 Zod(또는 Valibot) 스키마를 생성하며, `odm.config.yaml`에 설정하면 `firestore.indexes.json`, `firestore.rules`, 테스트 픽스처도 함께 생성합니다.

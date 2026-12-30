@@ -5,19 +5,20 @@ const repoUrl = 'https://github.com/BlueHeartsWorkShop/typed-firestore-odm';
 const siteUrl = 'https://blueheartsworkshop.github.io/typed-firestore-odm';
 const ogImageUrl = `${siteUrl}/og-image.png`;
 const seoKeywords =
-  '@blueheartsworkshop/typed-firestore-odm, typed-firestore-odm, firestore, firebase, firestore odm, typescript, standard schema, zod, valibot, arktype, yaml-first, yaml, firebase admin, firebase web sdk, cursor pagination, schema validation, nosql, orm, init, generate, validate, seed';
+  '@blueheartsworkshop/typed-firestore-odm, typed-firestore-odm, firestore, firebase, firestore odm, typescript, standard schema, zod, valibot, arktype, yaml-first, yaml, zero-codegen, vite, vite-plugin, browser, edge, dts, firebase admin, firebase web sdk, cursor pagination, schema validation, nosql, orm, init, generate, validate, seed';
 
 const jsonLd = JSON.stringify({
   '@context': 'https://schema.org',
   '@type': 'SoftwareSourceCode',
   name: '@blueheartsworkshop/typed-firestore-odm',
   alternateName: 'typed-firestore-odm',
+  softwareVersion: '0.6.0',
   description:
-    'Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), YAML-First declarative models, converter pipelines, cursor pagination, and Admin/Web/Memory adapters. Runtime YAML loader (@blueheartsworkshop/typed-firestore-odm/yaml) and CLI (init, generate, validate, seed).',
+    'Type-safe, YAML-First Firestore ODM for TypeScript with zero-codegen static typing (--types-only, Register), browser/edge runtime (./yaml/runtime), Vite plugin (./vite), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.',
   url: `${siteUrl}/`,
   codeRepository: repoUrl,
   programmingLanguage: 'TypeScript',
-  runtimePlatform: 'Node.js >= 20, Browser',
+  runtimePlatform: 'Node.js >= 20, Browser, Edge',
   license: 'https://opensource.org/licenses/MIT',
   author: {
     '@type': 'Organization',
@@ -35,6 +36,12 @@ const jsonLd = JSON.stringify({
     'arktype',
     'yaml-first',
     'yaml',
+    'zero-codegen',
+    'vite',
+    'vite-plugin',
+    'edge',
+    'browser',
+    'dts',
     'firebase-admin',
     'init',
     'generate',
@@ -116,7 +123,7 @@ export default withMermaid(
         lang: 'en-US',
         title: 'typed-firestore-odm',
         description:
-          'Type-safe Firestore ODM with Standard Schema v1, YAML-First declarative models, converter pipelines, and Admin/Web/Memory adapters. Runtime YAML loader and CLI (init, generate, validate, seed).',
+          'Type-safe, YAML-First Firestore ODM with zero-codegen static typing (--types-only, Register), browser/edge runtime (./yaml/runtime), Vite plugin (./vite), Standard Schema v1, and Admin/Web/Memory adapters.',
         themeConfig: {
           nav: [
             { text: 'Guide', link: '/architecture', activeMatch: '^/(architecture|converters|adapters|yaml-codegen|recipes|comparison)' },
@@ -128,7 +135,7 @@ export default withMermaid(
             { text: 'Playground', link: '/playground', activeMatch: '^/playground' },
             { text: 'API', link: '/api', activeMatch: '^/api' },
             {
-              text: 'v0.5.0',
+              text: 'v0.6.0',
               items: [
                 { text: 'Changelog', link: `${repoUrl}/blob/main/CHANGELOG.md` },
                 { text: 'GitHub Releases', link: `${repoUrl}/releases` },
@@ -183,7 +190,7 @@ export default withMermaid(
         link: '/ko/',
         title: 'typed-firestore-odm',
         description:
-          'Standard Schema v1, YAML-First 선언형 모델, 컨버터 파이프라인, Admin/Web/Memory 어댑터를 지원하는 타입 안전 Firestore ODM. 런타임 YAML 로더 (@blueheartsworkshop/typed-firestore-odm/yaml) 및 CLI (init, generate, validate, seed).',
+          '제로-코드젠 정적 타입(--types-only, Register), 브라우저/Edge 런타임(./yaml/runtime), Vite 플러그인(./vite), Standard Schema v1, Admin/Web/Memory 어댑터를 지원하는 YAML-First 타입 안전 Firestore ODM.',
         themeConfig: {
           nav: [
             { text: '가이드', link: '/ko/architecture', activeMatch: '^/ko/(architecture|converters|adapters|yaml-codegen|recipes|comparison)' },
@@ -195,7 +202,7 @@ export default withMermaid(
             { text: '플레이그라운드', link: '/ko/playground', activeMatch: '^/ko/playground' },
             { text: 'API', link: '/ko/api', activeMatch: '^/ko/api' },
             {
-              text: 'v0.5.0',
+              text: 'v0.6.0',
               items: [
                 { text: '변경 이력 (Changelog)', link: `${repoUrl}/blob/main/CHANGELOG.ko.md` },
                 { text: 'GitHub Releases', link: `${repoUrl}/releases` },

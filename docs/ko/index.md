@@ -4,7 +4,7 @@ layout: home
 hero:
   name: typed-firestore-odm
   text: 프로덕션을 위한 타입 안전 Firestore ODM
-  tagline: YAML 또는 Standard Schema v1(Zod·Valibot·ArkType)으로 모델을 한 번만 정의하세요. 제로 의존성 코어로 Admin·Web·Memory 어댑터 어디서나 동일하게 동작합니다.
+  tagline: YAML 모델 정의 한 번으로 제로-코드젠 정적 타입, Vite 플러그인, 브라우저/Edge 런타임을 바로 쓰거나 Standard Schema v1(Zod·Valibot·ArkType)을 사용하세요. Admin·Web·Memory 어댑터 어디서나 동일하게 동작합니다.
   actions:
     - theme: brand
       text: 시작하기

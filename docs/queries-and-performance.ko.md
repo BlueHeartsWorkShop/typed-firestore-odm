@@ -2,7 +2,7 @@
 
 # 쿼리 및 성능
 
-필요한 결과 형태에 맞춰 Firestore 읽기 방식을 고르고, SDK 호출 수, 읽은 문서와 인덱스 항목 수, 전송량, 컨버터 처리 비용을 각각 산정하세요. 이 매뉴얼은 v0.5.0을 다루며 과금과 인덱스 예시는 Firestore Standard Edition 기준입니다.
+필요한 결과 형태에 맞춰 Firestore 읽기 방식을 고르고, SDK 호출 수, 읽은 문서와 인덱스 항목 수, 전송량, 컨버터 처리 비용을 각각 산정하세요. 이 매뉴얼은 v0.6.0을 다루며 과금과 인덱스 예시는 Firestore Standard Edition 기준입니다.
 
 [API 레퍼런스](./api.ko.md) · [어댑터](./adapters.ko.md) · [컨버터](./converters.ko.md) · [스키마 및 마이그레이션](./schemas-and-migrations.ko.md) · [트랜잭션과 오류](./transactions-and-errors.ko.md)
 
@@ -97,7 +97,7 @@ Firestore는 배포된 인덱스에 따라 쿼리를 실행합니다. Memory는 
 
 ### 연산자 제한 및 제약 사항
 
-| 제약 | v0.5.0 동작 또는 서버 요구사항 |
+| 제약 | v0.6.0 동작 또는 서버 요구사항 |
 | --- | --- |
 | `in`, `array-contains-any` | 어댑터가 값이 1~30개인 배열인지 검증합니다. Firestore는 별도로 전개한 논리합을 최대 30개로 제한합니다. |
 | `not-in` | 어댑터가 값이 1~10개인 배열인지 검증합니다. `not-in`과 `!=` 같은 조합에는 Firestore 자체 제약이 적용됩니다. |

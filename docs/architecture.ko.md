@@ -26,16 +26,16 @@
 | 계층 | 디렉터리 | 핵심 책임 | 런타임 의존성 |
 | --- | --- | --- | --- |
 | 모델 선언 (TS) | `src/core/model.ts`, `src/zod/` | `defineModel()`, `createDatabase()`, 선택적 Zod `timestampSchema()` | 없음 (`./zod`만 `zod` 사용) |
-| 모델 선언 (YAML) | `src/yaml/`, `src/codegen/`, `src/cli/` | 런타임 YAML→Schema v1 컴파일러, 정적 4종 아티팩트 코드젠, CLI (`init`, `generate`, `validate`, `seed`) | `yaml` (`./yaml`, `./codegen`, CLI에만 격리) |
+| 모델 선언 (YAML) | `src/yaml/`, `src/vite/`, `src/codegen/`, `src/cli/` | Node·브라우저/Edge YAML→Schema v1 런타임, 제로 의존성 Vite 플러그인, 정적 5종 아티팩트 코드젠(순수 `.d.ts` 포함), CLI (`init`, `generate`, `validate`, `seed`) | `yaml` (`./yaml`, `./vite`, `./codegen`, CLI에만 격리; `./yaml/runtime`은 **0개**) |
 | 코어 | `src/core/` | 모델, 참조, 쿼리, 커서 페이지네이션, 스트리밍, 아카이브, 트랜잭션, 배치, 청킹 벌크 쓰기 | 없음 |
 | 컨버터 파이프라인 | `src/converters/` | 6-모드 변환, 읽기 마이그레이션, 소프트 삭제, touched-path 검증, 보호 필드 제거, sentinel 처리 | 없음 |
 | 스키마 헬퍼 | `src/schema/` | Standard Schema v1 동기·비동기 검증 및 `SchemaValidationError` | `@standard-schema/spec` |
 | 어댑터 계층 | `src/adapters/` | CRUD, 쿼리 실행, `getMany`, `count`/`aggregate`, 트랜잭션, 배치, sentinel 인코딩 | `firebase-admin` (`./admin`) 또는 `firebase` (`./web`) |
 | 공용 타입 | `src/types/` | 엄격한 dot-path 타입, `FieldPath`, `TimestampLike`, 프로토타입 안전 속성 헬퍼, 경로 정규화 | 없음 |
 
-## 2. 7개 엔트리포인트 격리 및 트리 쉐이킹
+## 2. 9개 엔트리포인트 격리 및 트리 쉐이킹
 
-패키지는 **7개의 독립 서브패스 엔트리포인트**(ESM + CJS 듀얼 빌드 및 `.d.mts`/`.d.cts` 타입 선언)와 `typed-firestore-odm` CLI 바이너리를 제공한다. `package.json`에 `"sideEffects": ["./dist/cli.mjs"]`가 선언되어 번들러가 미사용 코드를 공격적으로 트리 쉐이킹할 수 있다.
+패키지는 **9개의 독립 서브패스 엔트리포인트**(ESM + CJS 듀얼 빌드 및 `.d.mts`/`.d.cts` 타입 선언)와 `typed-firestore-odm` CLI 바이너리를 제공한다. `package.json`에 `"sideEffects": ["./dist/cli.mjs"]`가 선언되어 번들러가 미사용 코드를 공격적으로 트리 쉐이킹할 수 있다.
 
 | 엔트리포인트 | 제공 기능 | 런타임 import | 대상 환경 |
 | --- | --- | --- | --- |
@@ -43,8 +43,10 @@
 | `@blueheartsworkshop/typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin/firestore` | Node.js 서버 / Cloud Functions |
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase/firestore` | 브라우저 / Web 클라이언트 |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryTimestamp` (루트에서도 re-export) | 없음 | 유닛 테스트, 로컬 개발, CI |
-| `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `compileFieldSchema`, `compileModelSchemas`, YAML 로더 | `yaml` (`zod`/`valibot` 불필요) | Node.js 및 브라우저(문자열 API) |
-| `@blueheartsworkshop/typed-firestore-odm/codegen` | `generateFromYaml`, `generateTypeScript`, `generateRulesFromYaml`, `generateIndexesFromYaml`, `generateFixturesFromYaml`, `loadOdmConfig` | `yaml` | Node.js, 빌드 스크립트, CI |
+| `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `compileFieldSchema`, `compileModelSchemas`, YAML 로더, `Register`, `RegisteredModels` | `yaml` (`zod`/`valibot` 불필요) | Node.js |
+| `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` | `defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`, `Register`, `RegisteredModels` | 없음 (`node:fs`·`yaml` 파서 0KB) | 브라우저, Edge, Node.js |
+| `@blueheartsworkshop/typed-firestore-odm/vite` | `typedFirestoreYaml` (Vite / Rollup 플러그인: 가상 YAML 모듈, HMR, `.d.ts` 자동 방출) | `yaml` (빌드 타임 전용) | Vite / Rollup 빌드 파이프라인 |
+| `@blueheartsworkshop/typed-firestore-odm/codegen` | `generateFromYaml`, `generateTypeScript`, `generateTypeDeclarations`, `generateTypesFromYaml`, `generateRulesFromYaml`, `generateIndexesFromYaml`, `generateFixturesFromYaml`, `loadOdmConfig` | `yaml` | Node.js, 빌드 스크립트, CI |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema` 및 Zod 헬퍼 | `zod` | Node.js, 브라우저 |
 | `typed-firestore-odm` (CLI 바이너리) | `init`, `generate`, `validate`, `seed` (`./dist/cli.mjs`) | `yaml` + Node 내장 모듈 | 로컬 개발 및 CI 파이프라인 |
 
@@ -52,20 +54,20 @@
 `firebase-admin`, `firebase`, `zod`, `valibot`은 모두 선택적 `peerDependencies`다. 루트 엔트리포인트가 `createAdminAdapter`나 `createWebAdapter`를 re-export하지 않으므로, 브라우저 번들이 루트와 `./web`을 import하더라도 `firebase-admin`이나 Node 내장 모듈이 번들에 섞여 들어갈 수 없다.
 :::
 
-## 3. YAML-First 이중 경로 아키텍처 (v0.5.0)
+## 3. YAML-First 3경로 아키텍처 (v0.6.0)
 
-`v0.5.0`에서는 단일 선언형 YAML 소스(`models.yaml`, 디렉터리 로드, 또는 `include`를 포함한 `odm.config.yaml`)가 **두 개의 상호 보완적 실행 경로**로 연결된다. 두 경로는 동일한 파서, 단축 문법(shorthand) 해석기, 교차 모델 검증기(`src/codegen/parser.ts`, `loader.ts`, `shorthand.ts`, `yaml-validator.ts`)를 공유한다.
+`v0.6.0`에서는 단일 선언형 YAML 소스(`models.yaml`, 디렉터리 로드, 또는 `include`를 포함한 `odm.config.yaml`)가 **세 개의 상호 보완적 실행 경로**로 연결된다. 모든 경로는 동일한 파서, 단축 문법(shorthand) 해석기, 교차 모델 검증기(`src/codegen/parser.ts`, `loader.ts`, `shorthand.ts`, `yaml-validator.ts`)를 공유한다.
 
 <ArchitectureDiagram variant="dual-path" locale="ko" />
 
-| 비교 항목 | Path A: 런타임 로더 (`./yaml`) | Path B: 정적 코드젠 (`./codegen` / CLI) |
-| --- | --- | --- |
-| 빌드·코드젠 단계 | 없음 — 런타임에 YAML을 직접 로드 | 개발/CI 시 `typed-firestore-odm generate` 실행 |
-| 검증 엔진 | 내장 컴파일러(`compileFieldSchema`)가 Standard Schema v1을 직접 생성 | 네이티브 `Zod v4` 또는 `Valibot` 스키마 코드 생성 |
-| TypeScript 자동완성 | 런타임 기반 (`LoadedModels` + 타입 레지스트리) | 모든 필드와 dot-path에 대한 완전한 정적 IDE 자동완성 |
-| Security Rules & Indexes | 런타임 생성 없음 | `--rules --indexes --fixtures`로 드리프트 0% 동시 생성 |
-| 추가 런타임 의존성 | `yaml` 단독 (`zod`/`valibot` 불필요) | `zod` 또는 `valibot` (런타임 `yaml` 불필요) |
-| 적합한 시나리오 | 빠른 프로토타이핑, 동적 스키마 서비스, 최소 의존성 운영 | 엄격한 정적 타입과 Rules/Indexes CI 게이트가 필요한 프로덕션 팀 |
+| 비교 항목 | Path A: Node 런타임 (`./yaml`) | Path B: Vite + 브라우저/Edge 제로-코드젠 (`./vite` + `./yaml/runtime`) | Path C: 정적 코드젠 (`./codegen` / CLI) |
+| --- | --- | --- | --- |
+| 빌드·코드젠 단계 | 없음 — 런타임에 YAML을 직접 로드 | Vite 플러그인이 `virtual:typed-firestore-odm/models` + `odm.d.ts` 자동 방출 | 개발/CI 시 `typed-firestore-odm generate`(또는 `--types-only`) 실행 |
+| 검증 엔진 | 내장 컴파일러(`compileFieldSchema`)가 Standard Schema v1 직접 생성 | `./yaml/runtime` 내장 컴파일러 (`node:fs`·`yaml` 파서 0KB) | 네이티브 `Zod v4`, `Valibot` 또는 순수 `.d.ts` 생성 |
+| TypeScript 자동완성 | `--types-only` `Register` 모듈 보강으로 자동 추론 | `Register` + `virtual:typed-firestore-odm/models`로 완전한 정적 자동완성 | 모든 필드와 dot-path에 대한 완전한 정적 IDE 자동완성 |
+| Security Rules & Indexes | 런타임 생성 없음 | CLI `--rules --indexes --fixtures`와 조합 가능 | `--rules --indexes --fixtures`로 드리프트 0% 동시 생성 |
+| 추가 런타임 의존성 | `yaml` 단독 (`zod`/`valibot` 불필요) | **없음** (`yaml`, `zod`, `valibot` 모두 불필요) | `zod` 또는 `valibot` (`--types-only`는 없음) |
+| 적합한 시나리오 | 서버/Node 빠른 프로토타이핑, 동적 스키마 | 최소 번들로 Prisma 수준 DX가 필요한 웹/SPA·Edge 앱 | 엄격한 정적 타입과 Rules/Indexes CI 게이트가 필요한 프로덕션 팀 |
 
 ## 4. 모듈 구성 및 의존성 규칙
 
@@ -81,7 +83,7 @@
 | `src/adapters/` | `types.ts`, `shared.ts`, `admin.ts`, `web.ts`, `memory.ts` | `FirestoreAdapter` 계약, 반복형 sentinel 인코더(`createEncoder`), Admin·Web·Memory 구현체 |
 | `src/types/` | `field-paths.ts`, `firestore-values.ts`, `firestore.ts`, `object-path.ts`, `paths.ts`, `plain-object.ts`, `schema.ts` | 엄격한 dot-path 타입, sentinel 타입, `TimestampLike`, `joinPath`, 프로토타입 안전 속성 유틸리티 |
 | `src/yaml/` | `runtime-schema.ts`, `runtime-db.ts` | `compileFieldSchema`, `compileModelSchemas`, `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase` |
-| `src/codegen/` | `loader.ts`, `parser.ts`, `shorthand.ts`, `yaml-validator.ts`, `generator.ts`, `rules.ts`, `fixtures.ts`, `types.ts` | 다중 파일 `include` 및 `odm.config.yaml` 로더, ReDoS 하드닝 단축 문법 파서, `ref(target)`·`$param` 검증기, 4종 아티팩트 생성기 |
+| `src/codegen/` | `loader.ts`, `parser.ts`, `shorthand.ts`, `yaml-validator.ts`, `generator.ts`, `dts.ts`, `rules.ts`, `fixtures.ts`, `types.ts` | 다중 파일 `include` 및 `odm.config.yaml` 로더, ReDoS 하드닝 단축 문법 파서, `ref(target)`·`$param` 검증기, 5종 아티팩트 생성기(순수 `.d.ts` 포함) |
 | `src/cli/` | `index.ts` | `typed-firestore-odm` CLI 진입점 (`init`, `generate`, `validate`, `seed`) |
 | `src/zod/` | `index.ts` | 선택적 Zod 헬퍼 (`timestampSchema`) |
 

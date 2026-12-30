@@ -26,7 +26,7 @@ Every module in `src/` flows strictly downward with **zero circular imports**. `
 | Layer | Directory | Responsibility | Runtime Dependencies |
 | --- | --- | --- | --- |
 | Authoring (TS) | `src/core/model.ts`, `src/zod/` | `defineModel()`, `createDatabase()`, optional Zod `timestampSchema()` | None (`zod` only in `./zod`) |
-| Authoring (YAML) | `src/yaml/`, `src/codegen/`, `src/cli/` | Runtime YAML→Schema v1 compiler, static 4-artifact codegen, CLI (`init`, `generate`, `validate`, `seed`) | `yaml` (isolated in `./yaml`, `./codegen`, CLI) |
+| Authoring (YAML) | `src/yaml/`, `src/vite/`, `src/codegen/`, `src/cli/` | Node & browser/edge YAML→Schema v1 runtimes, zero-dep Vite plugin, static 5-artifact codegen (incl. pure `.d.ts`), CLI (`init`, `generate`, `validate`, `seed`) | `yaml` (isolated in `./yaml`, `./vite`, `./codegen`, CLI; **zero** in `./yaml/runtime`) |
 | Core | `src/core/` | Models, references, queries, cursor pagination, streaming, archives, transactions, batches, chunked bulk writes | None |
 | Converter pipeline | `src/converters/` | 6-mode conversion, read migrations, soft delete, touched-path validation, protected-field stripping, sentinels | None |
 | Schema helpers | `src/schema/` | Synchronous and asynchronous Standard Schema v1 validation & `SchemaValidationError` | `@standard-schema/spec` |
@@ -35,7 +35,7 @@ Every module in `src/` flows strictly downward with **zero circular imports**. `
 
 ## 2. Entrypoint isolation & tree-shaking
 
-The package exposes **7 isolated subpath entrypoints** (dual ESM + CJS with `.d.mts`/`.d.cts` declarations) plus the `typed-firestore-odm` CLI binary. `package.json` marks `"sideEffects": ["./dist/cli.mjs"]` so bundlers aggressively tree-shake unused exports.
+The package exposes **9 isolated subpath entrypoints** (dual ESM + CJS with `.d.mts`/`.d.cts` declarations) plus the `typed-firestore-odm` CLI binary. `package.json` marks `"sideEffects": ["./dist/cli.mjs"]` so bundlers aggressively tree-shake unused exports.
 
 | Entrypoint | Exported Surface | Runtime Imports | Intended Environment |
 | --- | --- | --- | --- |
@@ -43,8 +43,10 @@ The package exposes **7 isolated subpath entrypoints** (dual ESM + CJS with `.d.
 | `@blueheartsworkshop/typed-firestore-odm/admin` | `createAdminAdapter` | `firebase-admin/firestore` | Node.js server / Cloud Functions |
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase/firestore` | Browser / Web client |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryTimestamp` (also re-exported from root) | None | Unit tests, local dev, CI |
-| `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `compileFieldSchema`, `compileModelSchemas`, YAML loaders | `yaml` (no `zod`/`valibot` required) | Node.js & Browser (string APIs) |
-| `@blueheartsworkshop/typed-firestore-odm/codegen` | `generateFromYaml`, `generateTypeScript`, `generateRulesFromYaml`, `generateIndexesFromYaml`, `generateFixturesFromYaml`, `loadOdmConfig` | `yaml` | Node.js, Build scripts, CI |
+| `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `compileFieldSchema`, `compileModelSchemas`, YAML loaders, `Register`, `RegisteredModels` | `yaml` (no `zod`/`valibot` required) | Node.js |
+| `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` | `defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`, `Register`, `RegisteredModels` | None (zero `node:fs`, zero `yaml` parser) | Browser, Edge, Node.js |
+| `@blueheartsworkshop/typed-firestore-odm/vite` | `typedFirestoreYaml` (Vite / Rollup plugin: virtual YAML module, HMR, auto `.d.ts`) | `yaml` (build-time only) | Vite / Rollup build pipeline |
+| `@blueheartsworkshop/typed-firestore-odm/codegen` | `generateFromYaml`, `generateTypeScript`, `generateTypeDeclarations`, `generateTypesFromYaml`, `generateRulesFromYaml`, `generateIndexesFromYaml`, `generateFixturesFromYaml`, `loadOdmConfig` | `yaml` | Node.js, Build scripts, CI |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema` and Zod helpers | `zod` | Node.js, Browser |
 | `typed-firestore-odm` (CLI bin) | `init`, `generate`, `validate`, `seed` (`./dist/cli.mjs`) | `yaml` + Node built-ins | Local dev & CI pipelines |
 
@@ -52,20 +54,20 @@ The package exposes **7 isolated subpath entrypoints** (dual ESM + CJS with `.d.
 `firebase-admin`, `firebase`, `zod`, and `valibot` are all optional `peerDependencies`. Because the root entrypoint never re-exports `createAdminAdapter` or `createWebAdapter`, a browser bundler importing the root package and `./web` can never accidentally bundle `firebase-admin` or Node built-ins.
 :::
 
-## 3. Dual-path YAML-First architecture (v0.5.0)
+## 3. Three-path YAML-First architecture (v0.6.0)
 
-In `v0.5.0`, a single declarative YAML source (`models.yaml`, directory glob, or `odm.config.yaml` with `include`s) feeds **two complementary execution paths** that share the exact same parser, shorthand grammar, and cross-model validator (`src/codegen/parser.ts`, `loader.ts`, `shorthand.ts`, `yaml-validator.ts`).
+In `v0.6.0`, a single declarative YAML source (`models.yaml`, directory glob, or `odm.config.yaml` with `include`s) feeds **three complementary execution paths** that share the exact same parser, shorthand grammar, and cross-model validator (`src/codegen/parser.ts`, `loader.ts`, `shorthand.ts`, `yaml-validator.ts`).
 
 <ArchitectureDiagram variant="dual-path" locale="en" />
 
-| Dimension | Path A: Runtime Loader (`./yaml`) | Path B: Static Codegen (`./codegen` / CLI) |
-| --- | --- | --- |
-| Build / codegen step | None — loads YAML directly at runtime | Run `typed-firestore-odm generate` in dev or CI |
-| Validation engine | Built-in compiler (`compileFieldSchema`) emits Standard Schema v1 directly | Emits native `Zod v4` or `Valibot` schemas |
-| TypeScript autocomplete | Runtime-driven (`LoadedModels` + typed registries) | Full static IDE autocomplete on every field & dot-path |
-| Firestore Rules & Indexes | Not emitted at runtime | Emitted together (`--rules --indexes --fixtures`) with zero drift |
-| Extra runtime deps | `yaml` only (no Zod/Valibot) | `zod` or `valibot` (no `yaml` at runtime) |
-| Best suited for | Rapid iteration, dynamic/CMS schemas, minimal dependency footprint | Large production teams enforcing zero-drift CI gates |
+| Dimension | Path A: Node Runtime (`./yaml`) | Path B: Vite + Browser/Edge Zero-Codegen (`./vite` + `./yaml/runtime`) | Path C: Static Codegen (`./codegen` / CLI) |
+| --- | --- | --- | --- |
+| Build / codegen step | None — loads YAML directly at runtime | Vite plugin emits `virtual:typed-firestore-odm/models` + `odm.d.ts` automatically | Run `typed-firestore-odm generate` (or `--types-only`) in dev/CI |
+| Validation engine | Built-in compiler (`compileFieldSchema`) emits Standard Schema v1 | Built-in compiler in `./yaml/runtime` (zero `node:fs` / `yaml` parser) | Emits native `Zod v4`, `Valibot`, or pure `.d.ts` |
+| TypeScript autocomplete | Auto-typed via `Register` module augmentation (`--types-only`) | Full static IDE autocomplete via `Register` + `virtual:typed-firestore-odm/models` | Full static IDE autocomplete on every field & dot-path |
+| Firestore Rules & Indexes | Not emitted at runtime | Pair with CLI `--rules --indexes --fixtures` | Emitted together (`--rules --indexes --fixtures`) with zero drift |
+| Extra runtime deps | `yaml` only (no Zod/Valibot) | **None** (zero `yaml`, zero Zod/Valibot) | `zod` or `valibot` (none for `--types-only`) |
+| Best suited for | Server/Node rapid iteration, dynamic schemas | Web/SPA & Edge apps wanting Prisma-like DX with minimal bundle | Large production teams enforcing zero-drift CI gates |
 
 ## 4. Module layout & dependency rules
 
@@ -81,7 +83,7 @@ Every source directory has a narrow, verifiable boundary:
 | `src/adapters/` | `types.ts`, `shared.ts`, `admin.ts`, `web.ts`, `memory.ts` | `FirestoreAdapter` contract, iterative sentinel encoder (`createEncoder`), Admin/Web/Memory implementations |
 | `src/types/` | `field-paths.ts`, `firestore-values.ts`, `firestore.ts`, `object-path.ts`, `paths.ts`, `plain-object.ts`, `schema.ts` | Strict dot-path typing, sentinel types, `TimestampLike`, `joinPath`, prototype-safe own-property utilities |
 | `src/yaml/` | `runtime-schema.ts`, `runtime-db.ts` | `compileFieldSchema`, `compileModelSchemas`, `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase` |
-| `src/codegen/` | `loader.ts`, `parser.ts`, `shorthand.ts`, `yaml-validator.ts`, `generator.ts`, `rules.ts`, `fixtures.ts`, `types.ts` | Multi-file `include` & `odm.config.yaml` loader, ReDoS-hardened shorthand parser, `ref(target)` & `$param` validator, 4-artifact generators |
+| `src/codegen/` | `loader.ts`, `parser.ts`, `shorthand.ts`, `yaml-validator.ts`, `generator.ts`, `dts.ts`, `rules.ts`, `fixtures.ts`, `types.ts` | Multi-file `include` & `odm.config.yaml` loader, ReDoS-hardened shorthand parser, `ref(target)` & `$param` validator, 5-artifact generators (incl. pure `.d.ts`) |
 | `src/cli/` | `index.ts` | `typed-firestore-odm` CLI entrypoint (`init`, `generate`, `validate`, `seed`) |
 | `src/zod/` | `index.ts` | Optional Zod helpers (`timestampSchema`) |
 

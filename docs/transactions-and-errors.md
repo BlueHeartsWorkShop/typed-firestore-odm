@@ -2,7 +2,7 @@
 
 # Transactions, errors, and document recovery
 
-In `@blueheartsworkshop/typed-firestore-odm` v0.5.0, choose the write API by what must commit together and whether the writes depend on a current read. Use the error catalog below to decide what to inspect before retrying or recovering a write.
+In `@blueheartsworkshop/typed-firestore-odm` v0.6.0, choose the write API by what must commit together and whether the writes depend on a current read. Use the error catalog below to decide what to inspect before retrying or recovering a write.
 
 Related · [API reference](./api.md) · [Adapters](./adapters.md) · [Converters](./converters.md) · [Schemas and migrations](./schemas-and-migrations.md) · [Queries and performance](./queries-and-performance.md) · [Testing](./testing.md)
 

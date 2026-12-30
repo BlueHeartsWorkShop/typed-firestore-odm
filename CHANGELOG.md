@@ -6,6 +6,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+### Added
+- Zero-codegen static typing via `Register` / `RegisteredModels` module augmentation on `@blueheartsworkshop/typed-firestore-odm/yaml` and `@blueheartsworkshop/typed-firestore-odm/yaml/runtime`, enabling Prisma/TanStack-style autocomplete and strict dot-path inference without generating runtime schema files.
+- Pure `.d.ts` declaration generator (`generateTypeDeclarations`, `generateTypesFromYaml`) exported from `@blueheartsworkshop/typed-firestore-odm/codegen` with zero Zod or Valibot dependency, plus CLI flags `--types-only`, `--no-register`, and `odm.config.yaml` options `typesOnly` / `typesOut`.
+- Browser/Edge-safe pure runtime subpath `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` (`defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`) bundling zero `node:fs` and zero `yaml` parser code.
+- Vite / Rollup plugin `@blueheartsworkshop/typed-firestore-odm/vite` (`typedFirestoreYaml()`, no peer dependencies, build-time only) with `virtual:typed-firestore-odm/models` compilation, HMR updates, and automatic `.d.ts` emission.
+- Upgraded the browser YAML Playground on [GitHub Pages](https://blueheartsworkshop.github.io/typed-firestore-odm/playground) to 5 artifacts by adding live `odm.d.ts` declaration preview.
+
+### Changed
+- Overhauled EN/KO documentation (`README`, `docs/architecture`, `docs/comparison`, `docs/playground`, `docs/recipes`, `docs/api`, `docs/yaml-codegen`, production manuals, `llms.txt`, and architecture SVGs) and VitePress landing/explorer/diagram components to v0.6.0 across all 9 entrypoints.
+- Extended `.github/workflows/release.yml` entrypoint smoke tests to cover `./dist/yaml/runtime.{mjs,cjs}` and `./dist/vite/index.{mjs,cjs}`.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added
@@ -131,7 +144,11 @@ Initial clean-room release.
 - Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.2...v0.5.0
+[0.4.2]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...v0.2.0

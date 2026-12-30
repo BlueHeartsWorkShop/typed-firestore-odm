@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="680" viewBox="0 0 960 680" role="img" aria-labelledby="arch-ko-title arch-ko-desc" font-family="Inter, 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, -apple-system, sans-serif">
-  <title id="arch-ko-title">typed-firestore-odm v0.5.0 아키텍처 개요</title>
+  <title id="arch-ko-title">typed-firestore-odm v0.6.0 아키텍처 개요</title>
   <desc id="arch-ko-desc">YAML-First 이중 경로(런타임 ./yaml 및 정적 CLI ./codegen), 6-모드 컨버터 파이프라인과 벌크 청킹 엔진을 포함한 제로 의존성 코어, 통합 FirestoreAdapter 계약, 그리고 Admin·Web·Memory 백엔드로 구성된 아키텍처.</desc>
   <defs>
     <linearGradient id="header-grad-ko" x1="0" y1="0" x2="1" y2="1">
@@ -38,7 +38,7 @@
   <!-- Deep Slate Commercial Header -->
   <path d="M23,2 H937 A21,21 0 0 1 958,23 V106 H2 V23 A21,21 0 0 1 23,2 Z" fill="url(#header-grad-ko)"/>
   <rect x="40" y="20" width="154" height="22" rx="11" fill="url(#amber-grad-ko)"/>
-  <text x="117" y="34.5" class="kicker mono" text-anchor="middle">ARCHITECTURE · v0.5</text>
+  <text x="117" y="34.5" class="kicker mono" text-anchor="middle">ARCHITECTURE · v0.6</text>
   <text x="920" y="35" class="h-brand mono" text-anchor="end">@blueheartsworkshop/typed-firestore-odm</text>
   <text x="40" y="66" class="h-title">시스템 아키텍처 및 격리 경계</text>
   <text x="40" y="88" class="h-sub">YAML-First 이중 경로, 제로 의존성 코어, 6-모드 컨버터 파이프라인, 단일 어댑터 계약.</text>
@@ -64,7 +64,7 @@
 
   <rect x="680" y="138" width="228" height="82" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
   <text x="694" y="159" class="card-title mono">./codegen &amp; CLI</text>
-  <text x="694" y="177" class="card-sub">정적 4종 아티팩트 컴파일러</text>
+  <text x="694" y="177" class="card-sub">정적 5종 아티팩트 컴파일러</text>
   <text x="694" y="197" class="mono" style="font-size:9.5px;fill:#334155">TS · Rules · Indexes · Fixtures</text>
 
   <line x1="556" y1="236" x2="556" y2="250" stroke="#d97706" stroke-width="2" marker-end="url(#arrow-amber-ko)"/>

@@ -46,7 +46,7 @@ pnpm test:emulator:exec
 
 빌드 후 릴리스 검사를 실행하면 실제 파일까지 확인할 수 있습니다. 번역 간 내용 일치와 `AGENTS.md` 버전은 별도로 검토합니다.
 
-공통 검증이 끝나면 **Release**는 `dist/index.mjs`와 `dist/adapters/memory.mjs`를 ESM으로 가져오고 `dist/index.cjs`를 CommonJS로 불러옵니다. 로컬에서 npm 패키지에 포함될 파일을 확인하려면 빌드 후 `npm pack --dry-run`을 실행합니다. `package.json`에 지정된 빌드 결과물 `dist/`, 두 README, 두 변경 이력 파일, `LICENSE`가 포함되는지 확인합니다.
+공통 검증이 끝나면 **Release**는 `dist/index.mjs`, `dist/adapters/memory.mjs`, `dist/yaml/runtime.mjs`, `dist/vite/index.mjs`를 ESM으로 가져오고 `dist/index.cjs`, `dist/yaml/runtime.cjs`, `dist/vite/index.cjs`를 CommonJS로 불러옵니다. 로컬에서 npm 패키지에 포함될 파일을 확인하려면 빌드 후 `npm pack --dry-run`을 실행합니다. `package.json`에 지정된 빌드 결과물 `dist/`, 두 README, 두 변경 이력 파일, `LICENSE`가 포함되는지 확인합니다.
 
 ## 3. npm Trusted Publishing 초기 설정 {#_3-npm-trusted-publishing-초기-설정}
 

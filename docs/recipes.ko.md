@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="ko" />
 
-`typed-firestore-odm` v0.5.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
+`typed-firestore-odm` v0.6.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
 
 관련 문서 · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [트랜잭션과 오류](./transactions-and-errors.ko.md) · [API 레퍼런스](./api.ko.md)
 
@@ -339,4 +339,42 @@ pnpm exec typed-firestore-odm seed models.yaml --dry-run --mode create
 
 # Validate the YAML without writing files
 pnpm exec typed-firestore-odm validate models.yaml
+```
+
+---
+
+## 11. Vite + 브라우저 / Edge 제로-코드젠 YAML
+
+제로 의존성 `@blueheartsworkshop/typed-firestore-odm/vite` 플러그인과 `@blueheartsworkshop/typed-firestore-odm/yaml/runtime`을 함께 사용하면 번들에 `node:fs`와 `yaml` 파서를 전혀 포함하지 않으면서 브라우저와 Edge 환경에서 완전한 정적 자동 완성을 누릴 수 있습니다.
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite';
+import { typedFirestoreYaml } from '@blueheartsworkshop/typed-firestore-odm/vite';
+
+export default defineConfig({
+  plugins: [
+    typedFirestoreYaml({
+      schema: './models.yaml',
+      typesOut: './src/odm.d.ts', // Register 모듈 보강 + 가상 모듈 타입 자동 방출
+    }),
+  ],
+});
+```
+
+```ts
+// src/db.ts
+import { config } from 'virtual:typed-firestore-odm/models';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
+import { defineDatabaseFromConfig } from '@blueheartsworkshop/typed-firestore-odm/yaml/runtime';
+import { firestore } from './firebase';
+
+// src/odm.d.ts의 Register 보강으로 완전한 정적 자동 완성 제공
+export const db = defineDatabaseFromConfig(config, createWebAdapter(firestore));
+```
+
+또는 Zod·Valibot 없이 CLI로 순수 `.d.ts` 선언만 직접 생성할 수도 있습니다:
+
+```sh
+pnpm exec typed-firestore-odm generate models.yaml --types-only -o src/odm.d.ts
 ```

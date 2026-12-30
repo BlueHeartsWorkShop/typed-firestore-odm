@@ -26,12 +26,12 @@ const diagramTitle = computed(() =>
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">API SURFACE · v0.5.0</span>
+            <span class="dg-pill-amber">API SURFACE · v0.6.0</span>
             <span class="dg-mono-muted">package.json</span>
           </div>
           <div class="dg-hero-title">{{ diagramTitle }}</div>
           <div class="dg-hero-sub">
-            {{ isKo ? '루트와 6개 서브패스는 ESM과 CommonJS를 지원합니다. CLI는 별도 실행 파일입니다.' : 'The root and six subpaths support ESM and CommonJS. The CLI is a separate executable.' }}
+            {{ isKo ? '루트와 8개 서브패스(총 9개 엔트리포인트)는 ESM과 CommonJS를 지원합니다. CLI는 별도 실행 파일입니다.' : 'The root and eight subpaths (9 entrypoints total) support ESM and CommonJS. The CLI is a separate executable.' }}
           </div>
         </div>
 
@@ -74,16 +74,17 @@ const diagramTitle = computed(() =>
             <rect x="332" y="144" width="296" height="202" rx="12" class="svg-band-blue" />
             <text x="348" y="166" class="svg-zone-label">{{ isKo ? 'YAML 런타임과 코드 생성' : 'YAML RUNTIME & CODE GENERATION' }}</text>
 
-            <rect x="346" y="178" width="268" height="68" rx="8" class="svg-node" />
-            <text x="358" y="198" class="svg-mono svg-chip-tx">./yaml</text>
-            <text x="358" y="217" class="svg-mono svg-node-sub">defineDatabaseFromYaml</text>
-            <text x="358" y="233" class="svg-mono svg-node-sub">loadDatabaseFromFile · seedDatabase</text>
+            <rect x="346" y="178" width="268" height="44" rx="8" class="svg-node" />
+            <text x="358" y="196" class="svg-mono svg-chip-tx">./yaml · ./yaml/runtime</text>
+            <text x="358" y="212" class="svg-mono svg-node-sub">Node &amp; Browser/Edge · Register</text>
 
-            <rect x="346" y="254" width="268" height="78" rx="8" class="svg-node" />
-            <text x="358" y="274" class="svg-mono svg-chip-tx">./codegen</text>
-            <text x="358" y="293" class="svg-mono svg-node-sub">generateFromYaml · generateFixtures</text>
-            <text x="358" y="309" class="svg-mono svg-node-sub">generateFirestoreRules</text>
-            <text x="358" y="325" class="svg-mono svg-node-sub">generateFirestoreIndexes</text>
+            <rect x="346" y="230" width="268" height="44" rx="8" class="svg-node-blue" />
+            <text x="358" y="248" class="svg-mono svg-chip-tx">./vite</text>
+            <text x="358" y="264" class="svg-mono svg-node-sub">typedFirestoreYaml · HMR · auto .d.ts</text>
+
+            <rect x="346" y="282" width="268" height="50" rx="8" class="svg-node" />
+            <text x="358" y="301" class="svg-mono svg-chip-tx">./codegen</text>
+            <text x="358" y="319" class="svg-mono svg-node-sub">TS · .d.ts · Rules · Indexes · Fixtures</text>
 
             <!-- Schema helpers and package executable -->
             <rect x="644" y="144" width="296" height="202" rx="12" class="svg-band-amber" />
@@ -107,7 +108,7 @@ const diagramTitle = computed(() =>
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">RELEASE PIPELINE · v0.5.0</span>
+            <span class="dg-pill-amber">RELEASE PIPELINE · v0.6.0</span>
             <span class="dg-mono-muted">.github/workflows/</span>
           </div>
           <div class="dg-hero-title">{{ diagramTitle }}</div>

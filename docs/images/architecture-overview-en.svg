@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="680" viewBox="0 0 960 680" role="img" aria-labelledby="arch-en-title arch-en-desc" font-family="Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
-  <title id="arch-en-title">typed-firestore-odm v0.5.0 Architecture Overview</title>
+  <title id="arch-en-title">typed-firestore-odm v0.6.0 Architecture Overview</title>
   <desc id="arch-en-desc">Four-layer architecture featuring YAML-First dual paths (Runtime ./yaml and Static CLI ./codegen), a zero-dependency ODM core with 6-mode converter pipeline and chunked bulk engine, a unified FirestoreAdapter contract, and Admin, Web, and Memory backends.</desc>
   <defs>
     <linearGradient id="header-grad-en" x1="0" y1="0" x2="1" y2="1">
@@ -38,7 +38,7 @@
   <!-- Deep Slate Commercial Header -->
   <path d="M23,2 H937 A21,21 0 0 1 958,23 V106 H2 V23 A21,21 0 0 1 23,2 Z" fill="url(#header-grad-en)"/>
   <rect x="40" y="20" width="154" height="22" rx="11" fill="url(#amber-grad-en)"/>
-  <text x="117" y="34.5" class="kicker mono" text-anchor="middle">ARCHITECTURE · v0.5</text>
+  <text x="117" y="34.5" class="kicker mono" text-anchor="middle">ARCHITECTURE · v0.6</text>
   <text x="920" y="35" class="h-brand mono" text-anchor="end">@blueheartsworkshop/typed-firestore-odm</text>
   <text x="40" y="66" class="h-title">System Architecture &amp; Isolation Boundaries</text>
   <text x="40" y="88" class="h-sub">YAML-First dual path, zero-SDK core, 6-mode converter pipeline, and one pluggable adapter contract.</text>
@@ -64,7 +64,7 @@
 
   <rect x="680" y="138" width="228" height="82" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
   <text x="694" y="159" class="card-title mono">./codegen &amp; CLI</text>
-  <text x="694" y="177" class="card-sub">Static 4-artifact compiler</text>
+  <text x="694" y="177" class="card-sub">Static 5-artifact compiler</text>
   <text x="694" y="197" class="mono" style="font-size:9.5px;fill:#334155">TS · Rules · Indexes · Fixtures</text>
 
   <line x1="556" y1="236" x2="556" y2="250" stroke="#d97706" stroke-width="2" marker-end="url(#arrow-amber-en)"/>

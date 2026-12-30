@@ -4,15 +4,15 @@
 
 <GuideDiagram variant="comparison-matrix" locale="en" />
 
-`@blueheartsworkshop/typed-firestore-odm` v0.5.0 adds schema validation, typed queries, and document lifecycle policies over an existing Firestore instance. This guide compares that approach with direct Firebase SDK usage, Fireorm, and Typesaurus, then shows how to adopt the ODM one collection at a time.
+`@blueheartsworkshop/typed-firestore-odm` v0.6.0 adds schema validation, typed queries, and document lifecycle policies over an existing Firestore instance. This guide compares that approach with direct Firebase SDK usage, Fireorm, and Typesaurus, then shows how to adopt the ODM one collection at a time.
 
 Related guides · [Architecture](./architecture.md) · [Converters](./converters.md) · [Adapters](./adapters.md) · [YAML-First Guide](./yaml-codegen.md) · [Playground](./playground.md)
 
 ## 1. Scope and methodology
 
-- ODM capabilities refer to v0.5.0. **Strict dot-path typing** means compile-time checks of nested paths supplied to `where`, `orderBy`, `select`, and `update`, such as `'profile.visits'`.
+- ODM capabilities refer to v0.6.0. **Strict dot-path typing** means compile-time checks of nested paths supplied to `where`, `orderBy`, `select`, and `update`, such as `'profile.visits'`.
 - Ecosystem columns summarize documented capabilities. **Application code** means the team supplies the workflow using the library or SDK primitives. Feature coverage can vary by version. [Firebase SDK](https://firebase.google.com/docs/firestore) · [Fireorm repositories](https://fireorm.js.org/classes/basefirestorerepository.html) · [Typesaurus features](https://typesaurus.com/about/features/) · [Typesaurus queries](https://typesaurus.com/api/reading/query/)
-- Footprint figures measure each v0.5.0 ESM artifact after `pnpm build`. Raw counts file bytes, Gzip counts the output bytes of `gzip -c <file>`, and 1 kB is 1,000 bytes. Application size depends on imports, peer dependencies, and tree shaking. The guide includes no application performance benchmarks or competitor size measurements.
+- Footprint figures measure each v0.6.0 ESM artifact after `pnpm build`. Raw counts file bytes, Gzip counts the output bytes of `gzip -c <file>`, and 1 kB is 1,000 bytes. Application size depends on imports, peer dependencies, and tree shaking. The guide includes no application performance benchmarks or competitor size measurements.
 
 ## 2. When to choose `typed-firestore-odm`
 
@@ -31,7 +31,7 @@ The ODM and native SDK can operate on the same documents. Pick a collection wher
 
 ## 3. Feature and ecosystem comparison
 
-| Capability | `typed-firestore-odm` v0.5.0 | Firebase SDK (Admin / Web) | Fireorm | Typesaurus |
+| Capability | `typed-firestore-odm` v0.6.0 | Firebase SDK (Admin / Web) | Fireorm | Typesaurus |
 | --- | --- | --- | --- | --- |
 | Runtime validation | Standard Schema v1 (Zod, Valibot, ArkType, or another compatible validator). Configured schemas validate reads and full writes. `fieldSchemas` adds Touched-Path validation for partial writes. | Add validators to converters and write helpers. Updates bypass the converter. | Decorated entities with `class-validator` support. | TypeScript schema and type-level checks. Add runtime validation in application code. |
 | Runtime portability and tests | One `FirestoreAdapter` contract for Admin, Web, and the in-process Memory test adapter. | Separate Admin and Web APIs. Use the Firestore Emulator for integration tests. | Admin-oriented repositories. | Unified API for Admin and Web. |
@@ -41,8 +41,8 @@ The ODM and native SDK can operate on the same documents. Pick a collection wher
 | Archive and in-place soft delete | Transactional archive and restore. With `softDelete`, `doc.softDelete()` and `doc.restore()` keep the document at its existing path. Query with `active()` or `trashed()`. | Implement archive moves or deletion markers and query filters in application code. | Repository delete API. Archive moves and explicit active/trashed queries are application workflows. | Collection delete API. Archive moves and explicit active/trashed queries are application workflows. |
 | Cursor pagination and streaming | `paginate()` returns a page and cursor. `stream()` asynchronously iterates results page by page. | Native cursor primitives. Admin also provides query streaming. | Repository filters and limits. | Cursor helpers such as `startAfter` and `limit`. |
 | Operation telemetry | `OdmObserver` exposes `onOperation` and `onRetry` for operation timing, outcomes, and transaction retries. | Instrument SDK operations in application code. | Instrument repository calls in application code. | Instrument collection or query calls in application code. |
-| Static YAML codegen | Four artifacts from one YAML source using `generate`: TypeScript models, `firestore.rules`, `firestore.indexes.json`, and test fixtures. Supports `--watch` and `--check`. | Maintain models and deployment artifacts in project tooling. | Decorated TypeScript entities. The four-artifact YAML workflow requires project tooling. | TypeScript schema. The four-artifact YAML workflow requires project tooling. |
-| Zero-codegen YAML loading | Optional `./yaml` entrypoint bundles a YAML parser and compiles model fields to native Standard Schema v1 validators at runtime. | Application code. | Application code. | Application code. |
+| Static YAML codegen | Five artifacts from one YAML source using `generate`: TypeScript models (`models.gen.ts`), pure `.d.ts` (`--types-only` / `Register`), `firestore.rules`, `firestore.indexes.json`, and test fixtures. Supports `--watch` and `--check`. | Maintain models and deployment artifacts in project tooling. | Decorated TypeScript entities. The multi-artifact YAML workflow requires project tooling. | TypeScript schema. The multi-artifact YAML workflow requires project tooling. |
+| Zero-codegen YAML loading | Node `./yaml` runtime loader, zero-dependency Vite plugin (`./vite`), and browser/Edge pure runtime (`./yaml/runtime` — zero `node:fs` / `yaml` parser) with `Register` static autocomplete. | Application code. | Application code. | Application code. |
 
 ::: warning Full-document and partial-write validation
 When write validation is enabled and a document schema is configured, `create()` and non-merge `set()` run full-document validation. `update()` and merge `set()` (`merge: true` or `mergeFields`) support Touched-Path partial validation when `fieldSchemas` is configured. A wildcard like `'scores.*'` matches one path segment. `unknownUpdatePath` handles unmatched paths with `'allow'` (default), `'strip'`, or `'error'`.
@@ -58,20 +58,22 @@ When write validation is enabled and a document schema is configured, `create()`
 | **FirelordJS / Firelord** | Strongly typed wrappers around the Web and Admin SDK APIs. [FirelordJS](https://firelordjs.com/quick_start_admin/) |
 | **Firebase SQL Connect** | Managed PostgreSQL with GraphQL and generated SDKs for relational workloads. [Firebase SQL Connect](https://firebase.google.com/docs/sql-connect) |
 
-### Measured build footprint (v0.5.0)
+### Measured build footprint (v0.6.0)
 
-| Entrypoint | ESM output | Raw | Gzip |
+| Entrypoint | ESM output | Entry (Raw / Gzip) | Total w/ shared chunks (Raw / Gzip) |
 | --- | --- | ---: | ---: |
-| Core (`@blueheartsworkshop/typed-firestore-odm`) | `dist/index.mjs` | 191.32 kB | 41.30 kB |
-| Admin adapter (`./admin`) | `dist/adapters/admin.mjs` | 8.20 kB | 2.33 kB |
-| Web adapter (`./web`) | `dist/adapters/web.mjs` | 13.14 kB | 3.54 kB |
-| Memory adapter (`./memory`) | `dist/adapters/memory.mjs` | 31.17 kB | 7.52 kB |
-| Zod helpers (`./zod`) | `dist/zod/index.mjs` | 0.79 kB | 0.36 kB |
-| YAML runtime loader (`./yaml`) | `dist/yaml/index.mjs` | 531.48 kB | 119.18 kB |
-| Codegen (`./codegen`) | `dist/codegen/index.mjs` | 381.29 kB | 88.79 kB |
+| Core (`@blueheartsworkshop/typed-firestore-odm`) | `dist/index.mjs` | 3.09 kB / 0.99 kB | 246.79 kB / 56.26 kB |
+| Admin adapter (`./admin`) | `dist/adapters/admin.mjs` | 8.24 kB / 2.34 kB | 29.05 kB / 8.56 kB |
+| Web adapter (`./web`) | `dist/adapters/web.mjs` | 13.18 kB / 3.56 kB | 35.97 kB / 10.52 kB |
+| Memory adapter (`./memory`) | `dist/adapters/memory.mjs` | 31.21 kB / 7.52 kB | 54.01 kB / 14.47 kB |
+| Zod helpers (`./zod`) | `dist/zod/index.mjs` | 0.79 kB / 0.35 kB | 2.81 kB / 1.00 kB |
+| YAML runtime — Browser/Edge (`./yaml/runtime`) | `dist/yaml/runtime.mjs` | 0.12 kB / 0.12 kB | 256.56 kB / 58.57 kB |
+| YAML runtime — Node (`./yaml`) | `dist/yaml/index.mjs` | 285.13 kB / 66.01 kB | 541.57 kB / 124.47 kB |
+| Vite / Rollup plugin (`./vite`) | `dist/vite/index.mjs` | 368.17 kB / 86.63 kB | 368.17 kB / 86.63 kB |
+| Codegen (`./codegen`) | `dist/codegen/index.mjs` | 388.83 kB / 90.59 kB | 388.83 kB / 90.59 kB |
 
 ::: info What the artifacts include
-The core stays independent of Firebase SDKs and validator packages. Optional peers (`firebase-admin`, `firebase`, `zod`, and `valibot`) are outside the measured artifacts. The optional `./yaml` entrypoint bundles the YAML parser and native Standard Schema v1 compiler. `./codegen` is for build-time and CI use only. [Entrypoint isolation](./architecture.md)
+The core stays independent of Firebase SDKs and validator packages. Optional peers (`firebase-admin`, `firebase`, `zod`, and `valibot`) are outside the measured artifacts. `tsdown` deduplicates shared runtime chunks across entrypoints, so apps importing both core and `./yaml/runtime` pay for the shared core chunk only once. `./yaml/runtime` bundles zero `node:fs` and zero `yaml` parser code; `./vite` and `./codegen` are for build-time and CI use only. [Entrypoint isolation](./architecture.md)
 :::
 
 ## 4. Side-by-side code comparison

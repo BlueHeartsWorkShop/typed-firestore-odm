@@ -2,7 +2,7 @@
 
 # Schemas & Migrations Manual
 
-Use this manual to define the document shape at each I/O boundary and deploy changes while old and new records coexist. The examples target v0.5.0.
+Use this manual to define the document shape at each I/O boundary and deploy changes while old and new records coexist. The examples target v0.6.0.
 
 [Converters](./converters.md) · [Queries and performance](./queries-and-performance.md) · [YAML codegen](./yaml-codegen.md)
 

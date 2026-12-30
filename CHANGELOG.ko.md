@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+### 추가
+
+- `@blueheartsworkshop/typed-firestore-odm/yaml` 및 `@blueheartsworkshop/typed-firestore-odm/yaml/runtime`에 `Register` / `RegisteredModels` 모듈 보강(module augmentation)을 추가해 런타임 스키마 코드 생성 없이도 Prisma/TanStack 수준의 자동 완성과 엄격한 dot-path 타입 추론을 지원합니다.
+- Zod·Valibot 의존성이 없는 순수 `.d.ts` 선언 생성기(`generateTypeDeclarations`, `generateTypesFromYaml`)를 `@blueheartsworkshop/typed-firestore-odm/codegen`에 추가하고 CLI 옵션 `--types-only`, `--no-register` 및 `odm.config.yaml`의 `typesOnly` / `typesOut`을 지원합니다.
+- `node:fs`와 `yaml` 파서를 전혀 번들하지 않는 브라우저/Edge 안전 순수 런타임 서브패스 `@blueheartsworkshop/typed-firestore-odm/yaml/runtime`(`defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`)을 추가했습니다.
+- Vite / Rollup 플러그인 `@blueheartsworkshop/typed-firestore-odm/vite`(`typedFirestoreYaml()`, peer dependency 없음, 빌드 타임 전용)를 추가해 `virtual:typed-firestore-odm/models` 컴파일, HMR, `.d.ts` 자동 방출을 지원합니다.
+- [GitHub Pages YAML 플레이그라운드](https://blueheartsworkshop.github.io/typed-firestore-odm/ko/playground)에 실시간 `odm.d.ts` 선언 미리보기를 추가해 5종 아티팩트 플레이그라운드로 업그레이드했습니다.
+
+### 변경
+
+- 영문·한국어 문서 전체(`README`, `docs/architecture`, `docs/comparison`, `docs/playground`, `docs/recipes`, `docs/api`, `docs/yaml-codegen`, 프로덕션 매뉴얼, `llms.txt`, 아키텍처 SVG)와 VitePress 홈·탐색기·다이어그램 컴포넌트를 9개 엔트리포인트 기준 v0.6.0으로 개편했습니다.
+- `.github/workflows/release.yml`의 엔트리포인트 스모크 테스트에 `./dist/yaml/runtime.{mjs,cjs}` 및 `./dist/vite/index.{mjs,cjs}`를 추가했습니다.
+
 ## [0.5.0] - 2026-12-29
 
 ### 추가
@@ -134,7 +149,11 @@
 - Zod 헬퍼(`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.2...v0.5.0
+[0.4.2]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.1.0...v0.2.0

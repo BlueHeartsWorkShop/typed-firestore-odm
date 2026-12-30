@@ -1,7 +1,7 @@
 {
   "name": "@blueheartsworkshop/typed-firestore-odm",
-  "version": "0.5.0",
-  "description": "Type-safe Firestore ODM for TypeScript with Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.",
+  "version": "0.6.0",
+  "description": "Type-safe, YAML-First Firestore ODM for TypeScript with zero-codegen static typing (--types-only, Register), browser/edge runtime, Vite plugin, Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.",
   "type": "module",
   "license": "MIT",
   "keywords": [
@@ -17,6 +17,12 @@
     "standard-schema",
     "yaml",
     "declarative",
+    "zero-codegen",
+    "vite",
+    "vite-plugin",
+    "edge",
+    "browser",
+    "dts",
     "zod",
     "zod-v4",
     "valibot",

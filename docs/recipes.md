@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="en" />
 
-Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.5.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
+Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.6.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
 
 Related: [Architecture](./architecture.md) · [Converters](./converters.md) · [Adapters](./adapters.md) · [Transactions & Errors](./transactions-and-errors.md) · [API Reference](./api.md)
 
@@ -339,4 +339,42 @@ pnpm exec typed-firestore-odm seed models.yaml --dry-run --mode create
 
 # Validate the YAML without writing files
 pnpm exec typed-firestore-odm validate models.yaml
+```
+
+---
+
+## 11. Vite + Browser / Edge Zero-Codegen YAML
+
+Use the zero-dependency `@blueheartsworkshop/typed-firestore-odm/vite` plugin together with `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` to get full static autocomplete in browsers and Edge runtimes with **zero `node:fs` and zero `yaml` parser** in your bundle.
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite';
+import { typedFirestoreYaml } from '@blueheartsworkshop/typed-firestore-odm/vite';
+
+export default defineConfig({
+  plugins: [
+    typedFirestoreYaml({
+      schema: './models.yaml',
+      typesOut: './src/odm.d.ts', // emits Register augmentation + virtual module types
+    }),
+  ],
+});
+```
+
+```ts
+// src/db.ts
+import { config } from 'virtual:typed-firestore-odm/models';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
+import { defineDatabaseFromConfig } from '@blueheartsworkshop/typed-firestore-odm/yaml/runtime';
+import { firestore } from './firebase';
+
+// Full autocomplete via generated Register augmentation in src/odm.d.ts
+export const db = defineDatabaseFromConfig(config, createWebAdapter(firestore));
+```
+
+Or generate the pure `.d.ts` declaration directly from the CLI without Zod or Valibot:
+
+```sh
+pnpm exec typed-firestore-odm generate models.yaml --types-only -o src/odm.d.ts
 ```

@@ -46,7 +46,7 @@ pnpm test:emulator:exec
 
 Run the release check after the build so it verifies files on disk. Review translation parity and the `AGENTS.md` version separately.
 
-After the shared checks, **Release** imports `dist/index.mjs` and `dist/adapters/memory.mjs` as ESM and loads `dist/index.cjs` through CommonJS. To inspect the npm payload locally, run `npm pack --dry-run` after building. Check for the compiled `dist/` files, both READMEs, both changelogs, and `LICENSE`, as listed in `package.json`.
+After the shared checks, **Release** imports `dist/index.mjs`, `dist/adapters/memory.mjs`, `dist/yaml/runtime.mjs`, and `dist/vite/index.mjs` as ESM and loads `dist/index.cjs`, `dist/yaml/runtime.cjs`, and `dist/vite/index.cjs` through CommonJS. To inspect the npm payload locally, run `npm pack --dry-run` after building. Check for the compiled `dist/` files, both READMEs, both changelogs, and `LICENSE`, as listed in `package.json`.
 
 ## 3. Bootstrap npm Trusted Publishing {#_3-bootstrap-npm-trusted-publishing}
 

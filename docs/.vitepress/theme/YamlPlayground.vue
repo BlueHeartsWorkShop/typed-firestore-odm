@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { generateFromYaml, generateIndexesFromYaml } from '../../../src/codegen/generator';
+import { generateTypesFromYaml } from '../../../src/codegen/dts';
 import { generateRulesFromYaml } from '../../../src/codegen/rules';
 import { generateFixturesFromYaml } from '../../../src/codegen/fixtures';
 import { YamlModelError } from '../../../src/codegen/types';
@@ -8,7 +9,7 @@ import { YamlModelError } from '../../../src/codegen/types';
 type Locale = 'en' | 'ko';
 type PresetId = 'blog' | 'ecommerce' | 'account' | 'minimal';
 type SchemaLibrary = 'zod' | 'valibot';
-type ArtifactId = 'models' | 'rules' | 'indexes' | 'fixtures';
+type ArtifactId = 'models' | 'dts' | 'rules' | 'indexes' | 'fixtures';
 
 interface Preset {
   readonly id: PresetId;
@@ -29,6 +30,7 @@ const DEFAULT_PACKAGE = '@blueheartsworkshop/typed-firestore-odm';
 
 const ARTIFACT_TABS: readonly ArtifactTab[] = [
   { id: 'models', filename: 'models.gen.ts', mime: 'text/typescript;charset=utf-8', badge: 'TS' },
+  { id: 'dts', filename: 'odm.d.ts', mime: 'text/typescript;charset=utf-8', badge: 'd.ts' },
   { id: 'rules', filename: 'firestore.rules', mime: 'text/plain;charset=utf-8', badge: 'Rules' },
   { id: 'indexes', filename: 'firestore.indexes.json', mime: 'application/json;charset=utf-8', badge: 'JSON' },
   { id: 'fixtures', filename: 'fixtures.gen.ts', mime: 'text/typescript;charset=utf-8', badge: 'Tests' },
@@ -193,10 +195,10 @@ const TEXT = {
     copy: 'Copy',
     copied: 'Copied',
     download: 'Download',
-    statusValid: 'Valid · 4 artifacts',
+    statusValid: 'Valid · 5 artifacts',
     statusError: 'YAML error',
     errorTitle: 'Validation error',
-    brokenOutput: 'Fix the YAML error to preview all 4 generated artifacts.',
+    brokenOutput: 'Fix the YAML error to preview all 5 generated artifacts.',
     lines: (count: number) => `${count} ${count === 1 ? 'line' : 'lines'}`,
     chars: (count: number) => `${count} ${count === 1 ? 'char' : 'chars'}`,
   },
@@ -211,10 +213,10 @@ const TEXT = {
     copy: '복사',
     copied: '복사됨',
     download: '다운로드',
-    statusValid: '유효함 · 아티팩트 4종',
+    statusValid: '유효함 · 아티팩트 5종',
     statusError: 'YAML 오류',
     errorTitle: '검증 오류',
-    brokenOutput: 'YAML 오류를 수정하면 4종 아티팩트 미리보기가 표시됩니다.',
+    brokenOutput: 'YAML 오류를 수정하면 5종 아티팩트 미리보기가 표시됩니다.',
     lines: (count: number) => `${count}줄`,
     chars: (count: number) => `${count}자`,
   },
@@ -251,11 +253,16 @@ const compiled = computed<CompilationResult>(() => {
       schema: schema.value,
       packageName: pkg,
     });
+    const dts = generateTypesFromYaml(yamlInput.value, {
+      packageName: pkg,
+      register: true,
+      moduleSpecifiers: ['virtual:typed-firestore-odm/models'],
+    });
     const rules = generateRulesFromYaml(yamlInput.value);
     const indexes = generateIndexesFromYaml(yamlInput.value);
     const fixtures = generateFixturesFromYaml(yamlInput.value);
     return {
-      outputs: { models, rules, indexes, fixtures },
+      outputs: { models, dts, rules, indexes, fixtures },
       error: null,
     };
   } catch (err) {
@@ -266,7 +273,7 @@ const compiled = computed<CompilationResult>(() => {
           ? err.message
           : String(err);
     return {
-      outputs: { models: '', rules: '', indexes: '', fixtures: '' },
+      outputs: { models: '', dts: '', rules: '', indexes: '', fixtures: '' },
       error: message,
     };
   }

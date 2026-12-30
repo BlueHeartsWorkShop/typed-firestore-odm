@@ -42,11 +42,11 @@ const copy = computed(() =>
         eyebrow: 'INTERACTIVE ARCHITECTURE EXPLORER',
         title: '핵심 설계 계층을 직접 탐색해 보세요',
         subtitle:
-          '엔트리포인트 격리, YAML-First 이중 경로, 6-모드 컨버터 파이프라인, 보안 하드닝 경계를 한눈에 확인합니다.',
+          '엔트리포인트 격리, v0.6.0 YAML-First 이중 경로, 6-모드 컨버터 파이프라인, 5종 아티팩트, 보안 하드닝 경계를 한눈에 확인합니다.',
         tablistLabel: '아키텍처 탐색 탭',
         tabs: [
-          { id: 'entrypoints' as const, label: '7개 엔트리포인트', badge: 'Isolation' },
-          { id: 'dual-path' as const, label: 'YAML-First 이중 경로', badge: 'v0.5.0' },
+          { id: 'entrypoints' as const, label: '9개 엔트리포인트', badge: 'Isolation' },
+          { id: 'dual-path' as const, label: 'YAML-First 이중 경로', badge: 'v0.6.0' },
           { id: 'pipeline' as const, label: '6-모드 파이프라인', badge: 'Converter' },
           { id: 'hardening' as const, label: '보안 하드닝 경계', badge: 'Hardened' },
         ],
@@ -70,14 +70,15 @@ const copy = computed(() =>
           ],
           runtimeFit: '적합한 경우: 빠른 프로토타이핑, 동적 스키마 서비스, Zod/Valibot 없이 경량 운영',
           codegenBadge: 'PATH B · STATIC CLI',
-          codegenTitle: '4종 아티팩트 정적 코드젠 (./codegen · CLI)',
+          codegenTitle: '5종 아티팩트 정적 코드젠 (./codegen · CLI)',
           codegenDesc:
-            'CI/개발 시점에 models.yaml을 검증하고 TypeScript 모델과 Firestore 운영 설정을 동시에 생성합니다.',
+            'CI/개발 시점에 models.yaml을 검증하고 TypeScript 모델과 Firestore 운영 설정을 동시에 생성합니다. odm.d.ts zero-codegen Register declarations 포함.',
           codegenSteps: [
             'models.gen.ts — Zod v4 / Valibot 스키마 + defineModel + 타입 DB',
             'firestore.rules — 필드 타입·readOnly·접근 제어가 반영된 Security Rules',
             'firestore.indexes.json — 복합 색인(composite) + 단일 필드 예외 + TTL',
             'fixtures.gen.ts — 결정론적 타입 안전 테스트 팩토리',
+            'odm.d.ts — zero-codegen Register declarations',
           ],
           codegenFit: '적합한 경우: 엄격한 정적 IDE 자동완성, Rules/Indexes 드리프트 0% CI 게이트',
         },
@@ -209,11 +210,11 @@ const copy = computed(() =>
         eyebrow: 'INTERACTIVE ARCHITECTURE EXPLORER',
         title: 'Inspect every architectural boundary',
         subtitle:
-          'Explore entrypoint isolation, the v0.5.0 YAML-First dual path, the 6-mode converter pipeline, and production hardening guards.',
+          'Explore entrypoint isolation, the v0.6.0 YAML-First dual path, the 6-mode converter pipeline, 5-artifact coverage, and production hardening guards.',
         tablistLabel: 'Architecture explorer tabs',
         tabs: [
-          { id: 'entrypoints' as const, label: '7 Entrypoints', badge: 'Isolation' },
-          { id: 'dual-path' as const, label: 'YAML-First Dual Path', badge: 'v0.5.0' },
+          { id: 'entrypoints' as const, label: '9 Entrypoints', badge: 'Isolation' },
+          { id: 'dual-path' as const, label: 'YAML-First Dual Path', badge: 'v0.6.0' },
           { id: 'pipeline' as const, label: '6-Mode Pipeline', badge: 'Converter' },
           { id: 'hardening' as const, label: 'Hardening Boundaries', badge: 'Hardened' },
         ],
@@ -237,14 +238,15 @@ const copy = computed(() =>
           ],
           runtimeFit: 'Best for: rapid iteration, dynamic schema services, lightweight setups without Zod/Valibot',
           codegenBadge: 'PATH B · STATIC CLI',
-          codegenTitle: '4-Artifact Static Codegen (./codegen · CLI)',
+          codegenTitle: '5-Artifact Static Codegen (./codegen · CLI)',
           codegenDesc:
-            'Validates models.yaml in dev/CI and emits strongly-typed TypeScript alongside Firestore deployment artifacts.',
+            'Validates models.yaml in dev/CI and emits strongly-typed TypeScript alongside Firestore deployment artifacts. Includes odm.d.ts zero-codegen Register declarations.',
           codegenSteps: [
             'models.gen.ts — Zod v4 / Valibot schemas + defineModel + typed DB',
             'firestore.rules — Security Rules aligned with field types & access specs',
             'firestore.indexes.json — Composite indexes, single-field exemptions & TTL',
             'fixtures.gen.ts — Deterministic, type-safe test factories',
+            'odm.d.ts — zero-codegen Register declarations',
           ],
           codegenFit: 'Best for: strict IDE autocomplete, zero-drift CI gates across TS, Rules, and Indexes',
         },
@@ -428,14 +430,36 @@ const entrypoints = computed<readonly EntrypointItem[]>(() => [
     exports: ['defineDatabaseFromYaml', 'loadDatabaseFromFile', 'compileModelSchemas', 'seedDatabase'],
   },
   {
+    path: './yaml/runtime',
+    env: props.locale === 'ko' ? 'Node · Browser · Edge' : 'Node · Browser · Edge',
+    deps: 'yaml',
+    summary:
+      props.locale === 'ko'
+        ? 'YAML-First 순수 런타임: Node에서는 파일 파서, 브라우저에서는 문자열 파서 (node:fs 불필요)'
+        : 'YAML-First pure runtime: Node file parser, browser string parser (no node:fs needed)',
+    zeroDep: true,
+    exports: ['loadModels', 'parseModelsYaml', 'compileModelSchemas'],
+  },
+  {
+    path: './vite',
+    env: props.locale === 'ko' ? 'Vite · Rollup · Edge' : 'Vite · Rollup · Edge',
+    deps: 'vite',
+    summary:
+      props.locale === 'ko'
+        ? '제로-의존성 Vite/Rollup 플러그인: --types-only Register로 odm.d.ts 선언 내보내기'
+        : 'Zero-dependency Vite/Rollup plugin: exports odm.d.ts Register declarations with --types-only',
+    zeroDep: true,
+    exports: ['viteTypedFirestoreOdmPlugin'],
+  },
+  {
     path: './codegen',
     env: 'Node.js · CLI · Build',
     deps: 'yaml',
     summary:
       props.locale === 'ko'
-        ? '4종 프로덕션 아티팩트 생성기 (TypeScript 모델, Security Rules, Indexes JSON, Fixtures)'
-        : '4-artifact generator API (TypeScript models, Security Rules, Indexes JSON, Test Fixtures)',
-    exports: ['generateFromYaml', 'generateRulesFromYaml', 'generateIndexesFromYaml', 'generateFixturesFromYaml'],
+        ? '5종 프로덕션 아티팩트 생성기 (TypeScript 모델, Security Rules, Indexes JSON, Fixtures, odm.d.ts Register)'
+        : '5-artifact generator API (TypeScript models, Security Rules, Indexes JSON, Test Fixtures, odm.d.ts Register)',
+    exports: ['generateFromYaml', 'generateRulesFromYaml', 'generateIndexesFromYaml', 'generateFixturesFromYaml', 'generateOdmRegister'],
   },
   {
     path: './zod',
@@ -559,6 +583,18 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
             </ol>
             <p class="dp-fit">{{ copy.dualPath.codegenFit }}</p>
           </article>
+        </div>
+
+        <div class="dp-source" style="margin-top: 24px; border-color: color-mix(in oklab, var(--vp-c-brand-1) 30%, var(--vp-c-border));">
+          <span class="dp-source-dot" aria-hidden="true" style="background: var(--vp-c-brand-1)"></span>
+          <div>
+            <div class="dp-source-title">3-Path YAML-First Workflow</div>
+            <p class="dp-source-desc">
+              <strong>Path A:</strong> Node ./yaml runtime (pure, no node:fs)<br/>
+              <strong>Path B:</strong> Vite ./vite plugin + ./yaml/runtime + --types-only Register<br/>
+              <strong>Path C:</strong> Full ./codegen CLI (5-artifact generation)
+            </p>
+          </div>
         </div>
       </div>
 

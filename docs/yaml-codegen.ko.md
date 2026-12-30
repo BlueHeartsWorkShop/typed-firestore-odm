@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="yaml-pipeline" locale="ko" />
 
-선언적 YAML 파일에 Firestore 모델을 한 번만 정의하면, [런타임 로더](#런타임-yaml-직접-로더)로 코드 생성 없이 즉시 실행하거나 타입 안전한 `defineModel` TypeScript, `firestore.rules`, `firestore.indexes.json`, 테스트 픽스처 4종 아티팩트로 컴파일할 수 있습니다.
+선언적 YAML 파일에 Firestore 모델을 한 번만 정의하면, [런타임 로더](#런타임-yaml-직접-로더)로 코드 생성 없이 즉시 실행하거나 타입 안전한 `defineModel` TypeScript, 순수 `.d.ts`(`--types-only`), `firestore.rules`, `firestore.indexes.json`, 테스트 픽스처 5종 아티팩트로 컴파일할 수 있습니다.
 
 관련 문서: [플레이그라운드](./playground.ko.md) · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [스키마와 마이그레이션](./schemas-and-migrations.ko.md) · [API 레퍼런스](./api.ko.md)
 

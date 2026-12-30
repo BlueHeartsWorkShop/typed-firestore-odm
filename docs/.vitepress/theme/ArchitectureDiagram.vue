@@ -24,7 +24,7 @@ const isKo = computed(() => props.locale === 'ko');
       <div class="ad-shell">
         <div class="ad-hero-bar">
           <div class="ad-hero-top">
-            <span class="ad-pill-amber">ARCHITECTURE · v0.5.0</span>
+            <span class="ad-pill-amber">ARCHITECTURE · v0.6.0</span>
             <span class="ad-mono-muted">@blueheartsworkshop/typed-firestore-odm</span>
           </div>
           <div class="ad-hero-title">
@@ -33,8 +33,8 @@ const isKo = computed(() => props.locale === 'ko');
           <div class="ad-hero-sub">
             {{
               isKo
-                ? 'YAML-First 이중 경로, 제로 의존성 코어, 6-모드 컨버터 파이프라인, 단일 어댑터 계약'
-                : 'YAML-First dual path, zero-SDK core, 6-mode converter pipeline, and one pluggable adapter contract'
+                ? 'v0.6.0 YAML-First 이중 경로, 제로 의존성 코어, 6-모드 컨버터 파이프라인, 5종 아티팩트, 단일 어댑터 계약'
+                : 'v0.6.0 YAML-First dual path, zero-SDK core, 6-mode converter pipeline, 5-artifact coverage, and one pluggable adapter contract'
             }}
           </div>
         </div>
@@ -74,7 +74,7 @@ const isKo = computed(() => props.locale === 'ko');
 
           <rect x="692" y="32" width="232" height="86" rx="11" class="svg-node" />
           <text x="708" y="56" class="svg-mono svg-node-title">./codegen &amp; CLI</text>
-          <text x="708" y="74" class="svg-node-sub">{{ isKo ? '정적 4종 아티팩트 컴파일러' : 'Static 4-artifact compiler' }}</text>
+          <text x="708" y="74" class="svg-node-sub">{{ isKo ? '정적 5종 아티팩트 컴파일러' : 'Static 5-artifact compiler' }}</text>
           <text x="708" y="100" class="svg-mono svg-muted-sm">TS · Rules · Indexes · Fixtures</text>
 
           <!-- Connector 01 -> 02 -->
@@ -220,7 +220,7 @@ const isKo = computed(() => props.locale === 'ko');
 
           <rect x="668" y="48" width="248" height="46" rx="9" class="svg-node" />
           <text x="792" y="68" text-anchor="middle" class="svg-mono svg-chip-tx">./codegen + CLI</text>
-          <text x="792" y="84" text-anchor="middle" class="svg-node-sub">{{ isKo ? '4종 아티팩트 컴파일러' : '4-Artifact Compiler' }}</text>
+          <text x="792" y="84" text-anchor="middle" class="svg-node-sub">{{ isKo ? '5종 아티팩트 컴파일러' : '5-Artifact Compiler' }}</text>
 
           <!-- Dashed feedback edge: codegen -> defineModel -->
           <path d="M792,48 C792,22 240,22 240,44" fill="none" class="svg-edge-dashed" marker-end="url(#ly-arr-slate)" />
@@ -344,8 +344,8 @@ const isKo = computed(() => props.locale === 'ko');
     <template v-else-if="variant === 'dual-path'">
       <div class="ad-shell">
         <div class="ad-bar">
-          <span class="ad-bar-tag">v0.5.0 DUAL PATH</span>
-          <span class="ad-bar-title">{{ isKo ? 'YAML-First 이중 경로 파이프라인 (런타임 로더 vs 4종 정적 코드젠)' : 'YAML-First Dual-Path Pipeline (Runtime Loader vs 4-Artifact Static CLI)' }}</span>
+          <span class="ad-bar-tag">v0.6.0 3-PATH</span>
+          <span class="ad-bar-title">{{ isKo ? 'YAML-First 3경로 파이프라인 (Node · Vite 제로-코드젠 · 5종 정적 코드젠)' : 'YAML-First 3-Path Pipeline (Node, Vite Zero-Codegen & 5-Artifact CLI)' }}</span>
         </div>
 
         <svg

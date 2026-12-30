@@ -27,7 +27,7 @@ const isKo = computed(() => props.locale === 'ko');
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">SCHEMAS &amp; MIGRATIONS · v0.5.0</span>
+            <span class="dg-pill-amber">SCHEMAS &amp; MIGRATIONS · v0.6.0</span>
             <span class="dg-mono-muted">src/converters/{pipeline,migrations,touched-validation}.ts</span>
           </div>
           <div class="dg-hero-title">
@@ -439,7 +439,7 @@ const isKo = computed(() => props.locale === 'ko');
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">TESTING &amp; BENCHMARKING · v0.5.0</span>
+            <span class="dg-pill-amber">TESTING &amp; BENCHMARKING · v0.6.0</span>
             <span class="dg-mono-muted">tests/{unit,emulator,bench} · .github/workflows/ci.yml</span>
           </div>
           <div class="dg-hero-title">

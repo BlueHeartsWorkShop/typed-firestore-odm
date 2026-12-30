@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { withBase } from 'vitepress';
 
 type Locale = 'en' | 'ko';
-type ShowcaseTabId = 'yaml-runtime' | 'codegen' | 'standard-schema' | 'before-after';
+type ShowcaseTabId = 'yaml-runtime' | 'vite-zero-codegen' | 'codegen' | 'standard-schema' | 'before-after';
 
 const props = withDefaults(defineProps<{ locale?: Locale }>(), { locale: 'en' });
 
@@ -50,14 +50,14 @@ const stats = computed<readonly StatItem[]>(() =>
         { value: '1,132+', label: '유닛 테스트 통과', sub: '55개 스위트 검증' },
         { value: '63', label: '에뮬레이터 통합 테스트', sub: '실제 Firestore 동작 보장' },
         { value: '3', label: '통합 어댑터', sub: 'Admin · Web · Memory' },
-        { value: '4', label: '자동 생성 아티팩트', sub: 'TS · Rules · Indexes · Fixtures' },
+        { value: '5', label: '자동 생성 아티팩트', sub: 'TS · d.ts · Rules · Indexes · Fixtures' },
       ]
     : [
         { value: '0', label: 'Core Runtime Deps', sub: 'Only @standard-schema/spec' },
         { value: '1,132+', label: 'Passing Unit Tests', sub: 'Across 55 test suites' },
         { value: '63', label: 'Emulator Integration Tests', sub: 'Verified against real Firestore' },
         { value: '3', label: 'Unified Adapters', sub: 'Admin · Web · Memory' },
-        { value: '4', label: 'Generated Artifacts', sub: 'TS · Rules · Indexes · Fixtures' },
+        { value: '5', label: 'Generated Artifacts', sub: 'TS · d.ts · Rules · Indexes · Fixtures' },
       ],
 );
 
@@ -106,8 +106,39 @@ const admins = await db.collections.users.scopes
         : 'Compiles YAML directly into Standard Schema v1 validators at runtime — zero codegen step required.',
   },
   {
+    id: 'vite-zero-codegen',
+    label: props.locale === 'ko' ? 'Vite 제로-코드젠' : 'Vite Zero-Codegen',
+    badge: './vite',
+    leftTitle: 'vite.config.ts',
+    leftLang: 'ts',
+    leftCode: `import { defineConfig } from 'vite';
+import { typedFirestoreYaml } from '@blueheartsworkshop/typed-firestore-odm/vite';
+
+export default defineConfig({
+  plugins: [
+    typedFirestoreYaml({
+      schema: './src/db/models.yaml',
+      typesOut: './src/db/odm.d.ts',
+    }),
+  ],
+});`,
+    rightTitle: 'client.ts',
+    rightLang: 'ts',
+    rightCode: `import { defineDatabaseFromConfig } from '@blueheartsworkshop/typed-firestore-odm/yaml/runtime';
+import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
+import { config } from 'virtual:typed-firestore-odm/models';
+
+// Fully typed via Register module augmentation in odm.d.ts
+const db = defineDatabaseFromConfig(config, createWebAdapter(firestore));
+const user = await db.collections.users.doc('ada').getOrThrow();`,
+    footnote:
+      props.locale === 'ko'
+        ? 'Vite 빌드 및 HMR 시 models.yaml을 가상 모듈과 odm.d.ts로 자동 컴파일합니다.'
+        : 'Automatically compiles models.yaml into virtual modules and odm.d.ts during Vite dev/build & HMR.',
+  },
+  {
     id: 'codegen',
-    label: props.locale === 'ko' ? '4종 아티팩트 코드젠' : '4-Artifact Codegen',
+    label: props.locale === 'ko' ? '5종 아티팩트 코드젠' : '5-Artifact Codegen',
     badge: 'CLI',
     leftTitle: 'terminal',
     leftLang: 'bash',
@@ -117,9 +148,14 @@ npx typed-firestore-odm init --config
 # Validate YAML refs, $params, and rules in CI
 npx typed-firestore-odm validate
 
-# Emit TypeScript + Indexes + Rules + Fixtures
+# Emit pure .d.ts declarations (no Zod/Valibot needed)
+npx typed-firestore-odm generate --types-only -o src/db/odm.d.ts
+
+# Or emit full TypeScript models + Indexes + Rules + Fixtures
 npx typed-firestore-odm generate \\
-  --indexes --rules --fixtures
+  --indexes firestore.indexes.json \\
+  --rules firestore.rules \\
+  --fixtures src/db/fixtures.gen.ts
 
 # Dry-run or seed Memory / Emulator / Firestore
 npx typed-firestore-odm seed --dry-run`,
@@ -127,16 +163,17 @@ npx typed-firestore-odm seed --dry-run`,
     rightLang: 'text',
     rightCode: `src/db/
 ├── models.gen.ts          # Zod/Valibot schemas + defineModel + typed DB
+├── odm.d.ts               # Zero-codegen Register global type augmentations
 ├── fixtures.gen.ts        # Deterministic typed test factories
 ├── firestore.rules        # Security Rules aligned with field/access specs
 └── firestore.indexes.json # Composite indexes & TTL field overrides
 
-// Zero drift between TypeScript types,
+// Zero drift between TypeScript types, d.ts,
 // Firestore Security Rules, and composite indexes.`,
     footnote:
       props.locale === 'ko'
-        ? '단일 models.yaml에서 TypeScript 모델·보안 규칙·복합 색인·테스트 픽스처를 동시에 생성합니다.'
-        : 'Generate TypeScript models, Security Rules, composite indexes, and test fixtures from one YAML source.',
+        ? '단일 models.yaml에서 TypeScript 모델·d.ts·보안 규칙·복합 색인·테스트 픽스처를 동시에 생성합니다.'
+        : 'Generate TypeScript models, d.ts, Security Rules, composite indexes, and test fixtures from one YAML source.',
   },
   {
     id: 'standard-schema',
@@ -179,7 +216,7 @@ await ada.update({ score: increment(2) });
 const page = await users
   .where('score', '>=', 1)
   .orderBy('score', 'desc')
-  .paginate({ limit: 25 });`,
+  .paginate({ pageSize: 25 });`,
     footnote:
       props.locale === 'ko'
         ? 'Zod v4, Valibot, ArkType 등 Standard Schema v1 검증기를 래퍼 없이 그대로 연결합니다.'
@@ -268,7 +305,7 @@ const features = computed<readonly FeatureCard[]>(() =>
           tag: 'YAML-First',
           title: '선언형 YAML 런타임 + 멀티 코드젠',
           description:
-            'ref(target) 관계 검증, $param 스코프, hooks/transforms, seeds, 다중 include/odm.config.yaml을 런타임으로 즉시 로드하거나 4종 아티팩트로 생성합니다.',
+            'ref(target) 관계 검증, $param 스코프, hooks/transforms, seeds, 다중 include/odm.config.yaml을 Node(./yaml)·Vite(./vite + ./yaml/runtime)·5종 아티팩트 코드젠으로 활용합니다.',
           link: linkTo('/yaml-codegen'),
           linkText: 'YAML-First 가이드',
         },
@@ -322,7 +359,7 @@ const features = computed<readonly FeatureCard[]>(() =>
         {
           icon: 'yaml',
           tag: 'YAML-First',
-          title: 'Runtime YAML Loader + 4-Artifact CLI',
+          title: 'Zero-Codegen Runtime + Vite + 5-Artifact CLI',
           description:
             'Define ref(target) relations, $param scopes, hooks, transforms, seeds, and multi-file odm.config.yaml — load live via ./yaml or emit TS, Rules, Indexes & Fixtures.',
           link: linkTo('/yaml-codegen'),
@@ -343,16 +380,16 @@ const features = computed<readonly FeatureCard[]>(() =>
 const copy = computed(() =>
   props.locale === 'ko'
     ? {
-        releasePill: 'v0.5.0 출시',
-        releasePillDesc: 'YAML-First 런타임 로더(./yaml), ref(target), $param 스코프, 4종 아티팩트 CLI',
+        releasePill: 'v0.6.0 출시',
+        releasePillDesc: '제로-코드젠 정적 타입(--types-only, Register), Vite 플러그인(./vite), 브라우저/Edge 런타임(./yaml/runtime), 5종 아티팩트 플레이그라운드',
         showcaseEyebrow: 'DEVELOPER EXPERIENCE',
         showcaseTitle: '모델 정의 한 번으로 런타임과 프로덕션 아티팩트를 동시에',
         showcaseSub: 'YAML 런타임 직접 로드부터 정적 코드젠, Standard Schema v1까지 팀 워크플로에 맞게 선택하세요.',
         bentoEyebrow: 'ARCHITECTURE',
         bentoTitle: '프로덕션 Firestore 운영에 필요한 모든 계층',
         bentoSub: '런타임 의존성 없는 경량 코어 위에 검증·보안·성능·테스트 도구를 모듈별로 격리했습니다.',
-        ctaTitle: '지금 브라우저에서 4종 아티팩트 생성을 체험해 보세요',
-        ctaSub: '설치나 서버 왕복 없이 YAML을 편집하고 TypeScript 모델, Security Rules, Indexes, Fixtures를 즉시 확인하세요.',
+        ctaTitle: '지금 브라우저에서 5종 아티팩트 생성을 체험해 보세요',
+        ctaSub: '설치나 서버 왕복 없이 YAML을 편집하고 models.gen.ts, odm.d.ts, Security Rules, Indexes, Fixtures를 즉시 확인하세요.',
         ctaPrimary: '플레이그라운드 열기',
         ctaSecondary: 'YAML-First 가이드',
         ctaTertiary: 'API 레퍼런스',
@@ -361,16 +398,16 @@ const copy = computed(() =>
         showcaseTablist: '코드 예제 전환',
       }
     : {
-        releasePill: 'New in v0.5.0',
-        releasePillDesc: 'YAML-First runtime loader (./yaml), ref(target), $param scopes, and 4-artifact CLI',
+        releasePill: 'New in v0.6.0',
+        releasePillDesc: 'Zero-codegen static typing (--types-only, Register), Vite plugin (./vite), browser/edge runtime (./yaml/runtime), and 5-artifact Playground',
         showcaseEyebrow: 'DEVELOPER EXPERIENCE',
         showcaseTitle: 'Define models once. Ship runtime safety and production artifacts.',
         showcaseSub: 'Choose zero-codegen runtime loading, static TypeScript codegen, or direct Standard Schema v1 models.',
         bentoEyebrow: 'ARCHITECTURE',
         bentoTitle: 'Every layer built for production Firestore',
-        bentoSub: 'A zero-dependency core with isolated entrypoints for Admin, Web, Memory, Zod, YAML runtime, and CLI codegen.',
-        ctaTitle: 'Try the 4-artifact YAML Playground right in your browser',
-        ctaSub: 'Edit YAML locally with zero server round-trips and inspect live TypeScript models, Security Rules, Indexes, and Fixtures.',
+        bentoSub: 'A zero-dependency core with 9 isolated entrypoints: Admin, Web, Memory, Zod, Node YAML, Browser/Edge YAML runtime, Vite plugin, and CLI codegen.',
+        ctaTitle: 'Try the 5-artifact YAML Playground right in your browser',
+        ctaSub: 'Edit YAML locally with zero server round-trips and inspect live models.gen.ts, odm.d.ts, Security Rules, Indexes, and Fixtures.',
         ctaPrimary: 'Open Live Playground',
         ctaSecondary: 'Read YAML-First Guide',
         ctaTertiary: 'API Reference',

@@ -316,7 +316,7 @@ const isKo = computed(() => props.locale === 'ko');
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">ADAPTER ARCHITECTURE · v0.5.0</span>
+            <span class="dg-pill-amber">ADAPTER ARCHITECTURE · v0.6.0</span>
             <span class="dg-mono-muted">src/adapters/{types,admin,web,memory}.ts</span>
           </div>
           <div class="dg-hero-title">
@@ -514,11 +514,11 @@ const isKo = computed(() => props.locale === 'ko');
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">YAML-FIRST DUAL ENGINE · v0.5.0</span>
+            <span class="dg-pill-amber">YAML-FIRST 3-PATH ENGINE · v0.6.0</span>
             <span class="dg-mono-muted">src/codegen/ + src/yaml/ + src/cli/</span>
           </div>
           <div class="dg-hero-title">
-            {{ isKo ? '단일 YAML 소스 → 런타임 로더 & 4종 정적 아티팩트 파이프라인' : 'Single YAML Source → Runtime Loader & 4-Artifact Static Compiler' }}
+            {{ isKo ? '단일 YAML 소스 → 런타임 · Vite 제로-코드젠 & 5종 정적 아티팩트' : 'Single YAML Source → Runtime, Vite Zero-Codegen & 5-Artifact Compiler' }}
           </div>
           <div class="dg-hero-sub">
             {{
@@ -607,7 +607,7 @@ const isKo = computed(() => props.locale === 'ko');
             <rect x="536" y="196" width="404" height="190" rx="13" class="svg-band-blue" />
             <rect x="552" y="210" width="146" height="20" rx="10" class="svg-badge-blue-bg" />
             <text x="625" y="223.5" text-anchor="middle" class="svg-mono svg-badge-blue-tx">PATH B · ./codegen</text>
-            <text x="708" y="224" class="svg-blue-title">{{ isKo ? '정적 4종 아티팩트 & CI' : 'Static 4-Artifact & CI Gate' }}</text>
+            <text x="708" y="224" class="svg-blue-title">{{ isKo ? '정적 5종 아티팩트 & CI' : 'Static 5-Artifact & CI Gate' }}</text>
 
             <rect x="552" y="242" width="180" height="58" rx="9" class="svg-node" />
             <text x="566" y="264" class="svg-mono svg-chip-tx">models.gen.ts</text>
@@ -713,7 +713,7 @@ const isKo = computed(() => props.locale === 'ko');
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">ECOSYSTEM COMPARISON · v0.5.0</span>
+            <span class="dg-pill-amber">ECOSYSTEM COMPARISON · v0.6.0</span>
             <span class="dg-mono-muted">typed-firestore-odm vs Raw SDK vs Fireorm vs Typesaurus</span>
           </div>
           <div class="dg-hero-title">
@@ -747,7 +747,7 @@ const isKo = computed(() => props.locale === 'ko');
 
             <!-- Left: Capability Bars -->
             <rect x="20" y="18" width="540" height="354" rx="13" class="svg-band" />
-            <text x="38" y="42" class="svg-zone-label">{{ isKo ? '핵심 역량 커버리지 (v0.5.0)' : 'CAPABILITY COVERAGE (v0.5.0)' }}</text>
+            <text x="38" y="42" class="svg-zone-label">{{ isKo ? '핵심 역량 커버리지 (v0.6.0)' : 'CAPABILITY COVERAGE (v0.6.0)' }}</text>
 
             <!-- Column Headers -->
             <text x="304" y="66" text-anchor="middle" class="svg-mono svg-amber-sm">ODM</text>
@@ -781,7 +781,7 @@ const isKo = computed(() => props.locale === 'ko');
 
             <!-- Row 4 -->
             <rect x="34" y="216" width="512" height="38" rx="8" class="svg-node" />
-            <text x="46" y="239" class="svg-chip-tx">YAML Runtime + 4-Artifact Codegen</text>
+            <text x="46" y="239" class="svg-chip-tx">YAML + Vite + 5-Artifact Codegen</text>
             <circle cx="304" cy="235" r="7" class="svg-fill-amber" />
             <circle cx="376" cy="235" r="5" fill="none" stroke="var(--vp-c-border)" stroke-width="2" />
             <circle cx="448" cy="235" r="5" fill="none" stroke="var(--vp-c-border)" stroke-width="2" />

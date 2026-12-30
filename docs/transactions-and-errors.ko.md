@@ -2,7 +2,7 @@
 
 # 트랜잭션, 오류, 문서 복구
 
-`@blueheartsworkshop/typed-firestore-odm` v0.5.0에서는 함께 커밋해야 하는 쓰기 범위와 현재 문서를 읽어야 하는지를 기준으로 쓰기 API를 선택합니다. 쓰기가 실패하면 아래 오류 표에서 재시도나 복구 전에 확인할 항목을 찾을 수 있습니다.
+`@blueheartsworkshop/typed-firestore-odm` v0.6.0에서는 함께 커밋해야 하는 쓰기 범위와 현재 문서를 읽어야 하는지를 기준으로 쓰기 API를 선택합니다. 쓰기가 실패하면 아래 오류 표에서 재시도나 복구 전에 확인할 항목을 찾을 수 있습니다.
 
 관련 문서 · [API 레퍼런스](./api.ko.md) · [어댑터](./adapters.ko.md) · [컨버터](./converters.ko.md) · [스키마와 마이그레이션](./schemas-and-migrations.ko.md) · [쿼리와 성능](./queries-and-performance.ko.md) · [테스트](./testing.ko.md)
 

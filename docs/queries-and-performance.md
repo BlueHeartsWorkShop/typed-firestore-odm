@@ -2,7 +2,7 @@
 
 # Queries and Performance
 
-Choose Firestore reads by the shape of the result you need, then budget separately for SDK calls, documents and index entries read, payload size, and converter work. This manual covers v0.5.0 and uses Firestore Standard edition for billing and index examples.
+Choose Firestore reads by the shape of the result you need, then budget separately for SDK calls, documents and index entries read, payload size, and converter work. This manual covers v0.6.0 and uses Firestore Standard edition for billing and index examples.
 
 [API reference](./api.md) · [Adapters](./adapters.md) · [Converters](./converters.md) · [Schemas and migrations](./schemas-and-migrations.md) · [Transactions and errors](./transactions-and-errors.md)
 
@@ -97,7 +97,7 @@ Firestore enforces deployed indexes. Memory evaluates queries without consulting
 
 ### Operator Limits & Constraints
 
-| Constraint | v0.5.0 behavior or server requirement |
+| Constraint | v0.6.0 behavior or server requirement |
 | --- | --- |
 | `in`, `array-contains-any` | The adapter validates a nonempty array of at most 30 values. Firestore's separate limit is 30 disjunctions after expansion. |
 | `not-in` | The adapter validates a nonempty array of at most 10 values. Firestore applies its own restrictions on combinations such as `not-in` with `!=`. |
