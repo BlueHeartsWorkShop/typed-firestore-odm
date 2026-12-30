@@ -2,7 +2,11 @@
 
 # Adapters
 
-An adapter connects models to a Firestore implementation. Related: [Architecture](./architecture.md) · [API reference](./api.md)
+An adapter connects models to a Firestore implementation. 
+
+Related: [Architecture](./architecture.md) · [API reference](./api.md)
+
+<GuideDiagram variant="adapter-matrix" locale="en" />
 
 ## Admin SDK
 
@@ -32,7 +36,7 @@ const adapter = createWebAdapter(getFirestore(app));
 
 ## Memory
 
-For unit tests; no emulator or network. Import it from the `@blueheartsworkshop/typed-firestore-odm/memory` subpath. The root `typed-firestore-odm` export remains available for compatibility.
+For unit tests; no emulator or network. Import it from the `@blueheartsworkshop/typed-firestore-odm/memory` subpath. The root `@blueheartsworkshop/typed-firestore-odm` export remains available for compatibility.
 
 ```ts
 import { createMemoryAdapter } from '@blueheartsworkshop/typed-firestore-odm/memory';
@@ -52,13 +56,29 @@ It is a test double, not an emulator:
 
 - No Security Rules, index requirements or Firestore quotas and limits.
 - A written `Date` is read back as a `Date`; the real SDKs return a `Timestamp`.
-- `undefined` values are not rejected; the SDKs reject them by default.
-- Errors are plain `Error` objects without Firestore error codes.
+- The adapter rejects `undefined` values by default. Pass `{ ignoreUndefinedProperties: true }` to skip undefined properties.
+- The adapter throws typed `OdmError` subclasses such as `DocumentAlreadyExistsError` and `DocumentNotFoundError`. Their `.code` is an `OdmErrorCode`.
 - Query semantics are an approximation.
+
+::: tip Optimistic Concurrency Control (OCC) in Memory Adapter
+The memory adapter supports optimistic concurrency control in transactions, automatically retrying up to 5 times when concurrent modifications conflict. It also provides `dump()` and `clear()` helpers for test setup and teardown.
+:::
 
 Run integration tests against the emulator before relying on behavior.
 
-## Comparison
+## Comparison & Capabilities
+
+Every adapter exposes its capabilities via `adapter.capabilities`:
+
+```ts
+export interface AdapterCapabilities {
+  readonly supportsBatchCreate: boolean;
+  readonly supportsServerProjection: boolean;
+  readonly supportsBatchGet: boolean;
+  readonly maxBatchWrites: number;
+  readonly maxBatchCreateWrites?: number | undefined;
+}
+```
 
 | Capability | Admin | Web | Memory |
 | --- | --- | --- | --- |
@@ -68,12 +88,17 @@ Run integration tests against the emulator before relying on behavior.
 | Batch | Native | `writeBatch`; transaction if it has a `create` | Atomic in-memory commit |
 | Transaction writes | Sent through the SDK transaction | Buffered, applied after the callback | Buffered, applied after conflict check |
 | Read after write in a transaction | SDK error | `Error` from the adapter | `Error` from the adapter |
-| `create` conflict error | Firestore code `6` (`ALREADY_EXISTS`) | `Error: Document already exists: <path>` with `code: 'already-exists'` | `Error: Document already exists: <path>` |
-| `getDocuments(paths)` | `db.getAll(...refs)` in chunks of 500 | Normalized paths, `where(documentId(), 'in', chunk)` (30 IDs/query, 20 concurrent queries) | Direct map lookup |
+| `create` conflict error | Firestore code `6` (`ALREADY_EXISTS`) | `DocumentAlreadyExistsError` (extends `OdmError`, `code: 'already-exists'`) | `DocumentAlreadyExistsError` (extends `OdmError`, `code: 'already-exists'`) |
+| `getDocuments(paths)` | `db.getAll(...refs)` in chunks of 500 | `batchGetStrategy: 'getDoc'` by default (up to 20 parallel `getDoc` calls). With `{ batchGetStrategy: 'inQuery' }`, uses `where(documentId(), 'in', chunk)` (30 IDs per chunk, up to 20 concurrent queries). | Direct map lookup |
 | `select(...fields)` | Native `query.select(...fields)` | Client-side projection after `getDocs` | Direct field projection |
 | Aggregations (`count`/`sum`/`average`) | Native `query.aggregate(spec).get()` | Native `getAggregateFromServer(...)` | In-memory scan over filtered docs |
 | Offline writes | — | Not for `create` | — |
 | Timestamp class | Admin `Timestamp` | Web `Timestamp` | `MemoryTimestamp` |
+| `supportsBatchCreate` | `true` | `false` | `true` |
+| `supportsServerProjection` | `true` | `false` | `true` |
+| `supportsBatchGet` | `true` | `false` (default) / `true` (`inQuery`) | `true` |
+| `maxBatchWrites` | `500` | `500` | `500` |
+| `maxBatchCreateWrites` | `undefined` | `20` (default) | `undefined` |
 
 ### Behavior shared by all adapters
 
@@ -84,15 +109,51 @@ Memory also matches Firestore in two cases: `!= null` returns only documents whe
 
 ### Web `create` behavior
 
+<GuideDiagram variant="web-create-promotion" locale="en" />
+
 The Web SDK has no `create` method, so `doc.create`, `collection.create` and any batch containing a `create` run as a transaction:
 
 - The client needs **read** permission on the target path, not only `create`.
 - Transactions require a server connection, so these calls fail offline.
 - The whole batch becomes a transaction, including its `set`, `update` and `delete` writes.
 
-Inside `runTransaction`, the Web adapter remembers whether each document read with `tx.get()` exists and does not read it again for the `create` check. The remaining `create` targets are read in parallel before any write is queued. A conflict throws an error with `code: 'already-exists'`.
+Inside `runTransaction`, the Web adapter remembers whether each document read with `tx.get()` exists and does not read it again for the `create` check. The remaining `create` targets are read in parallel before any write is queued. A conflict throws `DocumentAlreadyExistsError` with `code: 'already-exists'`.
 
 A batch can be committed only once on the Web and memory adapters.
+
+## Observability (`OdmObserver`)
+
+Adapters support optional runtime observability via `OdmObserver`:
+
+```ts
+export interface OdmOperationEvent {
+  readonly adapter: 'admin' | 'web' | 'memory';
+  readonly operation: string;
+  readonly path?: string | undefined;
+  readonly model?: string | undefined;
+  readonly durationMs: number;
+  readonly ok: boolean;
+  readonly docCount?: number | undefined;
+  readonly error?: unknown;
+}
+
+export interface OdmRetryEvent {
+  readonly adapter: 'admin' | 'web' | 'memory';
+  readonly operation: string;
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly error: unknown;
+  readonly path?: string | undefined;
+  readonly model?: string | undefined;
+}
+
+export interface OdmObserver {
+  onOperation?: ((event: OdmOperationEvent) => void) | undefined;
+  onRetry?: ((event: OdmRetryEvent) => void) | undefined;
+}
+```
+
+You can pass an observer when creating adapters or hook into database-level telemetry to monitor latency, operation success rates, and transaction contention retries across production environments.
 
 ## Custom adapters
 
@@ -101,6 +162,7 @@ Implement `FirestoreAdapter`:
 ```ts
 interface FirestoreAdapter {
   readonly kind: 'admin' | 'web' | 'memory';
+  readonly capabilities?: AdapterCapabilities | undefined;
   generateId(collectionPath?: string): string;
   getDocument(path: string): Promise<DocumentSnapshotLike>;
   getDocuments(paths: readonly string[]): Promise<DocumentSnapshotLike[]>;
@@ -121,7 +183,7 @@ interface FirestoreAdapter {
     constraints?: readonly QueryConstraintSpec[],
   ): Promise<AggregateResult<TSpec>>;
   createBatch(): AdapterBatch;
-  runTransaction<T>(callback: (tx: AdapterTransaction) => T | Promise<T>): Promise<T>;
+  runTransaction<T>(callback: (transaction: AdapterTransaction) => T | Promise<T>): Promise<T>;
   encodeValue(value: unknown): unknown;
   nowTimestamp(): TimestampLike;
 }
@@ -182,13 +244,13 @@ pnpm test:emulator
 
 ### CI
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, using Node.js 22, pnpm 12 and Temurin JDK 21:
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests with Node.js 22, pnpm 12, and Temurin JDK 25.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check:release
 pnpm typecheck
 pnpm build
+pnpm check:release
 pnpm test
 pnpm test:emulator:exec
 ```

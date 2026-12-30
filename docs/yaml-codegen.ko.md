@@ -1,12 +1,18 @@
 [English](./yaml-codegen.md)
 
-# YAML 우선 가이드
+# YAML-First 가이드
 
-![YAML에서 TypeScript 코드 생성 흐름](./images/yaml-codegen-flow-ko.svg)
+<GuideDiagram variant="yaml-pipeline" locale="ko" />
 
-[브라우저 플레이그라운드](./playground.ko.md)에서 YAML을 편집하고 생성된 TypeScript를 미리 볼 수 있습니다.
+선언적 YAML 파일에 Firestore 모델을 한 번만 정의하면, [런타임 로더](#런타임-yaml-직접-로더)로 코드 생성 없이 즉시 실행하거나 타입 안전한 `defineModel` TypeScript, `firestore.rules`, `firestore.indexes.json`, 테스트 픽스처 4종 아티팩트로 컴파일할 수 있습니다.
 
-Firestore 모델을 YAML 파일에 한 번 정의한 뒤, [런타임 로더](#런타임-yaml-직접-로더)로 코드 생성 없이 바로 실행하거나 타입 안전한 `defineModel` 코드를 생성합니다. 생성된 TypeScript는 일반 소스 코드입니다. 런타임에 YAML 파서가 없고, 점 경로(dot-path) 쿼리와 업데이트를 포함한 완전한 정적 타이핑을 제공합니다.
+관련 문서: [플레이그라운드](./playground.ko.md) · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [스키마와 마이그레이션](./schemas-and-migrations.ko.md) · [API 레퍼런스](./api.ko.md)
+
+::: tip 실행 경로 선택 (공통 파서 및 교차 모델 검증기 공유)
+- **경로 A — 런타임 로더 (`@blueheartsworkshop/typed-firestore-odm/yaml`)**: `defineDatabaseFromYaml` / `loadDatabaseFromFile`로 YAML 문자열·파일을 즉시 로드합니다. 각 필드를 네이티브 Standard Schema v1 검증기로 직접 컴파일하므로 **Zod·Valibot이나 빌드 단계가 필요 없습니다**.
+- **경로 B — 정적 코드 생성 (`typed-firestore-odm generate` / `./codegen`)**: 일반 TypeScript(`models.gen.ts`), `firestore.rules`, `firestore.indexes.json`, `fixtures.gen.ts`를 한 번에 생성합니다. 런타임 `yaml` 의존성 제로, 완전한 IDE 점 경로 자동완성, `--check` CI 드리프트 방지를 제공합니다.
+- [인터랙티브 브라우저 플레이그라운드](./playground.ko.md)에서 YAML을 실시간 편집하고 생성된 TypeScript를 바로 확인해 보세요.
+:::
 
 ## 개요
 
@@ -41,7 +47,7 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --che
 
 # 색인, 보안 규칙, 테스트 픽스처도 생성
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json \
-  --rules firestore.rules --fixtures src/db/models.fixtures.ts
+  --rules firestore.rules --fixtures src/db/models.fixtures.ts --import-extension .js
 ```
 
 | 명령 / 옵션 | 의미 |
@@ -49,12 +55,13 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 | `init [path] [--config]` | 시작용 YAML 파일을 작성합니다. 기본 경로는 `models.yaml`입니다. `--force`는 기존 파일을 덮어쓰고, `--config`는 `odm.config.yaml`도 작성합니다. |
 | `generate [input]` | YAML 파일 또는 디렉터리에서 TypeScript를 생성합니다. `input`이 없으면 `odm.config.yaml`을 사용합니다. |
 | `validate [input]` | 파일을 쓰지 않고 YAML을 검증합니다. |
-| `seed [input] [--dry-run]` | YAML [`seeds`](#시드-데이터-seeds)를 기록합니다. |
+| `seed [input] [--dry-run] [--mode <set\|create>]` | `createMemoryAdapter()`에서만 YAML [`seeds`](#시드-데이터-seeds)를 검증합니다. 실제 Firestore나 Firestore Emulator에는 쓰지 않습니다. |
 | `-o, --out <file>` | 출력 파일. 기본값은 입력 경로의 `.yaml`/`.yml`을 `.gen.ts`로 바꾼 경로입니다. |
 | `--schema <library>` | `zod`(기본값) 또는 `valibot`. YAML 파일의 `schema:` 키보다 우선합니다. |
+| `--import-extension <extension>` | 생성된 픽스처에서 모델을 import할 때 사용할 확장자입니다. 확장자를 생략하려면 `''`를 사용하고, 확장자를 붙이려면 `'.js'` 또는 `'.ts'`를 사용합니다. |
 | `--indexes <file>` | 모델의 [`indexes`](#색인)로 Firestore 색인 파일도 작성합니다. **파일 전체를 덮어씁니다.** `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 TypeScript 출력과 달라야 합니다. |
 | `--rules <path>` | 모델의 [`rules`](#rules)를 firestore.rules 파일로 작성합니다. **파일 전체를 덮어씁니다.** `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 TypeScript 출력과 달라야 합니다. |
-| `--fixtures <path>` | 모델의 파이썬 테스트 페이크 팩토리를 TypeScript로 작성합니다. `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 TypeScript 출력과 달라야 합니다. |
+| `--fixtures <path>` | 모델에서 TypeScript 테스트 픽스처 팩토리를 함께 생성합니다. `--watch`, `--check`와 함께 쓸 수 있으며 입력 및 다른 출력 경로와 달라야 합니다. |
 | `--watch` | 입력이 바뀌면 다시 생성합니다. 계속 실행되며, YAML 오류는 출력되고 감시는 계속됩니다. |
 | `--check` | 출력이 없거나 새로 생성될 내용과 다르면 종료 코드 1로 끝납니다. `--watch`와 함께 쓸 수 없습니다. |
 | `-h, --help`, `-v, --version` | 도움말과 버전. |
@@ -119,7 +126,7 @@ import { loadModels } from '@blueheartsworkshop/typed-firestore-odm/yaml';
 const { config, files } = loadModels('./models'); // 디렉터리의 모든 .yaml/.yml 또는 단일 진입 파일
 ```
 
-포함되는 각 파일은 기본 모델 맵이거나 래퍼 객체(`models`, `types`, `seeds`, `schema`, `packageName`)입니다. 파일 간에 모델, 타입, 시드 키가 중복되면 오류입니다.
+포함되는 각 파일은 기본 모델 맵이거나 래퍼 객체(`models`, `types`, `seeds`, `schema`, `packageName`, `include`)입니다. 파일 간에 모델, 타입, 시드 키가 중복되면 오류입니다.
 
 `odm.config.yaml`은 입력과 생성 출력을 묶어 `generate`, `validate`, `seed`를 인자 없이 실행하게 해 줍니다. 현재 디렉터리에서 자동 탐색됩니다(`odm.config.yml`도 가능).
 
@@ -141,9 +148,9 @@ importExtension: ''         # 생성된 상대 import의 확장자: '' | '.js' |
 | 명령 | 의미 |
 | --- | --- |
 | `init [path] [--config] [--force]` | 시작용 `models.yaml`을 작성합니다. `--config`를 쓰면 `odm.config.yaml`도 작성합니다. |
-| `generate [input]` | TypeScript(및 색인, 규칙, 픽스처)를 생성합니다. `input`이 없으면 `odm.config.yaml`을 사용합니다. 옵션: `-o`, `--schema`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
+| `generate [input]` | TypeScript(및 색인, 규칙, 픽스처)를 생성합니다. `input`이 없으면 `odm.config.yaml`을 사용합니다. 사용할 수 있는 옵션은 `-o`, `--schema`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`입니다. |
 | `validate [input]` | 파일을 쓰지 않고 YAML(`include` 포함)을 파싱·검증합니다. 오류 시 종료 코드 1. |
-| `seed [input] [--dry-run]` | YAML `seeds`를 기록합니다. `--dry-run`은 쓰지 않고 기록될 내용을 출력합니다. |
+| `seed [input] [--dry-run] [--mode <set\|create>]` | `createMemoryAdapter()`에서만 시드를 검증합니다. 실제 Firestore나 Firestore Emulator에는 쓰지 않습니다. 기본 모드는 `set`입니다. `--dry-run`을 사용하면 CLI가 검증한 문서 수와 컬렉션 수를 출력합니다. |
 
 ## YAML 문법 레퍼런스
 
@@ -170,7 +177,7 @@ models:
       email: string(email)
 ```
 
-루트에 `models` 키가 있고, `schema`, `packageName`, `types`, `models` 외의 키가 없으면 래퍼 형태로 인식합니다. 기본 형태에서 `types`는 모델 이름으로 읽힙니다. 모델은 최소 하나 있어야 합니다.
+래퍼 형태에서는 루트 키로 `schema`, `packageName`, `types`, `models`, `include`, `seeds`를 지원합니다. `include`를 사용하려면 파일에서 로드해야 합니다. 기본 형태에서 `types`는 모델 이름으로 읽힙니다. 모델은 최소 하나 있어야 합니다.
 
 ### 재사용 타입
 
@@ -226,6 +233,9 @@ models:
 | `versionField` | string | 버전 필드 이름. 기본값은 `schemaVersion`. |
 | `migrations` | list | 순서대로 적용할 마이그레이션 단계. |
 | `softDelete` | boolean / map | 지정한 필드로 원본 문서에 소프트 삭제 표시. |
+| `hooks` | map | 라이프사이클 훅 이름을 핸들러 이름 목록에 매핑합니다. [Hook과 transform 레지스트리](#hook과-transform-레지스트리)를 참고하세요. |
+| `transforms` | map | 변환 단계를 핸들러 이름 목록에 매핑합니다. [Hook과 transform 레지스트리](#hook과-transform-레지스트리)를 참고하세요. |
+| `seeds` | list | 이 모델의 시드 항목입니다. [시드 데이터](#시드-데이터-seeds)를 참고하세요. |
 | `rules` | map | `--rules` 생성에 쓰이는 접근 조건. |
 | `subcollections` | 모델 맵 | 중첩 모델. [서브컬렉션](#서브컬렉션)을 참고하세요. |
 | `indexes` | list | 복합 색인 정의. [색인](#색인)을 참고하세요. |
@@ -269,6 +279,7 @@ models:
 | `date` | `Date` |
 | `timestamp` | Firestore `Timestamp` 또는 `Date` (`dateOrTimestampSchema`) |
 | `unknown` | `unknown` |
+| `ref(users)` | `users` 모델을 참조하는 비어 있지 않은 `string` |
 | `enum(admin, member)` | 문자열 리터럴의 유니온 |
 | `record(string)` | `Record<string, string>` (`record(...)` 안에는 어떤 값 타입이든 쓸 수 있습니다) |
 | `string[]` | `string` 배열 (배열은 중첩됩니다: `int[][]`) |
@@ -343,6 +354,7 @@ fields:
 | `number`, `int` | `min`, `max` (값) |
 | `boolean`, `date`, `timestamp`, `unknown` | 없음 |
 | `enum` | `values` (필수) |
+| `ref` | `target` (필수, 점 표기법으로 지정한 모델 경로) |
 | `array` | `item` (필수, 모든 필드 정의 가능), `min`, `max` (길이) |
 | `record` | `value` (필수, 모든 필드 정의 가능) |
 | `object` | `fields` (필수) |
@@ -740,15 +752,22 @@ seeds:                      # 루트 형태: 모델 키 기준
 ```
 
 ```ts
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 import { loadModels, seedDatabase } from '@blueheartsworkshop/typed-firestore-odm/yaml';
 
 const { config } = loadModels('./models.yaml'); // 또는 YAML 텍스트를 직접 전달
-await seedDatabase(config, adapter, { mode: 'set' });    // 멱등 upsert (기본값)
-await seedDatabase(config, adapter, { mode: 'create' }); // 문서가 이미 있으면 실패
+await seedDatabase(config, createAdminAdapter(db)); // 멱등 upsert (기본 모드: 'set')
+// await seedDatabase(config, createAdminAdapter(db), { mode: 'create' }); // 문서가 이미 있으면 실패
 ```
 
+`typed-firestore-odm seed`는 `--dry-run` 사용 여부와 관계없이 매번 새 `createMemoryAdapter()`에서 시드를 검증합니다. 실제 Firestore나 Firestore Emulator에는 쓰지 않습니다. `--mode <set|create>`로 메모리에서 실행할 쓰기 모드를 선택할 수 있습니다. 실제 Firestore 또는 Firestore Emulator에 시드 데이터를 쓰려면 해당 대상에 연결된 Firestore 인스턴스로 `seedDatabase(config, createAdminAdapter(db))`를 호출하세요.
+
 ```sh
-pnpm exec typed-firestore-odm seed --dry-run   # 쓰지 않고 문서 목록만 출력
+# 기본 set 모드로 메모리에서 시드 검증
+pnpm exec typed-firestore-odm seed models.yaml --mode set
+
+# create 모드로 메모리에서 시드 검증
+pnpm exec typed-firestore-odm seed models.yaml --dry-run --mode create
 ```
 
 시드 값은 모델 스키마로 검증됩니다. `id`가 없는 항목은 ID가 자동 생성됩니다.

@@ -2,11 +2,17 @@
 
 # YAML-First Guide
 
-![YAML to TypeScript codegen flow](./images/yaml-codegen-flow-en.svg)
+<GuideDiagram variant="yaml-pipeline" locale="en" />
 
-Try the [interactive browser playground](./playground.md) to edit YAML and preview generated TypeScript.
+Define your Firestore models once in a declarative YAML file, then either execute them immediately through the [runtime loader](#runtime-yaml-direct-loader) (zero codegen) or compile them into typed `defineModel` TypeScript, `firestore.rules`, `firestore.indexes.json`, and test fixtures.
 
-Define your Firestore models once in a YAML file, then either run them immediately through the [runtime loader](#runtime-yaml-direct-loader) (zero codegen) or generate typed `defineModel` code from them. The generated TypeScript is plain source: it has no YAML parser at runtime and gets full static typing, including strict dot-path queries and updates.
+Related: [Playground](./playground.md) · [Architecture](./architecture.md) · [Converters](./converters.md) · [Schemas & Migrations](./schemas-and-migrations.md) · [API Reference](./api.md)
+
+::: tip Choose Your Path (Shared Parser & Cross-Model Validator)
+- **Path A — Runtime Loader (`@blueheartsworkshop/typed-firestore-odm/yaml`)**: Load YAML strings or files directly with `defineDatabaseFromYaml` / `loadDatabaseFromFile`. Compiles each field into a native Standard Schema v1 validator — **no Zod, Valibot, or build step required**.
+- **Path B — Static Codegen (`typed-firestore-odm generate` / `./codegen`)**: Emits plain TypeScript (`models.gen.ts`), `firestore.rules`, `firestore.indexes.json`, and `fixtures.gen.ts`. Zero `yaml` runtime dependency, full IDE dot-path autocomplete, and `--check` CI drift protection.
+- Try the [interactive browser playground](./playground.md) to edit YAML live and inspect generated TypeScript.
+:::
 
 ## Overview
 
@@ -41,7 +47,7 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --che
 
 # Also generate indexes, rules, and test fixtures
 pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json \
-  --rules firestore.rules --fixtures src/db/models.fixtures.ts
+  --rules firestore.rules --fixtures src/db/models.fixtures.ts --import-extension .js
 ```
 
 | Command / option | Meaning |
@@ -49,9 +55,10 @@ pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --ind
 | `init [path] [--config]` | Write a starter YAML file. Default path `models.yaml`. `--force` overwrites an existing file. `--config` also writes `odm.config.yaml`. |
 | `generate [input]` | Generate TypeScript from a YAML file or directory. Without `input`, uses `odm.config.yaml`. |
 | `validate [input]` | Validate the YAML without writing files. |
-| `seed [input] [--dry-run]` | Write the YAML [`seeds`](#seed-data-seeds). |
+| `seed [input] [--dry-run] [--mode <set\|create>]` | Validate YAML [`seeds`](#seed-data-seeds) using `createMemoryAdapter()` only. The command never writes to live Firestore or the Firestore Emulator. |
 | `-o, --out <file>` | Output file. Default: the input path with `.yaml`/`.yml` replaced by `.gen.ts`. |
 | `--schema <library>` | `zod` (default) or `valibot`. Overrides a `schema:` key in the YAML file. |
+| `--import-extension <extension>` | Extension for model imports in generated fixtures. Use `''` for no extension, `'.js'`, or `'.ts'`. |
 | `--indexes <file>` | Also write Firestore indexes from the models' [`indexes`](#indexes). The **whole file is replaced**. Works with `--watch` and `--check`; All input and output paths must be distinct. |
 | `--rules <path>` | Also write Firestore Security Rules from the models' [`rules`](#rules). The **whole file is replaced**. Works with `--watch` and `--check`; All input and output paths must be distinct. |
 | `--fixtures <path>` | Also write TypeScript test fixture factories from the models. Works with `--watch` and `--check`; All input and output paths must be distinct. |
@@ -119,7 +126,7 @@ import { loadModels } from '@blueheartsworkshop/typed-firestore-odm/yaml';
 const { config, files } = loadModels('./models'); // every .yaml/.yml in the directory, or one entry file
 ```
 
-Each included file is a bare model map or a wrapper object (`models`, `types`, `seeds`, `schema`, `packageName`). Duplicate model, type, or seed keys across files are an error.
+Each included file is a bare model map or a wrapper object (`models`, `types`, `seeds`, `schema`, `packageName`, `include`). Duplicate model, type, or seed keys across files are an error.
 
 `odm.config.yaml` ties input and generated outputs together so `generate`, `validate`, and `seed` need no arguments. It is discovered automatically from the current directory (`odm.config.yml` also works):
 
@@ -141,9 +148,9 @@ Only `schema` is required. `pnpm exec typed-firestore-odm init --config` writes 
 | Command | Meaning |
 | --- | --- |
 | `init [path] [--config] [--force]` | Write a starter `models.yaml`; with `--config`, also write `odm.config.yaml`. |
-| `generate [input]` | Generate TypeScript (and indexes, rules, fixtures). Without `input`, uses `odm.config.yaml`. Options: `-o`, `--schema`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
+| `generate [input]` | Generate TypeScript (and indexes, rules, fixtures). Without `input`, uses `odm.config.yaml`. Available options are `-o`, `--schema`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
 | `validate [input]` | Parse and validate the YAML (including `include`s) without writing files. Exits 1 on error. |
-| `seed [input] [--dry-run]` | Write the YAML `seeds`; `--dry-run` prints what would be written. |
+| `seed [input] [--dry-run] [--mode <set\|create>]` | Validate seeds using `createMemoryAdapter()` only. The command never writes to live Firestore or the Firestore Emulator. The default mode is `set`. With `--dry-run`, the CLI reports the validated document and collection counts. |
 
 ## YAML Syntax Reference
 
@@ -170,7 +177,7 @@ models:
       email: string(email)
 ```
 
-The wrapper form is recognized when the root has a `models` key and no keys other than `schema`, `packageName`, `types`, and `models`. In the bare form, `types` would be read as a model name. At least one model is required.
+The wrapper form supports the root keys `schema`, `packageName`, `types`, `models`, `include`, and `seeds`. `include` requires file-based loading. In the bare form, `types` would be read as a model name. At least one model is required.
 
 ### Reusable types
 
@@ -226,6 +233,9 @@ The map key is the model name. It becomes the Firestore collection ID unless `na
 | `versionField` | string | Version field name. Defaults to `schemaVersion`. |
 | `migrations` | list | Ordered migration steps. |
 | `softDelete` | boolean / map | In-place soft deletion with a configurable marker field. |
+| `hooks` | map | Lifecycle hook names mapped to lists of handler names. See [Hooks and transforms registry](#hooks-and-transforms-registry). |
+| `transforms` | map | Transform stages mapped to lists of handler names. See [Hooks and transforms registry](#hooks-and-transforms-registry). |
+| `seeds` | list | Seed entries for this model. See [Seed data](#seed-data-seeds). |
 | `rules` | map | Authorization expressions used by `--rules`. |
 | `subcollections` | map of models | Nested models. See [Subcollections](#subcollections). |
 | `indexes` | list | Composite index definitions. See [Indexes](#indexes). |
@@ -269,6 +279,7 @@ A field written as a string is a type expression, optionally followed by a defau
 | `date` | `Date` |
 | `timestamp` | Firestore `Timestamp` or `Date` (`dateOrTimestampSchema`) |
 | `unknown` | `unknown` |
+| `ref(users)` | Non-empty `string` referencing the `users` model |
 | `enum(admin, member)` | union of string literals |
 | `record(string)` | `Record<string, string>` (any value type is allowed inside `record(...)`) |
 | `string[]` | array of `string` (arrays nest: `int[][]`) |
@@ -343,6 +354,7 @@ Keys allowed per type:
 | `number`, `int` | `min`, `max` (value) |
 | `boolean`, `date`, `timestamp`, `unknown` | none |
 | `enum` | `values` (required) |
+| `ref` | `target` (required, dotted model path) |
 | `array` | `item` (required, any field definition), `min`, `max` (length) |
 | `record` | `value` (required, any field definition) |
 | `object` | `fields` (required) |
@@ -627,6 +639,8 @@ The `--fixtures` option emits `createUsersFixture(overrides?)` and `createUsersC
 
 ### The `id` field
 
+`id` is reserved when `injectId` is any value other than `false`. The ODM injects the document ID as `id` on reads and removes it before validating writes. In this case, the parser rejects an explicit `id` field.
+
 ```yaml
 models:
   users:
@@ -738,15 +752,22 @@ seeds:                      # root-level form: keyed by model
 ```
 
 ```ts
+import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 import { loadModels, seedDatabase } from '@blueheartsworkshop/typed-firestore-odm/yaml';
 
 const { config } = loadModels('./models.yaml'); // or pass YAML text directly
-await seedDatabase(config, adapter, { mode: 'set' });    // idempotent upsert (default)
-await seedDatabase(config, adapter, { mode: 'create' }); // fail if a document already exists
+await seedDatabase(config, createAdminAdapter(db)); // idempotent upsert (default mode: 'set')
+// await seedDatabase(config, createAdminAdapter(db), { mode: 'create' }); // fail if a document already exists
 ```
 
+`typed-firestore-odm seed` validates seeds against a fresh `createMemoryAdapter()` with or without `--dry-run`. It never writes to live Firestore or the Firestore Emulator. Use `--mode <set|create>` to select the write mode for the in-memory run. To seed live Firestore or the Firestore Emulator, call `seedDatabase(config, createAdminAdapter(db))` with a Firestore instance connected to that target.
+
 ```sh
-pnpm exec typed-firestore-odm seed --dry-run   # list the documents without writing
+# Validate seeds in memory using the default set mode
+pnpm exec typed-firestore-odm seed models.yaml --mode set
+
+# Validate seeds in memory using create mode
+pnpm exec typed-firestore-odm seed models.yaml --dry-run --mode create
 ```
 
 Seed values are validated against the model schemas. Entries without an `id` get an auto-generated ID.

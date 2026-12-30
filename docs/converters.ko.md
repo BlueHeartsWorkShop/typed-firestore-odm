@@ -2,77 +2,101 @@
 
 # 컨버터
 
-![ConverterPipeline 읽기/쓰기 모드](./images/converter-pipeline-ko.svg)
+<GuideDiagram variant="converter-pipeline" locale="ko" />
 
-모델을 통한 모든 읽기와 쓰기는 모델의 `ConverterPipeline`을 거친다. 관련 문서: [아키텍처](./architecture.ko.md) · [API 레퍼런스](./api.ko.md)
+모델을 통한 모든 읽기와 쓰기는 반드시 해당 모델의 `ConverterPipeline`을 거친다. 파이프라인은 Firestore 스냅샷과 애플리케이션 모델 사이에서 데이터 형식을 맞추며 스키마 검증, 필드 보호, 타임스탬프, 필터, 변환을 적용한다.
 
-## 모드
+관련 문서 — [아키텍처](./architecture.ko.md) · [API 레퍼런스](./api.ko.md)
 
-`ConverterMode`의 값은 `raw`, `get`, `create`, `set`, `update`, `archive` 여섯 가지다. restore는 일곱 번째 모드가 아니라 별도 메서드 `toFirestoreRestore`다(context에는 `mode: 'create'`를 받는다).
+## 6가지 모드
 
-| 모드 | 메서드 | 스키마 | 제거 | 추가 |
+`ConverterMode`의 값은 `raw`, `get`, `create`, `set`, `update`, `archive` 여섯 가지다. 문서 복원(`restore`)은 별도 메서드인 `toFirestoreRestore`로 처리한다. 이 메서드는 실행 컨텍스트에서 `mode: 'create'`를 전달받으며 `RestoreOptions`를 받는다.
+
+| 모드 | 메서드 | 스키마 | 제거하는 필드 | 추가하는 필드 |
 | --- | --- | --- | --- | --- |
 | `raw` | `fromFirestoreRaw` | — | — | — |
-| `get` | `fromFirestoreGet` | `get ?? base` | 스키마가 제거하는 것 | `id` (`injectId !== false`) |
+| `get` | `fromFirestoreGet` | `get ?? base` | 스키마가 제거하는 필드 | `id` (`injectId !== false`) |
 | `create` | `toFirestoreCreate` | `create ?? set ?? base` | `id` (`injectId !== false`) | `createdAt`, `updatedAt`, `parentalId` |
-| `set` | `toFirestoreSet` | `set ?? base`(merge 아닐 때만) | 보호 필드 | `updatedAt` |
-| `update` | `toFirestoreUpdate` | 검증 안 함 | 보호 필드 | `updatedAt` |
-| `archive` | `toFirestoreArchive` | 검증 안 함 | `id` (`injectId !== false`) | `archivedAt`, `updatedAt` |
-| restore | `toFirestoreRestore` | 검증 안 함 | `id` (`injectId !== false`), `archivedAt` | `updatedAt` |
+| `set` | `toFirestoreSet` | `set ?? base` (병합하지 않을 때만) | 보호 필드 | `updatedAt` |
+| `update` | `toFirestoreUpdate` | 변경 경로 검증 (`fieldSchemas`) | 보호 필드 | `updatedAt` |
+| `archive` | `toFirestoreArchive` | 검증하지 않음 | `id` (`injectId !== false`) | `archivedAt`, `updatedAt` |
+| 복원 | `toFirestoreRestore` | 선택 사항 (`options.validate ? (set ?? base) : none`) | `id` (`injectId !== false`), `archivedAt` | `updatedAt`, 기존 `createdAt` / `parentalId` 유지 |
 
-"보호 필드"는 `id`, `immutableFields`, `ignoreAttributesAtUpdate`를 말한다.
+보호 필드에는 ID 주입이 활성화된 경우의 `id`와 `immutableFields`, `ignoreAttributesAtUpdate`에 지정된 필드가 포함된다.
+
+---
 
 ### `raw`
 
-저장된 데이터를 그대로 반환한다. `getRaw()`가 사용한다.
+데이터베이스에 저장된 데이터를 그대로 반환한다. ID 주입, 읽기 필터, 변환, 마이그레이션을 모두 생략한다. `getRaw()`가 이 모드를 사용한다.
+
+---
 
 ### `get`
 
-1. 데이터를 복사하고 `id`에 문서 ID를 넣는다. 저장된 `id`는 덮어쓴다(`injectId: false`면 생략).
-2. `readFilters`를 순서대로 실행한다.
-3. `get ?? base`로 검증한다(`validateOnGet: false` 또는 호출별 `{ validate: false }`면 생략).
+Firestore에서 문서를 읽어 애플리케이션 모델 형식으로 변환한다.
 
-결과는 스키마의 **출력**이므로 다음 두 가지에 주의한다.
+1. **마이그레이션** — 스키마 버전이나 마이그레이션이 설정되어 있으면 `applyMigrations`를 호출해 필요한 마이그레이션을 메모리에서 실행한다.
+2. **ID 주입** — 문서에 `id`를 주입한다(`injectId: false`이면 생략).
+3. **읽기 필터** — `readFilters`를 순서대로 실행한다.
+4. **필드 변환** — 값이 있는 각 설정 필드에 `transforms[field].read`를 적용한다.
+5. **라이프사이클 훅** — `hooks.afterRead`를 실행한다.
+6. **검증** — 스키마가 있고 검증이 활성화되어 있으면 `schemas.get ?? schemas.base`로 `validateSchema`를 호출한다. 호출 시 `{ validate: false }`를 전달하면 검증을 생략한다. 호출 옵션에서 `validate`를 생략하면 `validateOnGet` 설정을 따른다.
 
-- 알 수 없는 key를 제거하는 스키마 라이브러리(Zod의 `z.object`가 그렇다)는 `get` 스키마에 선언하지 않은 `id`, 타임스탬프, `parentalId`를 제거한다.
-- 저장된 날짜는 SDK `Timestamp` 객체로 돌아오며 `z.date()`는 이를 거부한다. `get` 스키마에서 `timestampSchema()`나 `dateOrTimestampSchema()`로 선언하거나 read filter에서 변환한다.
+::: info 스키마 출력과 SDK 타임스탬프
+검증 결과로 스키마의 출력을 사용하므로 다음 사항에 유의한다.
 
-스키마는 일반 객체를 반환해야 하며, 아니면 `TypeError`가 발생한다.
+- Zod의 `z.object`처럼 선언되지 않은 키를 제거하는 객체 스키마는 스키마에 명시하지 않은 타임스탬프와 `parentalId`를 제거한다. ID 주입이 활성화되어 있으면 스키마 출력에서 빠진 `id`를 파이프라인이 복원한다.
+- 저장된 날짜는 SDK의 `Timestamp` 객체로 반환되며 `z.date()`는 이 객체를 허용하지 않는다. `get` 스키마에서 `timestampSchema()` 또는 `dateOrTimestampSchema()`로 선언하거나 읽기 필터에서 변환한다.
+- 스키마는 일반 객체를 반환해야 한다. 다른 값을 반환하면 `TypeError`가 발생한다.
+:::
+
+---
 
 ### `create`
 
-1. ID 주입이 켜져 있으면 입력에서 `id`를 제거한다. `injectId: false`이면 사용자가 전달한 `id`도 일반 필드처럼 필터와 스키마를 거친다.
-2. `writeFilters`를 순서대로 실행한다(`id` 제거 후, 검증 전).
-3. `create ?? set ?? base`로 검증하고 스키마 출력을 사용한다(transform과 기본값이 적용된다).
-4. `createdAt`과 `updatedAt`에 `serverTimestamp()`를 넣는다. 직접 넘긴 값은 덮어쓴다.
-5. 중첩 문서에는 필터된 입력과 검증 출력 어느 쪽에도 없을 때 `parentalId`를 추가한다.
+Firestore에 삽입할 새 문서를 준비한다.
+
+1. **ID 제거** — ID 주입이 활성화되어 있으면(`injectId !== false`) 입력에서 `id`를 제거한다. `injectId: false`이면 호출자가 전달한 `id`도 쓰기 필터와 스키마 검증을 거친다.
+2. **쓰기 필터, 변환, 훅** — `writeFilters`를 순서대로 실행한 뒤 `transforms[field].write`와 `hooks.beforeCreate`를 실행한다.
+3. **검증** — `create ?? set ?? base`로 검증한 뒤 변환과 기본값이 적용된 스키마 출력을 사용한다.
+4. **타임스탬프와 부모 ID** — `createdAt`과 `updatedAt`을 `serverTimestamp()`로 덮어쓴다. 중첩 문서의 경우 필터를 거친 입력과 검증 결과 양쪽에 `parentalId`가 없으면 이 필드를 주입한다.
+
+---
 
 ### `set`
 
-보호 필드 제거를 우회할 수 없도록 `stripUpdateFields` **전에** `writeFilters`를 순서대로 실행한다. merge가 아닌 `set`은 이후 보호 필드를 제거하고, `set ?? base`로 검증한 뒤, 다시 제거하고, `updatedAt`을 추가한다.
+문서를 쓰거나 교체한다.
 
-`merge: true`나 `mergeFields`를 쓰면 검증을 생략한다. 입력 타입은 sentinel을 허용하는 중첩 부분 타입 `ModelMergeSetInput<M>`이다. 데이터는 중첩 객체로 전달하고, 점으로 구분한 경로는 `mergeFields` 마스크에 넣는다.
+- **쓰기 필터와 필드 보호** — `writeFilters`를 실행하고 보호 필드를 제거한 뒤 `transforms[field].write`와 `hooks.beforeSet`을 실행한다. 훅이 끝나면 보호 필드를 다시 제거한다.
+- **병합하지 않는 `set`** — `set ?? base`로 검증한 뒤 스키마 출력에서도 보호 필드를 제거한다. 그런 다음 타임스탬프, 소프트 삭제, 버전 설정을 적용한다.
+- **병합 쓰기(`merge: true` 또는 `mergeFields`)** — `mergeFields`에서 보호 경로를 제외하고, `fieldSchemas`가 설정되어 있으면 변경 경로를 검증한다. 쓰기 데이터 타입은 sentinel을 허용하는 중첩 부분 입력 타입인 `ModelMergeSetInput<M>`이다.
 
-> [!WARNING]
-> merge가 아닌 `set`은 문서를 교체하며, `createdAt`은 기본 보호 필드다. 기존 문서를 이렇게 덮어쓰면 **`createdAt`이 사라진다**(직접 넘기지 않은 `parentalId`도 사라진다). 유지하려면 `update`나 merge `set`을 사용한다.
+::: warning 덮어쓸 때의 `createdAt`
+병합하지 않는 `set`은 문서 전체를 교체한다. `createdAt`은 기본 보호 필드이므로 이 방식으로 기존 문서를 덮어쓰면 **기존 `createdAt`이 사라진다**. `parentalId`도 직접 전달하지 않으면 사라진다. 두 필드를 보존하려면 `update()` 또는 병합 `set`을 사용한다.
+:::
 
-보호 필드는 검증 전에 제거되므로, `id`나 `createdAt`을 *필수*로 요구하는 `set` 스키마는 merge가 아닌 `set`을 거부한다.
-
-`mergeFields`를 쓰면 마스크에 포함된 경로만 기록한다. 자동 타임스탬프가 켜져 있으면 ODM이 설정된 수정 타임스탬프 필드(기본값 `updatedAt`)를 마스크에 추가한다.
+---
 
 ### `update`
 
-보호 필드 제거를 우회할 수 없도록 `stripUpdateFields` **전에** `writeFilters`를 순서대로 실행한 뒤, 보호 필드를 제거하고 `updatedAt`을 추가한다. **검증하지 않으므로**, 이후 `get()`이 거부할 데이터도 저장할 수 있다.
+문서의 일부를 업데이트한다.
 
-### `archive`
+1. **입력 검사** — `onImmutableUpdate: 'error'`이면 불변 경로가 포함된 입력을 거부한다. 보호 필드를 제외한 입력에 `assertNoPathConflicts`를 실행한다.
+2. **쓰기 필터, 필드 보호, 변환, 훅** — `writeFilters`를 실행하고 `'error'` 모드에서 불변 경로를 다시 검사한 뒤 `immutableFields`와 `ignoreAttributesAtUpdate`에 해당하는 경로를 제거한다. 이어서 `transforms[field].write`와 `hooks.beforeUpdate`를 실행한다.
+3. **최종 필드 보호** — 쓰기 필터·변환·훅을 실행한 경우 `'error'` 모드에서 불변 경로를 다시 검사한다. 보호 필드를 다시 제거하고, 쓰기 필터·변환·훅을 실행한 경우 경로 충돌도 다시 검사한다.
+4. **변경 경로 검증과 타임스탬프** — `fieldSchemas`가 설정되어 있으면 변경 경로를 검증하고, 자동 타임스탬프가 활성화되어 있으면 `updatedAt`을 추가한다.
 
-저장된 데이터를 복사하고 ID 주입이 켜져 있으면 `id`를 제거한 뒤 `archivedAt`과 `updatedAt`을 넣는다. `createdAt`, `parentalId`를 포함한 다른 필드는 모두 유지한다.
+---
 
-### `restore`
+### `archive`와 `restore`
 
-`archivedAt`을 제거하고, ID 주입이 켜져 있으면 `id`도 제거한 뒤 `updatedAt`을 넣는다. `createdAt`은 보존한다. 다시 검증하지 않고 `parentalId`를 다시 계산하지도 않으므로, 다른 부모 아래로 복원하면 이전 값이 남는다.
+- **`archive`** — 저장된 데이터를 복사하고 주입된 `id`를 제거한 뒤 `serverTimestamp()`로 `archivedAt`과 `updatedAt`을 설정한다. `createdAt`과 `parentalId`는 보존한다.
+- **`restore`** — `archivedAt`과 주입된 `id`를 제거하고 `updatedAt`을 추가한다. `createdAt`은 보존하며, 옵션에 따라 마이그레이션(`options.migrate`) 또는 검증(`options.validate`)을 수행한다.
 
-## Read filter
+---
+
+## 읽기 필터
 
 ```ts
 type ReadFilter = (data: Record<string, unknown>, context: ReadContext) => Record<string, unknown>;
@@ -84,7 +108,7 @@ interface ReadContext {
 }
 ```
 
-filter는 체이닝된다. 각 filter는 이전 filter의 결과를 받는다. 검증 **전에** 실행되므로 `get` 스키마는 filter를 거친 뒤의 형태를 기술해야 한다.
+읽기 필터는 순서대로 연결되며 각 필터는 직전 필터의 결과를 받는다. 읽기 필터는 검증 **전에** 실행되므로 `get` 스키마는 필터를 모두 거친 데이터 형식과 일치해야 한다.
 
 ```ts
 import { z } from 'zod';
@@ -103,7 +127,9 @@ const Post = defineModel({
 });
 ```
 
-## Write filter
+---
+
+## 쓰기 필터와 라이프사이클 훅
 
 ```ts
 type WriteFilter = (data: Record<string, unknown>, context: WriteContext) => Record<string, unknown>;
@@ -116,11 +142,9 @@ interface WriteContext {
 }
 ```
 
-write filter는 `create`, `set`, `update`에서 순서대로 체이닝된다. `archive`와 `restore`에서는 실행되지 않는다.
+쓰기 필터는 `create`, `set`, `update`에서 순서대로 실행된다. `archive`와 `restore`에서는 실행되지 않는다. 라이프사이클 훅(`beforeCreate`, `beforeSet`, `beforeUpdate`, `afterRead`)은 파이프라인에서 각각 정해진 시점에 실행된다.
 
-- `create`: `id` 제거 **후**, `validateWrite`(`schemas.create ?? schemas.set ?? schemas.base`) **전**에 실행된다.
-- `set`(merge 및 비-merge 모두): 필터가 보호 필드를 우회하지 못하도록 `stripUpdateFields` **전**에 실행된다.
-- `update`: 필터가 보호 필드를 우회하지 못하도록 `stripUpdateFields` **전**에 실행된다.
+`transforms`는 필드별 맵(`Record<fieldName, { read?, write? }>`)이다. 각 필드에 `transforms[field].read`와 `transforms[field].write` 콜백을 각각 정의할 수 있다.
 
 ```ts
 const User = defineModel({
@@ -136,89 +160,51 @@ const User = defineModel({
 });
 ```
 
-## 필드 보호
+---
 
-`immutableFields`(기본값 `['id', 'createdAt']`)와 `ignoreAttributesAtUpdate`(기본값 `[]`)는 똑같이 동작한다. 일치하는 key를 `set`과 `update` 데이터에서 조용히 제거한다. `create`에는 영향이 없다.
+## 필드 보호와 `immutableFields`
 
-- **`immutableFields`를 넘기면 기본값을 대체한다.** `createdAt`을 계속 보호하려면 `'createdAt'`을 다시 적는다. `id`는 항상 제거한다.
-- 필드의 점 경로가 보호 이름과 **같거나** `<name>.`으로 **시작하면** 제거한다. dot-notation key(`'profile.email'`)로 쓰든 일반 객체로 중첩(`{ profile: { email } }`)하든 경로는 같다.
-- 일반 객체 내부만 확인한다. 배열, `Date`, `Uint8Array`, 타임스탬프, `FieldValue` sentinel은 값으로 취급해 들어가지 않는다.
-- 제거한 결과 비게 된 부모 객체는 `{}`로 기록되지 않도록 함께 생략한다. 직접 넘긴 빈 객체는 유지한다.
-- **핫패스 참고:** 보호 필드에 점 표기법이 없으면 `stripUpdateFields`는 최상위 key만 확인하며, 제외할 key가 없으면 입력 객체를 복사 없이 그대로 반환한다.
+`immutableFields`(기본값 `['id', 'createdAt']`)와 `ignoreAttributesAtUpdate`(기본값 `[]`)는 `set`과 `update`에 전달된 데이터에서 일치하는 키를 별도 오류 없이 제거한다. `create`에는 영향을 주지 않는다.
 
-`immutableFields: ['createdAt', 'profile.email']`일 때:
+- **기본 목록 대체** — `immutableFields`를 지정하면 기본 목록을 대체한다. `createdAt`을 계속 보호하려면 목록에 `'createdAt'`을 명시한다. ID 주입이 켜져 있으면 `id`는 항상 보호된다.
+- **점 표기법과 중첩 객체** — 필드의 점 표기 경로가 보호 필드 이름과 **같거나** `<name>.`으로 **시작하면** 해당 필드를 제거한다. 점 표기 키(`'profile.email'`)와 중첩된 일반 객체(`{ profile: { email } }`)에 동일하게 적용된다.
+- **자주 실행되는 경로의 복사 생략** — 보호 필드에 점 표기법을 사용한 항목이 없으면 `stripUpdateFields`는 최상위 키를 확인한다. 제외할 키가 없으면 입력 객체를 복사하지 않고 그대로 반환한다.
 
-| `update` 입력 | 제거 여부 |
-| --- | --- |
-| `{ 'profile.email': 'x' }` | 제거 |
-| `{ 'profile.email.domain': 'x' }` | 제거 |
-| `{ 'profile.name': 'x' }` | 유지 |
-| `{ profile: { email: 'x', name: 'Ada' } }` | `email`만 제거 |
-| `{ profile: { email: 'x' } }` | 제거 — 비게 된 `profile`도 생략 |
+::: warning 중첩 맵 교체
+보호 필드 제거는 쓰기 대상 데이터에만 적용되며, 맵을 기록하는 Firestore의 방식은 그대로 적용된다. `update()`에 중첩 객체를 전달하면 **해당 맵 전체가 교체**되므로 `update({ profile: { name: 'Ada' } })`는 저장된 `profile.email`을 삭제한다. 같은 맵의 다른 필드를 보존하려면 점 표기 키(`'profile.name'`)나 병합 `set`을 사용한다.
+:::
 
-`'profile'`을 보호하면 `profile`과 모든 `profile.*` key를 제거한다. 이 기능은 클라이언트 편의 장치이지 보안 경계가 아니다. 불변성은 Firestore Security Rules로 강제한다.
+---
 
-> [!WARNING]
-> 제거는 payload를 바꿀 뿐, Firestore의 쓰기 방식은 바꾸지 않는다. 중첩 객체를 넘긴 `update()`는 **해당 map 전체를 교체**하므로 `update({ profile: { name: 'Ada' } })`는 저장된 `profile.email`도 삭제한다. 유지하려면 dot-notation key(`'profile.name'`)나 merge `set`을 사용한다. merge가 아닌 `set`은 문서 전체를 교체한다.
+## 부분 업데이트와 변경 경로 검증 (`fieldSchemas`)
 
-## 타임스탬프
+<GuideDiagram variant="touched-validation" locale="ko" />
 
-```ts
-defineModel({
-  name: 'articles',
-  schemas,
-  timestamps: {
-    enabled: true,                 // default
-    createdAtField: 'created',     // default 'createdAt'
-    updatedAtField: 'modified',    // default 'updatedAt'
-    archivedAtField: 'removed',    // default 'archivedAt'
-  },
-  immutableFields: ['id', 'created'],
-});
-```
+부분 업데이트(`update()`)나 병합 `set`에서는 필수 필드가 빠질 수 있어 일반적인 문서 전체 검증이 실패한다. ODM은 다음 세 단계로 데이터를 보호하고 검증한다.
 
-- 이름을 바꾼 `createdAtField`는 자동으로 보호되지 **않는다**. 위 예처럼 `immutableFields`에 추가한다.
-- `enabled: false`면 세 타임스탬프를 모두 추가하지 않는다. restore는 여전히 `archivedAtField`를 제거한다.
-- 이름을 바꿔도 `ModelArchivedData` 타입의 아카이브 필드는 항상 `archivedAt`이다.
+1. **1단계 — 경로 충돌 감지(`assertNoPathConflicts`)** — Firestore 쓰기에서 문제가 생기지 않도록 상위 경로와 하위 경로가 겹치는 키를 거부한다. 예를 들어 `{ a: { b: 1 }, 'a.b': 2 }`는 경로가 겹친다.
+2. **2단계 — 보호 필드 처리** — 불변 필드와 업데이트에서 무시하도록 설정된 필드를 제거하거나 거부한다(`onImmutableUpdate: 'strip' | 'error'`).
+3. **3단계 — 변경 경로 검증(`fieldSchemas`)** — 업데이트에 포함된 점 표기 경로만 등록된 필드 스키마로 검증한다. `'scores.*'`처럼 경로의 한 구간에 대응하는 와일드카드도 지원한다. 일치하는 스키마가 없는 경로는 `unknownUpdatePath` 설정(`'allow'`, `'strip'`, `'error'`)에 따라 처리한다.
 
-## `parentalIdField`
+---
 
-기본값은 `'parentalId'`다. 문자열을 지정하면 이름이 바뀌고 `false`면 비활성화된다. `create`에서만, 부모가 있는 문서에만, 입력과 스키마 출력 어느 쪽에도 없을 때만 기록한다. 검증 후에 추가하므로 `set` 스키마에 선언할 필요가 없다.
+## 타임스탬프와 `parentalIdField`
+
+- **타임스탬프** — `timestamps: { enabled: true, createdAtField: 'createdAt', updatedAtField: 'updatedAt', archivedAtField: 'archivedAt' }`로 설정한다. `enabled: false`이면 타임스탬프를 자동으로 추가하지 않는다. 이 경우에도 `restore`는 `archivedAtField`를 제거한다.
+- **`parentalIdField`** — 기본값은 `'parentalId'`다. `create()`로 하위 컬렉션에 문서를 만들 때 부모 문서의 ID를 자동으로 기록한다.
+
+---
 
 ## FieldValue sentinel과 검증
 
-sentinel 팩터리는 반환 객체를 동결하고 `Symbol.for("typed-firestore-odm.fieldValue")`로 브랜딩한다. 일반 JSON에는 이 심벌 키를 담을 수 없으므로 `__odmFieldValue` 문자열이 일치해도 일반 데이터로 처리한다.
+sentinel 팩터리(`serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`)는 동결된 객체를 반환하며, 이 객체에는 `Symbol.for("typed-firestore-odm.fieldValue")`로 식별 표시가 되어 있다.
 
-`number`를 기대하는 스키마는 `increment(1)`을 거부한다. 그래서 `create`와 merge가 아닌 `set`에서 파이프라인은 먼저 `containsSentinel`로 sentinel 존재 여부를 확인하고, 일반 객체는 깊은 복사 없이 곧바로 검증한다. sentinel이 포함된 경우에는 다음과 같이 처리한다.
+`create` 또는 병합하지 않는 `set`에 전달된 데이터에 sentinel이 있으면 다음과 같이 처리한다.
 
-1. 입력을 복사하면서 각 sentinel을 일반 객체 복사본으로 바꾸고 경로를 기록한다.
-2. 복사본을 검증한다. **성공하면** 원래 sentinel을 스키마 출력에 다시 넣는다.
-3. **실패했고** sentinel 경로 밖의 issue가 있으면 `SchemaValidationError`를 던진다.
-4. 모든 issue가 sentinel 경로나 그 하위에 있으면, 거부된 sentinel을 placeholder로 바꿔 다시 검증한다.
+1. 파이프라인은 입력을 복사하면서 타입 검사를 통과할 수 있도록 sentinel을 일반 객체 형태의 임시 복사본으로 바꾼다.
+2. 검증에 성공하면 스키마 출력에 원래 sentinel을 복원한다.
+3. 검증 오류가 sentinel 경로에서만 발생하면 스키마에 유효한 임시 값(`0`, `[items]`, `Date` 등)으로 다시 검증한다. 이렇게 하면 변환과 기본값을 적용하면서 sentinel의 실제 결과값은 검증에서 제외할 수 있다.
 
-   | Sentinel | Placeholder |
-   | --- | --- |
-   | `increment(n)` | `n`, 실패하면 `0` |
-   | `arrayUnion(...items)`, `arrayRemove(...items)` | `[...items]` |
-   | `serverTimestamp()` | timestamp 형태의 객체, 실패하면 `Date` |
-   | `deleteField()` | 해당 key를 제외 |
-
-   성공하면 스키마 출력에 남아 있는 경로에만 원래 sentinel을 복원한다. 다른 필드의 transform, 기본값, coercion이 유지되며 스키마가 제거한 알 수 없는 키는 복원되지 않는다.
-5. 어떤 placeholder도 스키마를 통과하지 못하면 `SchemaValidationError`를 던진다.
-
-> [!IMPORTANT]
-> placeholder는 Firestore에 저장될 값이 아니므로, sentinel의 결과값에는 스키마 제약이 강제되지 않는다.
-
-`z.instanceof(Timestamp)`나 배열·숫자의 `.min()`처럼 제약이 엄격한 필드에서 sentinel을 쓰려면 타임스탬프 형태의 placeholder를 받는 `timestampSchema()`나 sentinel을 명시적으로 허용하는 `withFieldValueSchema()`를 사용한다. 읽기 스키마를 엄격하게 유지하려면 이 정의를 `schemas.create`나 `schemas.set`에 둔다.
-
-```ts
-import { z } from 'zod';
-import { withFieldValueSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
-
-const schema = z.object({
-  name: z.string().trim(),
-  seenAt: withFieldValueSchema(z.date()),
-});
-```
-
-`update`와 merge 쓰기는 검증을 생략하므로 sentinel이 그대로 adapter에 전달된다. 파이프라인이 추가하는 타임스탬프는 검증 후에 붙으므로 쓰기를 위해 스키마에 선언할 필요가 없다.
+::: tip 엄격한 스키마에서 sentinel 사용
+`z.instanceof(Timestamp)`나 `.min()`처럼 엄격한 제약이 있는 경우에는 `timestampSchema()`를 사용하거나 `withFieldValueSchema()`로 sentinel을 명시적으로 허용한다.
+:::

@@ -2,11 +2,21 @@
 
 # 레시피
 
-자주 사용하는 Firestore 작업에 복사해 적용할 수 있는 패턴입니다. 예제는 [API 레퍼런스](./api.ko.md)와 [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
+<GuideDiagram variant="recipes-map" locale="ko" />
 
-## 1. YAML 코드 생성, write filter, CI
+`typed-firestore-odm` v0.5.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
 
-생성 파일은 재현 가능하게 유지하고, 런타임 규칙은 생성 파일을 직접 수정하는 대신 확장 모델에 둡니다.
+관련 문서 · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [트랜잭션과 오류](./transactions-and-errors.ko.md) · [API 레퍼런스](./api.ko.md)
+
+::: tip 아키텍처의 기본 원칙
+모든 레시피는 [아키텍처](./architecture.ko.md)에서 설명하는 원칙을 따릅니다. 코어는 SDK에 의존하지 않고, 검증은 경계에서만 수행하며, sentinel은 SDK에 독립적이고, 어댑터 간 동작은 일관됩니다.
+:::
+
+---
+
+## 1. YAML 코드 생성, 쓰기 필터, CI
+
+생성 결과는 언제든 재현할 수 있게 유지하고, 런타임 규칙은 생성된 코드를 직접 수정하는 대신 확장 모델에 둡니다.
 
 ```yaml
 # models.yaml
@@ -34,11 +44,17 @@ export const users = usersModel.extend({
 });
 ```
 
-CI에서도 같은 `generate ... --check` 명령을 실행하면 오래된 생성 파일이 작업을 실패시키며 파일은 덮어쓰지 않습니다.
+CI에서 `generate ... --check`, `typed-firestore-odm validate models.yaml`, `typed-firestore-odm seed --dry-run`을 실행하세요. 생성 파일이 최신 상태가 아니거나, 스키마가 유효하지 않거나, 시드 작업을 수행할 수 없는 상태라면 로컬 변경 없이 파이프라인이 실패합니다.
 
-## 2. 서버 측 Admin Adapter
+::: tip CI에서 생성 파일 확인
+`github actions`나 `gitlab ci` 같은 CI 파이프라인에서 항상 `--check`를 실행하세요. 이렇게 하면 `models.yaml`을 변경할 때 생성된 타입도 함께 커밋하도록 할 수 있습니다.
+:::
 
-프로세스마다 Admin을 한 번 초기화한 뒤 Cloud Function, Next.js Route Handler, Node API에서 어댑터와 타입 데이터베이스를 재사용합니다.
+---
+
+## 2. 서버 측 Admin Adapter 싱글턴
+
+프로세스마다 Admin을 한 번 초기화한 뒤 Cloud Function, Next.js Route Handler 또는 Node API에서 어댑터와 타입이 지정된 데이터베이스를 재사용합니다.
 
 ```ts
 import { initializeApp, getApps } from 'firebase-admin/app';
@@ -51,7 +67,7 @@ if (getApps().length === 0) initializeApp();
 export const db = createTypedDatabase(createAdminAdapter(getFirestore()));
 ```
 
-Next.js Route Handler에서는 공유 `db`를 서버 전용 코드에서 사용하고 요청 입력을 타입 작업으로 연결합니다.
+Next.js Route Handler에서는 서버 전용 코드에서 공유 `db`를 사용하고 요청 입력을 타입이 지정된 작업에 연결합니다.
 
 ```ts
 export async function GET() {
@@ -60,11 +76,15 @@ export async function GET() {
 }
 ```
 
-인가 검사는 핸들러나 서비스 계층에 둡니다. Admin SDK는 서버 자격 증명으로 실행되며 클라이언트 Security Rules에 의존하지 않습니다.
+::: warning Security Rules와 Admin SDK
+인가 검사는 핸들러나 서비스 계층에서 수행하세요. Admin SDK는 서버 자격 증명의 전체 권한으로 실행되며 클라이언트에 적용되는 Firebase Security Rules를 모두 우회합니다.
+:::
+
+---
 
 ## 3. 중첩 멀티테넌트 데이터와 컬렉션 그룹
 
-각 자식 모델을 부모에 등록합니다. 문서의 `subcollection()`은 올바른 중첩 경로를 만들고, `db.groups`는 여러 부모 아래에서 같은 컬렉션 ID를 쿼리합니다.
+각 하위 모델을 부모 모델에 선언합니다. 문서의 `subcollection()`은 올바른 중첩 경로를 만들고, `db.groups`는 여러 부모에 걸쳐 일치하는 ID의 컬렉션을 쿼리합니다.
 
 ```ts
 import { createDatabase, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
@@ -81,9 +101,9 @@ await project.subcollection('tasks').create({ title: 'Ship docs', done: false },
 const tasksAcrossOrgs = await db.groups.tasks.where('done', '==', false).get();
 ```
 
-`db.groups`는 중첩 서브컬렉션도 수집하므로, `{ orgs: Org }`만 전달해도 `db.groups.tasks`를 쓸 수 있습니다. `db.collections`에서도 필요한 모델은 맵에 등록하세요.
+`db.groups`는 중첩된 하위 컬렉션도 수집하므로 `{ orgs: Org }`만 전달해도 `db.groups.tasks`를 사용할 수 있습니다. `db.collections`에서도 사용해야 하는 모델은 모델 맵에 등록하세요.
 
-같은 트리를 `defineSchema`로 위에서 아래로 선언하고 `doc.sub`로 따라갈 수 있습니다.
+같은 트리를 `defineSchema`로 위에서 아래로 선언하고 `doc.sub`로 하위 경로를 따라갈 수 있습니다.
 
 ```ts
 const models = defineSchema({
@@ -101,9 +121,15 @@ await db.collections.orgs.doc('acme').sub.projects.doc('launch').sub.tasks
 const open = await db.groups.tasks.find({ where: { done: false } });
 ```
 
-## 4. 커서 페이지네이션 목록 엔드포인트
+::: info 컬렉션 그룹의 쿼리 범위
+`db.groups`는 데이터베이스 전체에서 모델 이름과 ID가 일치하는 모든 컬렉션을 쿼리합니다. 경로 세그먼트 이름이 같은 다른 컬렉션도 쿼리 대상에 포함됩니다.
+:::
 
-`paginate`은 `pageSize`와 같은 쿼리의 이전 `nextCursor`를 선택적으로 받습니다.
+---
+
+## 4. 커서 페이지네이션을 적용한 목록 엔드포인트
+
+`paginate`에는 `pageSize`를 전달합니다. 이어지는 페이지를 가져올 때는 같은 쿼리의 이전 결과에 담긴 `nextCursor`를 커서로 전달할 수 있습니다.
 
 ```ts
 export async function GET(request: Request) {
@@ -120,18 +146,22 @@ export async function GET(request: Request) {
 }
 ```
 
-정렬 커서 값이 Firestore `Timestamp`라면 SDK 타입으로 직렬화하고 복원한 뒤 커서로 전달하세요. 커서는 신뢰할 수 없는 입력으로 취급하고 엔드포인트 경계에서 검증하세요.
+::: warning Timestamp 커서
+정렬 기준에 해당하는 커서 값이 Firestore `Timestamp`라면 값을 직렬화한 뒤, 커서를 다시 전달하기 전에 원래 SDK 타입으로 복원하세요. 커서는 신뢰할 수 없는 입력으로 취급하고 엔드포인트 경계에서 검증하세요.
+:::
 
-## 5. 소프트 삭제와 복구
+---
 
-`Document.archive()`는 트랜잭션으로 보관 이동을 수행합니다. `ArchiveCollection.restore()`로 복구하며 원본 문서를 만들고 보관본을 삭제하는 트랜잭션을 사용합니다.
+## 5. 소프트 삭제와 보관본 복구
+
+`Document.archive()`는 트랜잭션에서 문서를 보관 컬렉션으로 옮깁니다. 복구에는 `ArchiveCollection.restore()`를 사용합니다. 이 메서드는 트랜잭션으로 원본 문서를 만들고 보관본을 삭제합니다.
 
 ```ts
 const users = db.collections.users;
 const user = users.doc('ada');
 
 await db.transaction(async tx => {
-  // Firestore 트랜잭션에서는 쓰기보다 읽기를 먼저 수행해야 합니다.
+  // Reads must happen before writes in a Firestore transaction.
   const data = await tx.get(user);
   if (!data) return;
   await tx.archive(user, users.archiveCollection());
@@ -140,16 +170,19 @@ await db.transaction(async tx => {
 const restored = await users.archiveCollection().restore('ada', users);
 ```
 
-단일 문서를 간단히 보관하려면 `await user.archive()`도 사용할 수 있습니다. 중첩 문서를 복구할 때 원래 경로를 유지해야 하위 컬렉션이 연결된 상태로 남습니다.
+문서 하나를 간단히 보관하려면 `await user.archive()`를 사용할 수 있습니다. 문서를 다른 컬렉션으로 옮기지 않고 논리적으로 삭제하려면 `user.softDelete()`와 `active()`, `trashed()` 쿼리 스코프를 함께 사용하세요. 중첩 문서를 복구할 때는 하위 컬렉션이 연결된 상태로 유지되도록 원래 문서 경로를 사용하세요.
 
-## 6. Raw Firebase SDK와 ODM 함께 사용
+---
 
-타입이 지정된 쓰기와 쿼리에는 ODM을 사용하고 실시간 리스너, 오프라인 영속성, Vector Search처럼 제공하지 않는 기능은 Raw SDK로 유지합니다.
+## 6. Firebase SDK와 ODM 함께 사용하기
+
+타입이 지정된 쓰기와 쿼리에는 ODM을 사용합니다. 실시간 리스너, 오프라인 영속성, Vector Search처럼 ODM이 제공하지 않는 기능은 SDK를 직접 사용합니다.
 
 ```ts
-import { collection, onSnapshot } from 'firebase/firestore';
-import { getFirestore } from 'firebase/firestore';
+import { collection, getFirestore, onSnapshot } from 'firebase/firestore';
+import { increment } from '@blueheartsworkshop/typed-firestore-odm';
 import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
+import { createTypedDatabase } from './db/models.gen';
 
 const firestore = getFirestore(app);
 const webDb = createTypedDatabase(createWebAdapter(firestore));
@@ -160,14 +193,18 @@ const stop = onSnapshot(collection(firestore, 'users'), snapshot => {
 });
 
 await webDb.collections.users.doc('ada').update({ score: increment(1) });
-// 뷰가 해제될 때 stop()을 호출합니다.
+// Call stop() when the view unmounts.
 ```
 
-필요하면 같은 Firestore 인스턴스에 Web SDK 오프라인 영속성을 설정하세요. Raw SDK 호출은 ODM 변환, 필터, 검증을 우회합니다. Firestore 환경에서 지원하는 Raw SDK Vector Search 쿼리 API를 사용하세요. 이 패키지는 Vector Search 메서드를 제공하지 않습니다.
+::: warning SDK를 직접 호출할 때 우회되는 처리
+필요에 따라 같은 Firestore 인스턴스에서 Web SDK의 오프라인 영속성을 설정하세요. SDK를 직접 호출하면 ODM의 변환, 쓰기 필터, 검증을 거치지 않습니다. 이 패키지는 Vector Search 메서드를 제공하지 않으므로, Firestore 환경에서 지원하는 경우 SDK의 Vector Search 쿼리 API를 직접 사용하세요.
+:::
 
-## 7. 선언형 쿼리와 scope
+---
 
-반복하는 필터는 scope로 이름을 붙이고, 요청 필터는 [`QuerySpec`](./api.ko.md#queryspec)으로 전달합니다.
+## 7. 선언형 쿼리와 스코프
+
+반복해서 쓰는 필터는 이름을 붙여 스코프로 정의하고, 요청에 포함된 필터는 [`QuerySpec`](./api.ko.md#queryspec)으로 전달합니다.
 
 ```ts
 const Task = defineModel({
@@ -193,13 +230,19 @@ const mine = await tasks.scopes.ownedBy('ada').count();
 const urgent = await tasks.findOne({ where: { priority: { gte: 9 } } });
 ```
 
-`undefined` 조건은 건너뛰므로 선택 필터에 알맞습니다. 인가나 테넌트 필터에는 이 동작에 기대지 말고 쿼리 전에 값을 확인하세요.
+::: warning 선택적 필터 사용 시 주의사항
+`QuerySpec`은 값이 `undefined`인 조건을 건너뛰므로 선택적 필터에 적합합니다. 인가 또는 테넌트 필터에는 이 동작에 **절대** 의존하지 말고 쿼리 전에 해당 값을 명시적으로 확인하세요.
+:::
+
+---
 
 ## 8. `db.batch`, `tx.getOrThrow`, `tx.getMany`로 원자적 쓰기
 
-읽기가 필요 없으면 배치를, 현재 데이터에 따라 쓰기가 달라지면 트랜잭션을 사용합니다.
+읽기가 필요 없으면 배치를 사용하고, 현재 데이터에 따라 쓰기 내용이 달라지면 트랜잭션을 사용합니다.
 
 ```ts
+import { increment } from '@blueheartsworkshop/typed-firestore-odm';
+
 await db.batch(batch => {
   batch.update(db.collections.tasks.doc('t1'), { done: true });
   batch.delete(db.collections.tasks.doc('t2'));
@@ -214,15 +257,37 @@ await db.transaction(async tx => {
 });
 ```
 
-`db.batch`는 콜백이 완료되면 커밋하고, throw하면 아무것도 커밋하지 않습니다. 배치 하나는 최대 500건입니다. 트랜잭션에서는 첫 쓰기 전에 모든 읽기를 마치세요.
+`db.batch`는 콜백이 성공적으로 완료되면 커밋합니다. 콜백에서 예외가 발생하면 쓰기는 하나도 커밋되지 않습니다. 배치에는 쓰기 작업을 최대 500개 담을 수 있습니다. 트랜잭션에서는 첫 쓰기 전에 모든 읽기를 마치세요.
 
-## 9. `transforms`와 `hooks`로 필드 정규화
+---
 
-`transforms`는 필드 하나를 방향별로 변환하고, `hooks`는 라이프사이클 단계에서 문서 전체를 다룹니다.
+## 9. `transforms`와 라이프사이클 훅으로 필드 정규화
 
-## 10. YAML-First 런타임 로딩 & seeding
+`transforms`는 읽기와 쓰기에서 각각 개별 필드를 변환하며, `hooks`는 라이프사이클의 특정 단계에서 문서 전체를 다룹니다.
 
-YAML로부터 직접 Firestore 데이터를 로딩하고 시드하며, 코드 생성 단계 없이 런타임에서 사용합니다.
+```ts
+const Product = defineModel({
+  name: 'products',
+  schema: z.object({ name: z.string(), price: z.number(), searchName: z.string().optional() }),
+  transforms: {
+    // Stored as integer cents, read back as a decimal amount.
+    price: { write: value => Math.round(value * 100), read: value => value / 100 },
+  },
+  hooks: {
+    beforeCreate: data => ({ ...data, searchName: String(data.name).toLowerCase() }),
+  },
+});
+```
+
+::: tip 변환과 sentinel
+쿼리 값에는 변환이 적용되지 않으므로 저장 형식에 맞춰 필터링하세요. 예를 들어 10.00을 기준으로 필터링할 때는 `where('price', '>=', 1000)`을 사용합니다. `increment()` 등의 sentinel도 변환을 거치지 않으므로 값을 센트 단위로 전달하세요. 점 표기법 경로를 키로 사용하거나 부분 쓰기 데이터에 `name`을 포함하지 않으면 `searchName`이 다시 계산되지 않습니다. 이후 쓰기에도 변경 사항을 반영해야 한다면 `beforeSet` / `beforeUpdate` 훅을 추가하세요.
+:::
+
+---
+
+## 10. YAML 기반 런타임 로딩과 시드 데이터 주입
+
+`@blueheartsworkshop/typed-firestore-odm/yaml` 서브패스를 사용하면 코드 생성 단계 없이 YAML을 직접 로드하고 Firestore에 시드 데이터를 넣을 수 있습니다.
 
 ```yaml
 # models.yaml
@@ -232,11 +297,11 @@ models:
     fields:
       email: string(email)
       displayName: string
-  posts:
-    fields:
-      title: string
-      likes: int = 0
-    parent: users
+    subcollections:
+      posts:
+        fields:
+          title: string
+          likes: int = 0
 ```
 
 ```ts
@@ -250,46 +315,28 @@ import {
 
 const adapter = createMemoryAdapter();
 
-// YAML 텍스트로부터
+// From YAML text
 const db = defineDatabaseFromYaml(yamlText, adapter);
 
-// 파일로부터 (include 및 odm.config.yaml 지원)
+// From a file (supports `include` and `odm.config.yaml`)
 const db2 = loadDatabaseFromFile('./models.yaml', adapter);
 
-// 어댑터 바인딩 없이 모델 맵만 빌드
+// Build model map without binding an adapter
 const models = buildModelsFromYaml(yamlText);
 
-// 데이터 시드 — 기본 모드인 'set'은 idempotent upsert
+// Seed data — idempotent upsert (default mode: 'set')
 await seedDatabase(yamlText, adapter, { mode: 'set' });
 
-// 'create' 모드 — 이미 문서가 존재하면 실패
+// Seed with 'create' mode — fail if a document already exists
 // await seedDatabase(yamlText, adapter, { mode: 'create' });
 ```
 
-**CLI 동등 명령어:**
+`typed-firestore-odm seed`는 `createMemoryAdapter()`에서 시드를 실행해 메모리에서만 검증합니다. 실제 Firestore나 Firestore Emulator에는 쓰지 않습니다. `--mode <set|create>`를 지원하며 기본값은 `set`입니다. 실제 Firestore 또는 Firestore Emulator에 시드 데이터를 쓰려면 코드에서 `seedDatabase(config, createAdminAdapter(db))`를 호출하세요.
 
 ```sh
-# Dry-run: 실제 작성 없이 시드할 문서 목록을 출력
-pnpm exec typed-firestore-odm seed --dry-run
+# 메모리에서 시드 검증
+pnpm exec typed-firestore-odm seed models.yaml --dry-run --mode create
 
-# YAML 검사 없이 파일 실행
+# Validate the YAML without writing files
 pnpm exec typed-firestore-odm validate models.yaml
 ```
-
-레시피 1(YAML 코드 생성, write filter, CI)에서도 `typed-firestore-odm validate`와 `typed-firestore-odm seed --dry-run`을 CI 친화적인 YAML 워크플로 명령어로 간단히 언급합니다.
-
-```ts
-const Product = defineModel({
-  name: 'products',
-  schema: z.object({ name: z.string(), price: z.number(), searchName: z.string().optional() }),
-  transforms: {
-    // 정수 센트로 저장하고 소수 금액으로 읽는다.
-    price: { write: value => Math.round(value * 100), read: value => value / 100 },
-  },
-  hooks: {
-    beforeCreate: data => ({ ...data, searchName: String(data.name).toLowerCase() }),
-  },
-});
-```
-
-쿼리 값은 변환되지 않으므로 저장 형태로 필터하세요(10.00은 `where('price', '>=', 1000)`). `increment()` 같은 sentinel은 transform을 거치지 않으므로 센트 단위로 전달합니다. 이후 쓰기에서도 `searchName`이 따라가야 하면 `beforeSet` / `beforeUpdate` hook을 추가하세요.

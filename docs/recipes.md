@@ -2,7 +2,17 @@
 
 # Recipes
 
-Copy-pasteable patterns for common Firestore workflows. Examples use the public APIs documented in the [API reference](./api.md) and [YAML Codegen](./yaml-codegen.md).
+<GuideDiagram variant="recipes-map" locale="en" />
+
+Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.5.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
+
+Related: [Architecture](./architecture.md) · [Converters](./converters.md) · [Adapters](./adapters.md) · [Transactions & Errors](./transactions-and-errors.md) · [API Reference](./api.md)
+
+::: tip Architectural Invariants
+All recipes adhere to the zero-SDK core, boundary-only validation, SDK-agnostic sentinels, and cross-adapter parity guarantees outlined in [Architecture](./architecture.md).
+:::
+
+---
 
 ## 1. YAML Codegen, write filters, and CI
 
@@ -34,9 +44,15 @@ export const users = usersModel.extend({
 });
 ```
 
-Run the same `generate ... --check` command in CI so stale generated files fail the job without being rewritten.
+Run `generate ... --check`, `typed-firestore-odm validate models.yaml`, and `typed-firestore-odm seed --dry-run` in CI so stale generated files, invalid schemas, or failing seed states fail the pipeline without making local modifications.
 
-## 2. Server-side Admin Adapter
+::: tip CI Workflow Gate
+Always run `--check` in your CI pipeline (`github actions`, `gitlab ci`) to guarantee developers commit generated types whenever `models.yaml` changes.
+:::
+
+---
+
+## 2. Server-side Admin Adapter singleton
 
 Initialize Admin once per process, then reuse the adapter and typed database in a Cloud Function, Next.js Route Handler, or Node API.
 
@@ -60,7 +76,11 @@ export async function GET() {
 }
 ```
 
-Keep authorization checks in the handler or service layer. The Admin SDK runs with server credentials and does not rely on client Security Rules.
+::: warning Security Rules and Admin SDK
+Keep authorization checks in your handler or service layer. The Admin SDK runs with full server credentials and completely bypasses client-facing Firebase Security Rules.
+:::
+
+---
 
 ## 3. Nested multi-tenant data and collection groups
 
@@ -101,6 +121,12 @@ await db.collections.orgs.doc('acme').sub.projects.doc('launch').sub.tasks
 const open = await db.groups.tasks.find({ where: { done: false } });
 ```
 
+::: info Collection Group Scope Caution
+`db.groups` queries every collection whose ID matches the model name across the entire database. Unrelated collections sharing the same segment name will also be scanned.
+:::
+
+---
+
 ## 4. Cursor-paginated list endpoint
 
 `paginate` takes `pageSize` and an optional cursor from the same query's previous `nextCursor`.
@@ -120,9 +146,13 @@ export async function GET(request: Request) {
 }
 ```
 
+::: warning Timestamp Cursors
 When an ordered cursor value is a Firestore `Timestamp`, serialize and rehydrate it with its SDK type before passing the cursor back. Treat cursors as untrusted input and validate them at the endpoint boundary.
+:::
 
-## 5. Soft delete and recovery
+---
+
+## 5. Soft delete and archive recovery
 
 `Document.archive()` performs the archive move in a transaction. Restore through `ArchiveCollection.restore()`; it uses a transaction to create the original document and delete its archived copy.
 
@@ -140,16 +170,19 @@ await db.transaction(async tx => {
 const restored = await users.archiveCollection().restore('ada', users);
 ```
 
-For a straightforward single-document archive, `await user.archive()` is also available. Keep the original target path when restoring nested documents so their subcollections remain attached.
+For straightforward single-document archiving, `await user.archive()` is also available. For in-place logical deletion without moving collections, use `user.softDelete()` with the `active()` and `trashed()` query scopes. Keep the original target path when restoring nested documents so their subcollections remain attached.
+
+---
 
 ## 6. Raw Firebase SDK alongside the ODM
 
 Use the ODM for typed writes and queries while retaining raw SDK features that it does not provide, such as real-time listeners, offline persistence, or Vector Search.
 
 ```ts
-import { collection, onSnapshot } from 'firebase/firestore';
-import { getFirestore } from 'firebase/firestore';
+import { collection, getFirestore, onSnapshot } from 'firebase/firestore';
+import { increment } from '@blueheartsworkshop/typed-firestore-odm';
 import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
+import { createTypedDatabase } from './db/models.gen';
 
 const firestore = getFirestore(app);
 const webDb = createTypedDatabase(createWebAdapter(firestore));
@@ -163,7 +196,11 @@ await webDb.collections.users.doc('ada').update({ score: increment(1) });
 // Call stop() when the view unmounts.
 ```
 
-Configure Web SDK offline persistence on the same Firestore instance when needed. Raw SDK calls bypass ODM conversion, filters, and validation. Use the raw SDK's Vector Search query APIs where supported by your Firestore environment; this package does not expose Vector Search methods.
+::: warning Raw SDK Bypass
+Configure Web SDK offline persistence on the same Firestore instance when needed. Raw SDK calls bypass ODM conversion, write filters, and validation. Use the raw SDK's Vector Search query APIs where supported by your Firestore environment; this package does not expose Vector Search methods.
+:::
+
+---
 
 ## 7. Declarative queries and scopes
 
@@ -193,13 +230,19 @@ const mine = await tasks.scopes.ownedBy('ada').count();
 const urgent = await tasks.findOne({ where: { priority: { gte: 9 } } });
 ```
 
-`undefined` conditions are skipped, which suits optional filters. Never rely on that for authorization or tenant filters: check those values before querying.
+::: warning Optional Filter Caution
+`undefined` conditions in `QuerySpec` are skipped, which suits optional filters. **Never** rely on that for authorization or tenant filters: explicitly check those values before querying.
+:::
+
+---
 
 ## 8. Atomic writes with `db.batch`, `tx.getOrThrow`, and `tx.getMany`
 
 Use a batch when no reads are needed, and a transaction when writes depend on current data.
 
 ```ts
+import { increment } from '@blueheartsworkshop/typed-firestore-odm';
+
 await db.batch(batch => {
   batch.update(db.collections.tasks.doc('t1'), { done: true });
   batch.delete(db.collections.tasks.doc('t2'));
@@ -216,9 +259,31 @@ await db.transaction(async tx => {
 
 `db.batch` commits when the callback resolves and commits nothing when it throws. A batch holds at most 500 writes. In a transaction, finish every read before the first write.
 
-## 9. Normalize fields with `transforms` and `hooks`
+---
+
+## 9. Normalize fields with `transforms` and lifecycle hooks
 
 `transforms` convert a single field in each direction; `hooks` work on the whole document for one lifecycle step.
+
+```ts
+const Product = defineModel({
+  name: 'products',
+  schema: z.object({ name: z.string(), price: z.number(), searchName: z.string().optional() }),
+  transforms: {
+    // Stored as integer cents, read back as a decimal amount.
+    price: { write: value => Math.round(value * 100), read: value => value / 100 },
+  },
+  hooks: {
+    beforeCreate: data => ({ ...data, searchName: String(data.name).toLowerCase() }),
+  },
+});
+```
+
+::: tip Transforms & Sentinels
+Query values are not transformed, so filter on the stored form (`where('price', '>=', 1000)` for 10.00). `increment()` and other sentinels bypass transforms: pass cents there too. A dot-path key or a partial payload that omits `name` does not recompute `searchName`; add `beforeSet` / `beforeUpdate` hooks if it must follow later writes.
+:::
+
+---
 
 ## 10. YAML-First runtime loading & seeding
 
@@ -232,11 +297,11 @@ models:
     fields:
       email: string(email)
       displayName: string
-  posts:
-    fields:
-      title: string
-      likes: int = 0
-    parent: users
+    subcollections:
+      posts:
+        fields:
+          title: string
+          likes: int = 0
 ```
 
 ```ts
@@ -266,30 +331,12 @@ await seedDatabase(yamlText, adapter, { mode: 'set' });
 // await seedDatabase(yamlText, adapter, { mode: 'create' });
 ```
 
-**CLI equivalents:**
+`typed-firestore-odm seed` runs seeds against `createMemoryAdapter()` for in-memory validation only. It never writes to live Firestore or the Firestore Emulator. It supports `--mode <set|create>` and defaults to `set`. To seed live Firestore or the Firestore Emulator, call `seedDatabase(config, createAdminAdapter(db))` from code.
 
 ```sh
-# Dry-run: list what would be seeded without writing
-pnpm exec typed-firestore-odm seed --dry-run
+# Validate seeds in memory
+pnpm exec typed-firestore-odm seed models.yaml --dry-run --mode create
 
 # Validate the YAML without writing files
 pnpm exec typed-firestore-odm validate models.yaml
 ```
-
-Recipe 1 (YAML Codegen, write filters, and CI) now also briefly notes `typed-firestore-odm validate` and `typed-firestore-odm seed --dry-run` as CI-friendly YAML workflow commands.
-
-```ts
-const Product = defineModel({
-  name: 'products',
-  schema: z.object({ name: z.string(), price: z.number(), searchName: z.string().optional() }),
-  transforms: {
-    // Stored as integer cents, read back as a decimal amount.
-    price: { write: value => Math.round(value * 100), read: value => value / 100 },
-  },
-  hooks: {
-    beforeCreate: data => ({ ...data, searchName: String(data.name).toLowerCase() }),
-  },
-});
-```
-
-Query values are not transformed, so filter on the stored form (`where('price', '>=', 1000)` for 10.00). `increment()` and other sentinels bypass transforms: pass cents there too. A dot-path key or a partial payload that omits `name` does not recompute `searchName`; add `beforeSet` / `beforeUpdate` hooks if it must follow later writes.

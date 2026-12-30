@@ -2,88 +2,85 @@
 
 # 비교 가이드
 
-이 가이드는 `@blueheartsworkshop/typed-firestore-odm`을 직접 Firebase SDK 사용, Fireorm, Typesaurus와 비교하여 일상적인 Firestore 개발에 가장 큰 영향을 주는 역량을 정리합니다. 하나의 도구가 모든 프로젝트에 맞는다고 주장하기보다 프로젝트에 맞는 계층을 선택하도록 돕는 것이 목적입니다. 비교는 패키지 기능과 측정된 v0.2.0 산출물 크기를 기준으로 하며 애플리케이션 성능 벤치마크가 아닙니다.
+<GuideDiagram variant="comparison-matrix" locale="ko" />
 
-![Firestore 접근 방식 및 typed-firestore-odm 기능 비교](./images/comparison-matrix-ko.svg)
+`@blueheartsworkshop/typed-firestore-odm` v0.5.0은 기존 Firestore 인스턴스에 스키마 검증, 타입 안전 쿼리, 문서 수명 주기 정책을 더합니다. 이 가이드는 Firebase SDK 직접 사용, Fireorm, Typesaurus를 비교하고 ODM을 컬렉션 단위로 도입하는 방법을 설명합니다.
 
-관련 문서: [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [YAML 코드 생성](./yaml-codegen.ko.md) · [플레이그라운드](./playground.ko.md)
+관련 가이드 · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [YAML-First 가이드](./yaml-codegen.ko.md) · [플레이그라운드](./playground.ko.md)
 
-## 범위와 방법론
+## 1. 범위와 방법론
 
-- `typed-firestore-odm` 관련 주장은 이 저장소의 v0.2.0과 문서([아키텍처](./architecture.ko.md), [컨버터](./converters.ko.md), [어댑터](./adapters.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md))를 근거로 합니다.
-- Raw SDK, Fireorm, Typesaurus는 기능 수준에서 요약했습니다. 이 프로젝트들은 독립적으로 발전하므로 선택 전에 현재 문서와 버전을 확인하세요. 이 가이드에서는 경쟁 라이브러리의 벤치마크나 번들 크기를 측정하지 않았습니다.
-- "엄격한 점 경로 타이핑"은 `where`, `orderBy`, `select`, `update`에 전달하는 필드 경로(중첩 경로 포함)를 컴파일 타임에 검사하는 것을 뜻합니다.
-- 빌드 크기는 아래에 나열한 v0.2.0 출력의 gzip 측정값입니다. 번들러, tree shaking, peer dependency(예: `firebase-admin`, `zod`)에 따라 최종 애플리케이션 크기는 달라집니다.
+- ODM 기능은 v0.5.0을 기준으로 합니다. **엄격한 점 경로 타이핑**은 `where`, `orderBy`, `select`, `update`에 전달하는 `'profile.visits'` 같은 중첩 경로를 컴파일 타임에 검사한다는 뜻입니다.
+- 생태계 비교 열은 각 도구의 문서에 나온 기능을 요약합니다. **애플리케이션 코드**는 라이브러리나 SDK의 기본 기능으로 팀이 해당 작업을 구현한다는 뜻입니다. 기능 지원 범위는 버전에 따라 달라질 수 있습니다. [Firebase SDK](https://firebase.google.com/docs/firestore) · [Fireorm 리포지토리](https://fireorm.js.org/classes/basefirestorerepository.html) · [Typesaurus 기능](https://typesaurus.com/about/features/) · [Typesaurus 쿼리](https://typesaurus.com/api/reading/query/)
+- 크기 수치는 `pnpm build`로 빌드한 v0.5.0의 개별 ESM 산출물을 측정한 값입니다. 원본은 파일 바이트 수, Gzip은 `gzip -c <file>`의 출력 바이트 수이며, 1 kB는 1,000바이트입니다. 애플리케이션 크기는 임포트, 피어 의존성, 트리 셰이킹에 따라 달라집니다. 애플리케이션 성능 벤치마크와 비교 대상의 크기 측정값은 이 가이드의 범위 밖입니다.
 
-## `typed-firestore-odm`을 선택해야 할 때
+## 2. `typed-firestore-odm`을 선택할 때
 
-`typed-firestore-odm`은 Firestore 인스턴스 위에 올리는 스키마 우선 계층입니다. 검증, 타입이 지정된 쿼리, 런타임 전반에서 공유하는 하나의 모델 정의가 필요한 팀에 적합합니다. 모든 Firestore 클라이언트 기능을 대체하는 도구는 아니므로, 아래 표에는 Raw SDK나 다른 라이브러리가 더 나은 주 선택지인 경우도 포함했습니다.
-
-| 사용 사례 | 적합도 | 이유 |
+| 프로젝트 요구사항 | 선택 | 판단 기준 |
 | --- | --- | --- |
-| Admin, Web, 테스트에서 모델 공유 | **매우 적합** | 하나의 `defineModel`이 `createAdminAdapter`, `createWebAdapter`, `createMemoryAdapter`에서 동작하며 어댑터만 바꾸면 됩니다. [어댑터](./adapters.ko.md)를 참고하세요. |
-| 특정 검증기 종속 없이 런타임 읽기/쓰기 검증 | **매우 적합** | Standard Schema v1은 Zod v4, Valibot, ArkType 및 이를 따르는 스키마를 지원합니다. `create`와 비-merge `set`은 쓰기 시 검증되고 읽기는 기본으로 검증됩니다. |
-| 쿼리, 프로젝션, 업데이트의 엄격한 중첩 필드 경로 | **매우 적합** | `where`, `orderBy`, `select`, `update`가 `'profile.visits'` 같은 타입 지정 점 경로를 받으며 하위 컬렉션과 컬렉션 그룹도 지원합니다. |
-| 일관된 쓰기 수명주기(타임스탬프, 변환, 훅, 불변 필드, 소프트 삭제) | **매우 적합** | 6모드 컨버터 파이프라인(`raw`, `get`, `create`, `set`, `update`, `archive`)과 `restore`, `transforms`, `hooks`, `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`가 문서 규칙을 한곳에 모읍니다. [컨버터](./converters.ko.md)를 참고하세요. |
-| Top-down 선언형 스키마, 쿼리, 배치/트랜잭션 편의성 | **매우 적합** | `defineSchema`로 중첩 계층을 한 번에 선언하고, `doc.sub.*`로 하위 컬렉션을 탐색하며, `db.groups.*`가 중첩 컬렉션 그룹을 재귀 수집합니다. `find`/`findOne`/`query(spec)`와 `scopes`가 기존 체이닝 쿼리 빌더를 보완합니다. |
-| TypeScript와 Firestore 인덱스를 생성하는 선언적 모델 카탈로그 | **매우 적합** | `typed-firestore-odm init` / `generate`가 YAML(`types:`, `union`, 문자열 제약, 인라인 `immutable`/`ignoreOnUpdate`, `indexes`)을 일반 `defineModel` 코드와 `firestore.indexes.json`(`--indexes`)으로 변환합니다. `--watch`는 로컬 편집을 지원하고 `--check`는 CI에서 최신 상태를 강제합니다. [YAML 코드 생성](./yaml-codegen.ko.md)을 참고하세요. |
-| 모델과 쿼리를 위한 빠른 네트워크 없는 단위 테스트 | **매우 적합** | `createMemoryAdapter()`는 에뮬레이터 없이 프로세스 안에서 모델을 실행합니다. 쿼리 의미가 근사된 test double이므로 실제 SDK 동작은 에뮬레이터 테스트로 검증하세요. |
-| Zero-codegen 런타임 YAML 로딩 | **매우 적합** | `@blueheartsworkshop/typed-firestore-odm/yaml`을 임포트하여 codegen 단계 없이 런타임에 모델·컬렉션·seeds·hooks·transforms를 로드합니다. `yaml` 패키지는 코드젠 엔트리포인트에 번들되며 각 필드를 네이티브 Standard Schema v1 검증기로 컴파일합니다. |
-| 실시간 `onSnapshot` 리스너 | **Raw Web/Admin SDK와 함께 사용** | `typed-firestore-odm`은 리스너나 스냅샷 API를 제공하지 않습니다. 같은 `Firestore` 인스턴스에서 Raw `onSnapshot` 호출을 유지하고 타입 지정 쓰기/쿼리에 ODM을 사용하세요. 둘은 같은 문서에서 공존할 수 있습니다. |
-| 오프라인 IndexedDB 영속성 및 오프라인 우선 클라이언트 쓰기 | **Raw Web SDK와 함께 사용** | ODM은 오프라인 캐시 제어를 제공하지 않으며 Web `create()`는 서버 연결이 필요한 트랜잭션에서 실행됩니다. 오프라인 영속성, 로컬 캐시 동작, 리스너 기반 UI는 Web SDK의 책임으로 남습니다. |
-| 클래스, 데코레이터, class-validator 기반의 Admin 전용 앱 | **Fireorm 고려** | Fireorm의 클래스/데코레이터 모델이 기존 클래스 기반 도메인 계층에 더 잘 맞을 수 있습니다. 데코레이터보다 스키마 우선 Standard Schema 모델과 컨버터 파이프라인이 중요할 때 이 ODM을 선택하세요. |
-| 작은 스크립트 또는 일회성 프로토타입 | **Raw SDK가 보통 더 단순** | 공유 스키마나 런타임 간 요구사항이 없는 단일 스크립트라면 직접 SDK 호출이 모델 계층과 추가 개념을 피할 수 있습니다. |
-| 기존 Typesaurus 코드베이스 | **유지 또는 점진적 마이그레이션 고려** | 타입 지정 컬렉션이 이미 요구사항을 충족한다면 마이그레이션 비용이 발생합니다. Standard Schema 검증, Admin/Web/Memory 통합 어댑터, 컨버터 수명주기 기능, YAML 코드 생성이 필요할 때 이 ODM을 검토하세요. |
+| 서버, 브라우저, 테스트에서 Firestore 모델 공유 | **ODM 도입** | 모델을 한 번 정의하고 같은 어댑터 계약을 통해 Admin, Web, Memory를 사용합니다. 실제 SDK 동작은 에뮬레이터로 검증합니다. [어댑터](./adapters.ko.md) |
+| 런타임 검증과 일관된 문서 수명 주기 | **ODM 도입** | Standard Schema v1, 타입 안전 경로, 읽기 마이그레이션, 쓰기 정책을 모델에 모읍니다. [컨버터](./converters.ko.md) |
+| 단일 YAML 카탈로그에서 생성하고 저장소에 포함하는 Firestore 산출물 | **정적 코드 생성 사용** | TypeScript 모델, Rules, 인덱스, 픽스처를 함께 생성합니다. CI의 `--check`로 산출물과 원본의 불일치를 감지합니다. [YAML-First 가이드](./yaml-codegen.ko.md) |
+| 애플리케이션 시작 시 YAML 모델 로드 | **`./yaml` 사용** | 런타임에 YAML을 Standard Schema v1 검증기로 컴파일합니다. 정적 코드 생성은 필드와 점 경로를 더 정밀하게 추론합니다. [아키텍처](./architecture.ko.md) |
+| 실시간 구독 또는 오프라인 우선 Web 작업 | **Firebase SDK 병행** | 기존 인스턴스에서 `onSnapshot`과 Web SDK 캐시 제어를 사용합니다. ODM의 Web `create()`에는 온라인 트랜잭션이 필요합니다. [어댑터](./adapters.ko.md) |
+| 작은 스크립트 또는 이미 정착한 클래스 기반이나 TypeScript 중심 모델 계층 | **컬렉션 단위로 도입 검토** | SDK는 직접 접근에 적합하고, Fireorm은 데코레이터를 적용한 클래스, Typesaurus는 타입 안전 컬렉션을 중심으로 합니다. 런타임 검증이나 공통 수명 주기가 필요한 컬렉션부터 시작합니다. |
 
-> [!NOTE]
-> 실시간 리스너와 오프라인 영속성은 빠진 설정 플래그가 아니라 현재 ODM 추상화의 범위 밖입니다. 이런 기능이 필요한 팀은 리스너와 오프라인 흐름에 Raw SDK 코드를 유지하면서 쓰기와 타입 지정 읽기에 ODM을 도입할 수 있습니다. [마이그레이션 및 공존 참고](#마이그레이션-및-공존-참고) 섹션을 참고하세요.
+::: tip 도입 범위
+ODM과 네이티브 SDK는 같은 문서에서 함께 사용할 수 있습니다. 타입 안전 쿼리나 쓰기 검증이 바로 도움이 되는 컬렉션을 선정하고 [공존 단계](#coexistence)를 따릅니다.
+:::
 
-## 기능 및 생태계 비교
+## 3. 기능 및 생태계 비교
 
-아래 매트릭스는 기본 내장 기능을 비교합니다. "수동"은 Raw SDK나 헬퍼 코드로 해당 동작을 구현할 수 있지만 라이브러리가 일급 기능으로 제공하지 않는다는 뜻입니다.
-
-| 역량 | `@blueheartsworkshop/typed-firestore-odm` | Raw Firebase SDK (Admin / Web + `withConverter`) | Fireorm | Typesaurus |
+| 기능 | `typed-firestore-odm` v0.5.0 | Firebase SDK (Admin / Web) | Fireorm | Typesaurus |
 | --- | --- | --- | --- | --- |
-| 런타임 검증 | Standard Schema v1: Zod/Valibot/ArkType 또는 이를 따르는 모든 스키마; `create`, 비-merge `set`, 읽기를 검증합니다(`update`는 검증하지 않습니다). | 컨버터나 쓰기 헬퍼 내부의 수동 검증; `withConverter`는 직접 연결했을 때만 `toFirestore`/`fromFirestore`를 실행합니다. | 클래스에 종속된 검증(class-validator 방식); Standard Schema v1이 아닙니다. | 스키마 우선 TypeScript 타입; 내장 Standard Schema 런타임 검증 계층이 없습니다. |
-| SDK 이식성 | 하나의 `FirestoreAdapter` 계약 뒤에 Admin + Web + Memory 어댑터 통합; 모델을 런타임 간 그대로 사용합니다. | Admin과 Web SDK는 별도 API이며 내장 인메모리 어댑터가 없습니다. | Admin 중심(Firebase Admin SDK); 통합 Web/Memory 어댑터 계약이 없습니다. | SDK별 바인딩; 통합 어댑터 계약과 내장 메모리 어댑터가 없습니다. |
-| 엄격한 점 경로 타이핑 (`where`, `orderBy`, `select`, `update`) | 중첩 점 경로와 하위 컬렉션/컬렉션 그룹을 포함해 엄격하게 타입이 지정된 경로. | 필드 경로는 일반 문자열(`'profile.visits'`)이며 문서 형태에 대한 컴파일 타임 검사가 없습니다. | 엔티티/쿼리에 대한 기본 필드 타이핑; 중첩 업데이트와 프로젝션의 경로 안전성이 제한적입니다. | 쿼리와 컬렉션 타이핑; 업데이트/프로젝션의 점 경로 지원이 부분적입니다. |
-| 선언형 스키마 및 하위 컬렉션 계층 | `defineSchema` top-down 트리, `defineModel` 축약형(`schema`, `timestamps: boolean`, `archive`), 읽기 시 `id` 자동 보강, 프로퍼티 스타일 `doc.sub.*`, 중첩 하위 컬렉션까지 재귀 수집하는 `db.groups`. | 하위 컬렉션마다 `collection()`/`doc()` 경로 조합과 컨버터 연결을 수동 작성. | 데코레이터 기반 엔티티(`@Collection`, `@SubCollection`); 클래스 계층 필수. | 타입이 지정된 하위 컬렉션을 포함한 선언형 스키마 트리(`schema(...)`); Standard Schema 런타임 검증 계층 없음. |
-| 선언형 쿼리 및 이름 붙은 스코프 | 체이닝 빌더와 함께 객체 스타일 `find`/`findOne`/`query(spec)` 지원, 재사용 가능한 모델 `scopes`, `ArchiveCollection` 쿼리 단축 메서드 제공. | 명령형 체이닝(`query()`/`where()`/`orderBy()`)만 제공; 재사용 필터는 수동 헬퍼로 작성. | 리포지토리 기반 체이닝 쿼리 빌더; 선언형 객체 쿼리 스펙 없음. | 함수형 쿼리 빌더(`query`, `where`, `order`); 재사용 가능한 모델 `scopes` 없음. |
-| 컨버터 파이프라인, 변환·훅 및 쓰기 편의성 | 6개 모드(`raw`, `get`, `create`, `set`, `update`, `archive`)와 `restore`; `transforms`, `hooks`, `readFilters`/`writeFilters`, `immutableFields`, `ignoreAttributesAtUpdate`, `db.batch(fn)` 자동 커밋, `tx.getOrThrow`/`tx.getMany`, `doc.merge`. | `FirestoreDataConverter`의 두 메서드(`toFirestore`, `fromFirestore`); 아카이브, 필드 보호, 변환, 배치 자동 커밋은 수동입니다. | 엔티티 수명주기 훅과 선택적 소프트 삭제 지원; 6모드 컨버터 파이프라인이 없습니다. | 스키마/타입 계층에서 컨버터식 매핑; 아카이브, 필드 보호, 복원은 수동입니다. |
-| YAML → TS 및 `firestore.indexes.json` 코드 생성 | `typed-firestore-odm` CLI: `init`, `generate`, `--watch`, `--check`, `--indexes`(`firestore.indexes.json` 생성), `types:`·`union`·문자열 제약·인라인 `immutable`/`ignoreOnUpdate` 지원; 생성된 코드에는 런타임 YAML 파서가 없습니다. | 미포함; 모델, 컨버터, `firestore.indexes.json`을 직접 작성합니다. | 미포함; 데코레이터/클래스가 기준입니다. | 미포함; TypeScript 스키마가 기준입니다. |
-| 런타임 의존성 및 번들 크기 | 런타임에는 `@standard-schema/spec`만 사용; peer SDK(`firebase-admin`, `firebase`, `zod`)는 선택 사항입니다. 측정된 v0.2.0 ESM 엔트리 크기는 아래와 같습니다. | 추가 ODM 런타임 없음; Firebase SDK와 선택한 검증 라이브러리를 번들합니다. | Firebase Admin SDK와 클래스 기반 검증 스택이 필요합니다(현재 버전의 의존성을 확인하세요). | 자체 core/schema 패키지와 Firebase SDK가 필요합니다(현재 버전의 의존성을 확인하세요). 크기는 여기서 측정하지 않았습니다. |
+| 런타임 검증 | Standard Schema v1(Zod, Valibot, ArkType 또는 다른 호환 검증기). 설정된 스키마로 읽기와 전체 문서 쓰기를 검증합니다. `fieldSchemas`를 설정하면 부분 쓰기에 Touched-Path 검증이 적용됩니다. | 컨버터와 쓰기 헬퍼에 검증기를 추가합니다. 업데이트는 컨버터를 거치지 않습니다. | 데코레이터를 적용한 엔티티와 `class-validator` 지원. | TypeScript 스키마와 타입 수준 검사. 런타임 검증은 애플리케이션 코드에서 추가합니다. |
+| 런타임 간 이식성과 테스트 | Admin, Web, 프로세스 내 Memory 테스트 어댑터가 하나의 `FirestoreAdapter` 계약을 따릅니다. | Admin과 Web API가 각각 제공됩니다. 통합 테스트에는 Firestore Emulator를 사용합니다. | Admin 중심 리포지토리. | Admin과 Web에 공통 API를 제공합니다. |
+| 중첩 모델과 필드 경로 | `defineSchema`, `doc.sub.*`, 재귀적 `db.groups`. 필터, 정렬, 프로젝션, 업데이트에 타입 안전 중첩 경로를 지원합니다. | 문서와 컬렉션 참조를 조합합니다. 쿼리와 프로젝션 경로는 문자열이나 SDK의 `FieldPath` 값입니다. | 데코레이터로 정의한 컬렉션과 서브컬렉션, 타입 안전 리포지토리 쿼리. | 타입 안전 스키마 트리, 서브컬렉션, 중첩 필드 쿼리. |
+| 선언형 쿼리와 이름 있는 스코프 | `find`, `findOne`, `query(spec)`, 플루언트 빌더, 이름 있는 모델 `scopes`를 제공합니다. | SDK 쿼리 제약 조건. 재사용 필터는 애플리케이션 코드에서 조합합니다. | 플루언트 리포지토리 쿼리 빌더. | 콜백 헬퍼를 제공하는 타입 안전 쿼리 빌더. |
+| 문서 변환과 읽기 마이그레이션 | 6개 컨버터 모드(`raw`, `get`, `create`, `set`, `update`, `archive`), 변환, 훅, 필터. 선언형 버전 마이그레이션은 읽기 중 실행되며 Firestore에 다시 쓰지 않습니다. | 매핑에 `FirestoreDataConverter`를 사용합니다. 버전 마이그레이션 정책은 애플리케이션 코드에서 구현합니다. | 리포지토리 기반 엔티티 매핑. 버전 마이그레이션 정책은 애플리케이션 코드에서 구현합니다. | JavaScript 네이티브 값으로 매핑합니다. 버전 마이그레이션 정책은 애플리케이션 코드에서 구현합니다. |
+| 아카이브와 제자리 논리 삭제 | 트랜잭션으로 아카이브하고 복원합니다. `softDelete` 설정 시 `doc.softDelete()`와 `doc.restore()`는 기존 문서 경로를 유지합니다. `active()` 또는 `trashed()`로 조회합니다. | 아카이브 이동 또는 삭제 표시와 쿼리 필터를 애플리케이션 코드에서 구현합니다. | 리포지토리 삭제 API. 아카이브 이동과 명시적인 활성·삭제 문서 조회는 애플리케이션에서 구성합니다. | 컬렉션 삭제 API. 아카이브 이동과 명시적인 활성·삭제 문서 조회는 애플리케이션에서 구성합니다. |
+| 커서 페이지네이션과 스트리밍 | `paginate()`는 페이지와 커서를 반환합니다. `stream()`은 페이지 단위로 가져온 결과를 비동기로 순회합니다. | 네이티브 커서 기능. Admin은 쿼리 스트리밍도 제공합니다. | 리포지토리 필터와 개수 제한. | `startAfter`, `limit` 같은 커서 헬퍼. |
+| 작업 텔레메트리 | `OdmObserver`의 `onOperation`과 `onRetry`로 작업 시간, 결과, 트랜잭션 재시도를 관측합니다. | 애플리케이션 코드에서 SDK 작업을 계측합니다. | 애플리케이션 코드에서 리포지토리 호출을 계측합니다. | 애플리케이션 코드에서 컬렉션이나 쿼리 호출을 계측합니다. |
+| 정적 YAML 코드 생성 | 단일 YAML에서 `generate`로 TypeScript 모델, `firestore.rules`, `firestore.indexes.json`, 테스트 픽스처를 생성합니다. `--watch`와 `--check`를 지원합니다. | 프로젝트 도구로 모델과 배포 산출물을 관리합니다. | 데코레이터를 적용한 TypeScript 엔티티. YAML 산출물 4종을 생성하려면 프로젝트 도구가 필요합니다. | TypeScript 스키마. YAML 산출물 4종을 생성하려면 프로젝트 도구가 필요합니다. |
+| 코드 생성 없는 YAML 로딩 | 선택형 `./yaml` 엔트리포인트가 YAML 파서를 번들에 포함하고 모델 필드를 런타임에 네이티브 Standard Schema v1 검증기로 컴파일합니다. | 애플리케이션 코드. | 애플리케이션 코드. | 애플리케이션 코드. |
+
+::: warning 전체 문서 검증과 부분 쓰기 검증
+쓰기 검증이 활성화되어 있고 문서 스키마가 설정된 경우, `create()`와 비병합 `set()`은 전체 문서를 검증합니다. `update()`와 병합 `set()`(`merge: true` 또는 `mergeFields`)은 `fieldSchemas` 설정 시 Touched-Path 부분 검증을 지원합니다. `'scores.*'` 같은 와일드카드는 경로 세그먼트 하나에 대응합니다. `unknownUpdatePath`는 일치하는 스키마가 없는 경로를 `'allow'`(기본값), `'strip'`, `'error'` 정책에 따라 처리합니다.
+
+`update()`는 `{ profile: { visits: 1 }, 'profile.visits': 2 }`처럼 서로 겹치는 경로를 거부합니다. `onImmutableUpdate` 정책은 기본적으로 불변 필드를 제거하며, `'error'`로 설정하면 쓰기를 거부합니다. 병합 쓰기는 보호 필드와 병합 마스크의 해당 항목을 제거합니다. [컨버터](./converters.ko.md)
+:::
 
 ### 그 밖의 Firestore 생태계 도구
 
-Fireorm과 Typesaurus 외에도 서로 다른 관점에서 타입 안전한 Firebase 데이터 접근을 해결하는 프로젝트들이 있습니다.
+| 프로젝트 | 주요 접근 방식 |
+| --- | --- |
+| **Fireschema** | 스키마에서 Firestore 타입과 Security Rules를 생성합니다. [Fireschema](https://github.com/yarnaimo/fireschema) |
+| **FirelordJS / Firelord** | Web과 Admin SDK API를 위한 강한 타입 래퍼입니다. [FirelordJS](https://firelordjs.com/quick_start_admin/) |
+| **Firebase SQL Connect** | 관계형 워크로드를 위한 관리형 PostgreSQL, GraphQL, 생성형 SDK를 제공합니다. [Firebase SQL Connect](https://firebase.google.com/docs/sql-connect) |
 
-| 프로젝트 | 주요 접근 방식 | `typed-firestore-odm`과의 차이점 |
-| --- | --- | --- |
-| **Fireschema** | 커스텀 스키마 DSL로 TypeScript 타입과 `firestore.rules`를 생성. | TS 타입과 함께 Security Rules 생성에 초점을 둡니다. Standard Schema v1 런타임 검증 계층, 6모드 컨버터 파이프라인, Admin/Web/Memory 통합 어댑터는 제공하지 않습니다. |
-| **FirelordJS / Firelord** | Firebase Admin·Web SDK 위에서 엄격한 타입 레벨 래퍼 제공. | 런타임 오버헤드 없는 컴파일 타임 경로·연산자 타이핑에 집중합니다. 런타임 스키마 검증, 컨버터 수명주기(`transforms`/`hooks`/`archive`), 인메모리 어댑터는 포함하지 않습니다. |
-| **Firebase Data Connect** | 관리형 PostgreSQL + GraphQL 백엔드 및 타입 안전 SDK 자동 생성. | Firestore NoSQL이 아닌 관계형 SQL 워크로드를 대상으로 합니다. 관계형 스키마와 SQL 쿼리가 필요하면 Data Connect를, Firestore를 유지하면서 타입 안전성과 검증을 얻으려면 `typed-firestore-odm`을 선택하세요. |
+### 측정된 빌드 크기 (v0.5.0)
 
-### 측정된 빌드 크기 (v0.2.0)
-
-아래 빌드 크기는 측정된 v0.2.0 ESM 출력입니다. 각 엔트리포인트의 ODM 코드를 포함하지만 `firebase-admin`, `firebase`, `zod` 같은 선택적 peer dependency는 제외합니다.
-
-| 엔트리포인트 | ESM 출력 | Raw | Gzip |
+| 엔트리포인트 | ESM 출력 | 원본 | Gzip |
 | --- | --- | ---: | ---: |
-| 코어 (`typed-firestore-odm`) | `dist/index.mjs` | 50.26 kB | 11.57 kB |
-| Admin 어댑터 (`@blueheartsworkshop/typed-firestore-odm/admin`) | `dist/adapters/admin.mjs` | 4.64 kB | 1.45 kB |
-| Web 어댑터 (`@blueheartsworkshop/typed-firestore-odm/web`) | `dist/adapters/web.mjs` | 8.17 kB | 2.48 kB |
-| Memory 어댑터 (`@blueheartsworkshop/typed-firestore-odm/memory`) | `dist/adapters/memory.mjs` | 15.44 kB | 4.48 kB |
-| Zod 헬퍼 (`@blueheartsworkshop/typed-firestore-odm/zod`) | `dist/zod/index.mjs` | 0.79 kB | 0.35 kB |
+| 코어 (`@blueheartsworkshop/typed-firestore-odm`) | `dist/index.mjs` | 191.32 kB | 41.30 kB |
+| Admin 어댑터 (`./admin`) | `dist/adapters/admin.mjs` | 8.20 kB | 2.33 kB |
+| Web 어댑터 (`./web`) | `dist/adapters/web.mjs` | 13.14 kB | 3.54 kB |
+| Memory 어댑터 (`./memory`) | `dist/adapters/memory.mjs` | 31.17 kB | 7.52 kB |
+| Zod 헬퍼 (`./zod`) | `dist/zod/index.mjs` | 0.79 kB | 0.36 kB |
+| YAML 런타임 로더 (`./yaml`) | `dist/yaml/index.mjs` | 531.48 kB | 119.18 kB |
+| 코드 생성 (`./codegen`) | `dist/codegen/index.mjs` | 381.29 kB | 88.79 kB |
 
-코어 엔트리포인트는 Firebase SDK나 Zod에 런타임 의존성이 없으며 `@standard-schema/spec`이 유일한 런타임 의존성입니다. Web 어댑터는 별도 엔트리포인트에 있어 Admin SDK가 브라우저 번들에 포함되지 않습니다([아키텍처](./architecture.ko.md)와 [어댑터](./adapters.ko.md) 참고). 경쟁 라이브러리의 번들 크기는 같은 조건에서 측정하지 않았으므로 기재하지 않았습니다.
+::: info 산출물에 포함되는 코드
+코어는 Firebase SDK와 검증기 패키지로부터 독립적입니다. 선택형 피어 의존성(`firebase-admin`, `firebase`, `zod`, `valibot`)은 측정 대상 산출물의 범위 밖입니다. 선택형 `./yaml` 엔트리포인트는 YAML 파서와 네이티브 Standard Schema v1 컴파일러를 번들에 포함합니다. `./codegen`은 빌드 및 CI 전용입니다. [엔트리포인트 격리](./architecture.ko.md)
+:::
 
-## 나란히 비교하는 코드
+## 4. 코드 나란히 비교
 
-모든 예제의 작업은 같습니다. `posts` 하위 컬렉션을 가진 `users` 모델을 정의하고, Zod로 쓰기를 검증하고, `profile.visits`를 원자적으로 증가시키고, 중첩 경로와 정렬을 사용해 사용자를 쿼리합니다. 간결함을 위해 Admin SDK를 사용하며, ODM 버전은 Web이나 메모리용 어댑터만 바꾸면 됩니다.
+세 예제 모두 초기화된 Admin SDK를 사용합니다. 각 예제는 `users/{userId}/posts`를 모델링하고 Zod로 전체 문서 쓰기를 검증한 뒤, `profile.visits`를 원자적으로 증가시키고 해당 중첩 필드로 사용자를 조회하면서 정렬과 프로젝션을 적용합니다.
 
-### Raw Firebase SDK
+### Firebase SDK 직접 사용
 
-Raw SDK에서는 스키마 검증을 수동 `FirestoreDataConverter`에 두고, 필드 경로는 문자열이며, 업데이트는 컨버터를 거치지 않습니다.
+컨버터는 `set()`과 읽기에서 전체 문서를 검증합니다. `update()`는 컨버터를 거치지 않습니다. 프로젝션에는 컨버터를 연결하지 않은 참조를 사용해 전체 문서 파서에 일부 필드만 전달되는 상황을 피합니다. [Firebase 컨버터 API](https://firebase.google.com/docs/reference/js/firestore.firestoredataconverter)
 
 ```ts
 import { FieldValue, getFirestore, type FirestoreDataConverter } from 'firebase-admin/firestore';
@@ -123,10 +120,8 @@ await users.doc('ada').set({
 });
 await posts.doc().set({ title: 'Hello', likes: 0 });
 
-// `update`는 컨버터를 우회하며, 점 경로는 검사되지 않는 문자열입니다.
 await users.doc('ada').update({ 'profile.visits': FieldValue.increment(1) });
 
-// 프로젝션 쿼리는 전체 문서 컨버터를 우회하므로 결과는 타입 없는 DocumentData입니다.
 const activeUsers = await db
   .collection('users')
   .where('profile.visits', '>=', 1)
@@ -137,11 +132,15 @@ const activeUsers = await db
 
 ### typed-firestore-odm (TypeScript)
 
+`defineSchema`로 계층을 정의하고 타입 안전 쿼리 경로를 사용할 수 있습니다. 부분 쓰기에서 해당 경로에 전달되는 리터럴 값을 검사하도록 `fieldSchemas`에 `visits` 검증기를 재사용합니다. 어댑터는 `increment(1)`을 Firestore 변환 연산으로 바꿉니다. 연산 결과는 Firestore가 계산합니다.
+
 ```ts
 import { z } from 'zod';
 import { createDatabase, defineSchema, increment } from '@blueheartsworkshop/typed-firestore-odm';
 import { createAdminAdapter } from '@blueheartsworkshop/typed-firestore-odm/admin';
 import { getFirestore } from 'firebase-admin/firestore';
+
+const visitCount = z.number().int().nonnegative();
 
 const models = defineSchema({
   users: {
@@ -149,9 +148,10 @@ const models = defineSchema({
       email: z.string().email(),
       profile: z.object({
         displayName: z.string().min(1),
-        visits: z.number().int().nonnegative(),
+        visits: visitCount,
       }),
     }),
+    fieldSchemas: { 'profile.visits': visitCount },
     subcollections: {
       posts: {
         schema: z.object({
@@ -171,23 +171,22 @@ const ada = await users.create(
 );
 await ada.sub.posts.create({ title: 'Hello', likes: 0 });
 
-// 검증된 입력, 타입이 있는 sentinel 필드, 엄격한 점 경로.
 await ada.update({ 'profile.visits': increment(1) });
 
-// 선언형 쿼리(기존 체이닝 `.where().orderBy().select().get()`도 함께 지원).
 const activeUsers = await users.find({
   where: { 'profile.visits': { gte: 1 } },
   orderBy: { 'profile.visits': 'desc' },
   select: ['email', 'profile.displayName'],
-}); // readonly { id: string; email: string; profile: { displayName: string } }[]
+});
 
-// 중첩 하위 컬렉션도 `db.groups`에 자동으로 등록됩니다.
 const popularPosts = await db.groups.posts.find({
   where: { likes: { gte: 10 } },
 });
 ```
 
 ### typed-firestore-odm (YAML 코드 생성)
+
+`visits`의 `validateOnUpdate: true`는 `profile.visits`에 대한 Touched-Path 검증기를 생성합니다. 로컬에서 산출물 4종을 생성하고 CI에서는 같은 명령에 `--check`를 추가합니다.
 
 ```yaml
 # models.yaml
@@ -196,27 +195,34 @@ types:
   Profile:
     type: object
     fields:
-      displayName: { type: string, trim: true, min: 1 }
-      visits: int = 0
+      displayName: { type: string, min: 1 }
+      visits: { type: int, min: 0, validateOnUpdate: true }
 models:
   users:
     fields:
-      email: { type: string, format: email, trim: true, lowercase: true, immutable: true }
+      email: { type: string, format: email }
       profile: Profile
     indexes:
       - ['profile.visits desc', 'email asc']
     subcollections:
       posts:
         fields:
-          title: { type: string, trim: true, min: 1 }
-          likes: int = 0
+          title: { type: string, min: 1 }
+          likes: { type: int, min: 0 }
 ```
 
 ```sh
-pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json --watch
-# CI: 생성 파일이 없거나 최신이 아니면 실패합니다(아무것도 쓰지 않음)
-pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts --indexes firestore.indexes.json --check
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts \
+  --rules firestore.rules --indexes firestore.indexes.json --fixtures src/db/models.fixtures.ts
+pnpm exec typed-firestore-odm generate models.yaml -o src/db/models.gen.ts \
+  --rules firestore.rules --indexes firestore.indexes.json --fixtures src/db/models.fixtures.ts --check
 ```
+
+::: warning 생성된 Firestore 산출물
+CLI는 Rules와 인덱스 출력 파일 전체를 교체합니다. 이 YAML 예제에는 접근 표현식이 없으므로 생성된 Rules는 클라이언트 접근을 거부합니다. 생성된 Rules를 배포하기 전에 YAML에 의도한 접근 정책을 설정합니다. [YAML-First 가이드](./yaml-codegen.ko.md)
+:::
+
+생성된 `createTypedDatabase`에 동일한 어댑터와 쿼리 API를 사용합니다.
 
 ```ts
 import { increment } from '@blueheartsworkshop/typed-firestore-odm';
@@ -241,57 +247,37 @@ const activeUsers = await users.find({
 });
 ```
 
-생성된 모델은 일반 `defineModel` 코드이므로 YAML로 표현할 수 없는 로직에 `.extend({ writeFilters })`를 계속 사용할 수 있습니다. 문법과 생성되는 export는 [YAML 코드 생성](./yaml-codegen.ko.md)을 참고하세요.
+### 예제별 차이
 
-### 비교에서 드러나는 점
+- **SDK:** 모델 스키마, 컨버터 연결, 쿼리 경로를 명시적으로 관리합니다. SDK를 직접 사용하는 부분 업데이트에 런타임 검증이 필요하면 쓰기 헬퍼를 추가합니다.
+- **TypeScript ODM:** 모델이 페이로드, 경로, 프로젝션의 타입을 제공합니다. 설정된 필드 스키마가 쓰기 대상 경로를 검증합니다.
+- **YAML 코드 생성:** YAML에서 모델 정의, 검증 설정, 배포 산출물을 생성합니다. 생성된 모델에도 `.extend()`로 TypeScript 훅과 필터를 추가할 수 있습니다. [YAML-First 가이드](./yaml-codegen.ko.md)
 
-- Raw SDK에서는 스키마, 컨버터 연결, 필드 경로 문자열이라는 세 가지 관심사를 직접 동기화해야 합니다. ODM은 하나의 모델 정의에서 입력/읽기 타입과 경로를 파생합니다.
-- 두 접근 모두에서 `update`는 스키마 검증되지 않습니다(Standard Schema v1에는 부분 검증이 없습니다). 그래도 타입이 지정된 점 경로와 `increment()`는 업데이트 식을 더 안전하게 작성하게 해줍니다.
-- ODM은 모델 계층과 런타임 의존성을 추가합니다. 프로젝트가 Raw 읽기/쓰기와 리스너만 필요하다면 그 계층이 비용만큼 가치를 내지 못할 수 있습니다.
+## 5. 점진적 마이그레이션과 공존 {#coexistence}
 
-## 마이그레이션 및 공존 참고
-
-`typed-firestore-odm`은 이미 생성한 `Firestore` 인스턴스를 감쌉니다. Firebase를 초기화하거나 자격 증명을 소유하거나 앱 설정을 대체하지 않습니다.
-
-```ts
-const adapter = createAdminAdapter(getFirestore()); // 기존 Admin 인스턴스
-
-const firestore = getFirestore(app); // 기존 Web 인스턴스
-const webAdapter = createWebAdapter(firestore);
-```
-
-어댑터가 기존 인스턴스를 받으므로 도입은 점진적으로 할 수 있습니다.
-
-1. **초기화는 그대로 유지합니다.** `initializeApp`, 에뮬레이터 설정, 인증, Security Rules를 이전처럼 계속 사용하세요. `createAdminAdapter(firestore)`와 `createWebAdapter(firestore)`는 전달한 인스턴스만 감쌉니다. [어댑터](./adapters.ko.md)를 참고하세요.
-2. **컬렉션 단위로 도입합니다.** 한 컬렉션의 모델을 정의해 타입 지정 쓰기와 쿼리에 ODM을 사용하고, 다른 컬렉션은 Raw SDK 호출로 유지하세요. 둘은 같은 Firestore 문서를 읽고 쓰므로 별도 저장소나 데이터 마이그레이션이 필요 없습니다.
-3. **Raw `onSnapshot` 리스너를 함께 사용합니다.** 실시간 UI나 오프라인 캐시 흐름을 위해 같은 `Firestore` 인스턴스에서 Web/Admin `onSnapshot` 호출을 유지하세요.
+1. **초기화된 인스턴스를 재사용합니다.** 기존 Admin 또는 Web Firestore 인스턴스를 `createAdminAdapter()` 또는 `createWebAdapter()`에 전달합니다. Firebase 초기화, 인증, 에뮬레이터 설정은 기존 위치에서 관리합니다. [어댑터](./adapters.ko.md)
+2. **컬렉션 하나로 시범 도입합니다.** 배포된 컬렉션 이름, 문서 형태, 서브컬렉션 경로와 모델을 맞춥니다. 쓰기 검증이나 타입 안전 쿼리처럼 한 가지 작업에 ODM을 사용합니다. 필요하면 버전 기반 읽기 마이그레이션으로 기존 문서를 메모리에서 정규화합니다. [컨버터](./converters.ko.md)
+3. **실시간 구독은 네이티브 SDK로 유지합니다.** 아래 Web 예제는 같은 Firestore 인스턴스에서 네이티브 리스너와 `users.create()` 같은 타입 안전 작업을 위한 ODM 컬렉션을 함께 제공합니다. 구독이 필요 없어지면 `unsubscribe()`를 호출합니다.
 
 ```ts
-import { initializeApp } from 'firebase/app';
-import { collection, getFirestore, onSnapshot } from 'firebase/firestore';
+import { collection, onSnapshot, type Firestore } from 'firebase/firestore';
 import { createWebAdapter } from '@blueheartsworkshop/typed-firestore-odm/web';
 import { createTypedDatabase } from './db/models.gen';
 
-const app = initializeApp(firebaseConfig);
-const firestore = getFirestore(app);
-const db = createTypedDatabase(createWebAdapter(firestore));
+export function watchUsers(firestore: Firestore) {
+  const db = createTypedDatabase(createWebAdapter(firestore));
 
-// ODM을 통한 타입 안전하고 검증된 쓰기.
-await db.collections.users.create(
-  { email: 'ada@example.com', profile: { displayName: 'Ada', visits: 0 } },
-  'ada',
-);
+  const unsubscribe = onSnapshot(collection(firestore, 'users'), snapshot => {
+    for (const change of snapshot.docChanges()) {
+      console.log(change.type, change.doc.id, change.doc.data());
+    }
+  });
 
-// 같은 문서에 대한 Raw Web SDK 실시간 리스너.
-const unsubscribe = onSnapshot(collection(firestore, 'users'), snapshot => {
-  for (const change of snapshot.docChanges()) {
-    console.log(change.type, change.doc.id, change.doc.data());
-  }
-});
+  return { users: db.collections.users, unsubscribe };
+}
 ```
 
-4. **새 코드부터 적용합니다.** 새 기능이나 가치가 큰 한 흐름(검증된 생성, 엄격한 쿼리, 소프트 삭제)에서 ODM을 먼저 사용하고 필요에 따라 기존 호출부를 마이그레이션하세요. 리스너, 오프라인 영속성 제어, SDK별 API처럼 ODM이 감싸지 않는 기능에는 Raw SDK 유틸리티를 유지하세요.
-5. **Raw 읽기와 Raw 쓰기는 ODM 동작을 우회합니다.** ODM 컨버터는 직접 SDK 호출에서 실행되지 않습니다. Raw `onSnapshot`이나 `getDocs`는 주입된 `id`, `readFilters`/검증 없이 저장된 데이터를 반환하고, Raw `update`나 `set`은 `writeFilters`, 필드 보호, 스키마 검증을 우회합니다. ODM의 `update()`와 merge 쓰기는 의도적으로 스키마 검증하지 않으며, `immutableFields`/`ignoreAttributesAtUpdate`는 클라이언트 측 편의 기능이라는 점도 기억하세요. 보안 경계는 Firestore Security Rules로 강제하세요([컨버터](./converters.ko.md) 참고).
-6. **어댑터별 동작을 존중합니다.** Web `create()`는 트랜잭션에서 실행되며 오프라인에서 실패할 수 있습니다. 메모리 어댑터는 에뮬레이터가 아닌 test double입니다. 실제 Firestore 동작에 기대기 전에 에뮬레이터 테스트를 실행하세요([어댑터](./adapters.ko.md) 참고).
+4. **여러 쓰기 경로를 고려합니다.** SDK 직접 호출은 ODM의 검증, 마이그레이션, 필터, 필드 보호를 거치지 않습니다. 공통 데이터 규칙은 Web 클라이언트에 대해서는 Security Rules로, Admin 호출에 대해서는 신뢰할 수 있는 서버 쓰기 경로에서 적용합니다. SDK 스냅샷은 저장된 데이터를 반환하며 문서 ID는 `snapshot.id`에 별도로 제공합니다.
+5. **대상 SDK에서 검증합니다.** 모델과 쿼리를 빠르게 테스트할 때는 Memory를 사용하고, SDK 동작과 Rules는 에뮬레이터에서 검증합니다. Web `create()`에는 서버 연결과 트랜잭션에서 대상 문서를 읽을 권한이 필요합니다. [어댑터](./adapters.ko.md)
 
-이 경계 뒤의 내부 계층과 데이터 흐름은 [아키텍처](./architecture.ko.md)를, 모델과 쿼리를 직접 살펴보려면 [플레이그라운드](./playground.ko.md)를 참고하세요.
+내부 데이터 흐름과 대화형 쿼리 예제는 [아키텍처](./architecture.ko.md)와 [플레이그라운드](./playground.ko.md)를 참고하세요.

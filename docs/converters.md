@@ -2,77 +2,90 @@
 
 # Converters
 
-![ConverterPipeline read and write modes](./images/converter-pipeline-en.svg)
+<GuideDiagram variant="converter-pipeline" locale="en" />
 
-Every read and write through a model passes through its `ConverterPipeline`. Related: [Architecture](./architecture.md) · [API reference](./api.md)
+Every read and write operation passing through a model flows strictly through its `ConverterPipeline`. The pipeline normalizes data between Firestore snapshots and application models, enforcing schema validation, field protection, timestamps, filters, and transforms.
 
-## Modes
+Related: [Architecture](./architecture.md) · [API reference](./api.md)
 
-`ConverterMode` has six values: `raw`, `get`, `create`, `set`, `update`, `archive`. Restore is a separate method, `toFirestoreRestore`, not a seventh mode (it receives `mode: 'create'` in its context).
+## 6 Modes
 
-| Mode | Method | Schema | Removes | Adds |
+`ConverterMode` has six values: `raw`, `get`, `create`, `set`, `update`, and `archive`. Document restoration (`restore`) is a separate method (`toFirestoreRestore`) rather than a seventh mode (it receives `mode: 'create'` in its execution context and accepts `RestoreOptions`).
+
+| Mode | Method | Schema | Strips | Adds |
 | --- | --- | --- | --- | --- |
 | `raw` | `fromFirestoreRaw` | — | — | — |
-| `get` | `fromFirestoreGet` | `get ?? base` | whatever the schema strips | `id` (`injectId !== false`) |
+| `get` | `fromFirestoreGet` | `get ?? base` | Whatever the schema strips | `id` (`injectId !== false`) |
 | `create` | `toFirestoreCreate` | `create ?? set ?? base` | `id` (`injectId !== false`) | `createdAt`, `updatedAt`, `parentalId` |
-| `set` | `toFirestoreSet` | `set ?? base` (non-merge only) | protected fields | `updatedAt` |
-| `update` | `toFirestoreUpdate` | not validated | protected fields | `updatedAt` |
-| `archive` | `toFirestoreArchive` | not validated | `id` (`injectId !== false`) | `archivedAt`, `updatedAt` |
-| restore | `toFirestoreRestore` | not validated | `id` (`injectId !== false`), `archivedAt` | `updatedAt` |
+| `set` | `toFirestoreSet` | `set ?? base` (non-merge only) | Protected fields | `updatedAt` |
+| `update` | `toFirestoreUpdate` | Touched-path validation (`fieldSchemas`) | Protected fields | `updatedAt` |
+| `archive` | `toFirestoreArchive` | Not validated | `id` (`injectId !== false`) | `archivedAt`, `updatedAt` |
+| Restore | `toFirestoreRestore` | Optional (`options.validate ? (set ?? base) : none`) | `id` (`injectId !== false`), `archivedAt` | `updatedAt`, preserved `createdAt` / `parentalId` |
 
-"Protected fields" are `id`, `immutableFields` and `ignoreAttributesAtUpdate`.
+"Protected fields" include `id` (when ID injection is enabled), `immutableFields`, and `ignoreAttributesAtUpdate`.
+
+---
 
 ### `raw`
+Returns stored database data completely unchanged without applying ID injection, read filters, transforms, or migrations. Used by `getRaw()`.
 
-Returns stored data unchanged. Used by `getRaw()`.
+---
 
 ### `get`
+Reads a document from Firestore and transforms it into the application model shape:
+1. **Migrations** — Calls `applyMigrations` when versioning or migrations are configured and runs pending migrations in memory.
+2. **ID Injection** — Injects the document `id` unless `injectId: false`.
+3. **Read Filters** — Executes `readFilters` in order.
+4. **Field Transforms** — Applies `transforms[field].read` for each configured field with a value.
+5. **Lifecycle Hook** — Runs `hooks.afterRead`.
+6. **Validation** — Calls `validateSchema` with `schemas.get ?? schemas.base` when a schema is available and validation is enabled. Per-call `{ validate: false }` disables validation. If the caller omits `validate`, the pipeline uses `validateOnGet`.
 
-1. Copies the data and sets `id` to the document ID, overriding a stored `id` (skipped with `injectId: false`).
-2. Runs `readFilters` in order.
-3. Validates with `get ?? base` (skipped with `validateOnGet: false` or per-call `{ validate: false }`).
+::: info Schema Output & SDK Timestamps
+Because validation uses the schema output:
+- Object schemas that strip unknown keys (such as Zod's `z.object`) remove undeclared timestamps and `parentalId`. When ID injection is enabled, the pipeline restores `id` if the schema output omits it.
+- Stored dates return as SDK `Timestamp` objects, which `z.date()` rejects. Declare them with `timestampSchema()` or `dateOrTimestampSchema()` in the `get` schema, or convert them in a read filter.
+- The schema must return a plain object; otherwise, a `TypeError` is thrown.
+:::
 
-The result is the schema **output**, so two things follow:
-
-- Schema libraries that strip unknown keys (Zod's `z.object` does) remove `id`, timestamps and `parentalId` unless the `get` schema declares them.
-- Stored dates come back as SDK `Timestamp` objects, which `z.date()` rejects. Declare them with `timestampSchema()` or `dateOrTimestampSchema()` in the `get` schema, or convert them in a read filter.
-
-The schema must return a plain object, otherwise a `TypeError` is thrown.
+---
 
 ### `create`
+Prepares a new document for insertion into Firestore:
+1. **ID Stripping**: Removes `id` from the input when ID injection is enabled (`injectId !== false`). With `injectId: false`, the caller-supplied `id` passes through write filters and schema validation.
+2. **Write Filters, Transforms & Hook** — Runs `writeFilters` in order, followed by `transforms[field].write` and `hooks.beforeCreate`.
+3. **Validation**: Validates with `create ?? set ?? base` and adopts the schema output (applying transforms and defaults).
+4. **Timestamps & Parental ID**: Overwrites `createdAt` and `updatedAt` with `serverTimestamp()`, and injects `parentalId` for nested documents (unless present in the filtered input or validated output).
 
-1. Removes `id` from the input when ID injection is enabled. With `injectId: false`, the caller-supplied `id` goes through the regular filters and schema.
-2. Runs `writeFilters` in order (after `id` strip, before validation).
-3. Validates with `create ?? set ?? base` and uses the schema output (transforms and defaults apply).
-4. Sets `createdAt` and `updatedAt` to `serverTimestamp()`, overwriting supplied values.
-5. Adds `parentalId` for nested documents, unless you supplied it in either the filtered input or the validated output.
+---
 
 ### `set`
+Writes or replaces a document:
+- **Write Filters & Field Protection** — Runs `writeFilters`, strips protected fields, applies `transforms[field].write`, and runs `hooks.beforeSet`. It strips protected fields again after the hook.
+- **Non-Merge `set`** — Validates with `set ?? base`, strips protected fields from the schema output, and applies the timestamp, soft-delete, and version settings.
+- **Merge Write (`merge: true` or `mergeFields`)** — Filters protected paths out of `mergeFields` and validates touched paths when `fieldSchemas` is configured. The payload type is `ModelMergeSetInput<M>`, a nested partial input accepting sentinels.
 
-Runs `writeFilters` in order **before** `stripUpdateFields` so a filter cannot bypass protected field removal. A non-merge `set` then removes protected fields, validates with `set ?? base`, removes them again, and adds `updatedAt`.
+::: warning Overwriting CreatedAt
+A non-merge `set` replaces the entire document. Because `createdAt` is a protected field by default, overwriting an existing document this way **removes its `createdAt`** (and `parentalId`, unless supplied). Use `update()` or a merge `set` to preserve them.
+:::
 
-With `merge: true` or `mergeFields`, validation is skipped. The payload type is `ModelMergeSetInput<M>`, a nested partial input that accepts sentinels. Use nested objects for the payload and dot paths in the `mergeFields` mask.
-
-> [!WARNING]
-> A non-merge `set` replaces the document, and `createdAt` is protected by default. Overwriting an existing document this way **removes its `createdAt`** (and `parentalId`, unless supplied). Use `update` or a merge `set` to keep them.
-
-Because protected fields are removed before validation, a `set` schema that *requires* `id` or `createdAt` will reject a non-merge `set`.
-
-With `mergeFields`, only the masked paths are written. When automatic timestamps are enabled, the ODM adds the configured update timestamp field (`updatedAt` by default) to the mask.
+---
 
 ### `update`
+Performs a partial document update:
+1. **Input Checks** — Rejects immutable paths when `onImmutableUpdate: 'error'` and runs `assertNoPathConflicts` on the input after excluding protected fields.
+2. **Write Filters, Protection, Transforms & Hook** — Runs `writeFilters`, rechecks immutable paths in `'error'` mode, and strips `immutableFields` and `ignoreAttributesAtUpdate` paths. Then it applies `transforms[field].write` and runs `hooks.beforeUpdate`.
+3. **Final Protection** — Reapplies the immutable-field guard in `'error'` mode when write processors have run, strips protected fields again, and rechecks path conflicts when write processors have run.
+4. **Touched-Path Validation & Timestamp** — Validates touched paths when `fieldSchemas` is configured and appends `updatedAt` when automatic timestamps are enabled.
 
-Runs `writeFilters` in order **before** `stripUpdateFields` (so a filter cannot bypass protected field removal), removes protected fields, and adds `updatedAt`. **No validation**: an update can store data that a later `get()` rejects.
+---
 
-### `archive`
+### `archive` & `restore`
+- **`archive`**: Copies stored data, strips the injected `id`, and sets `archivedAt` and `updatedAt` via `serverTimestamp()`. Preserves `createdAt` and `parentalId`.
+- **`restore`**: Strips `archivedAt` and injected `id`, adds `updatedAt`, preserves `createdAt`, and optionally migrates (`options.migrate`) or validates (`options.validate`).
 
-Copies the stored data, removes the injected `id` when injection is enabled, and sets `archivedAt` and `updatedAt`. All other fields are kept, including `createdAt` and `parentalId`.
+---
 
-### `restore`
-
-Removes `archivedAt` and the injected `id` when injection is enabled, then sets `updatedAt`. `createdAt` is preserved. Nothing is re-validated and `parentalId` is not recomputed, so restoring into a different parent keeps the old value.
-
-## Read filters
+## Read Filters
 
 ```ts
 type ReadFilter = (data: Record<string, unknown>, context: ReadContext) => Record<string, unknown>;
@@ -84,7 +97,7 @@ interface ReadContext {
 }
 ```
 
-Filters are chained: each one receives the previous one's result. They run **before** validation, so the `get` schema must describe the filtered shape.
+Read filters are chained: each filter receives the previous filter's result. They run **before** validation, so the `get` schema must describe the filtered shape.
 
 ```ts
 import { z } from 'zod';
@@ -103,7 +116,9 @@ const Post = defineModel({
 });
 ```
 
-## Write filters
+---
+
+## Write Filters & Lifecycle Hooks
 
 ```ts
 type WriteFilter = (data: Record<string, unknown>, context: WriteContext) => Record<string, unknown>;
@@ -116,11 +131,9 @@ interface WriteContext {
 }
 ```
 
-Write filters are chained in order on `create`, `set`, and `update`. They do **not** run on `archive` or `restore`.
+Write filters run in order on `create`, `set`, and `update`. They do **not** run on `archive` or `restore`. Lifecycle hooks (`beforeCreate`, `beforeSet`, `beforeUpdate`, `afterRead`) execute at precise pipeline milestones.
 
-- On `create`: runs **after** `id` is stripped and **before** `validateWrite` (using `schemas.create ?? schemas.set ?? schemas.base`).
-- On `set` (merge and non-merge): runs **before** `stripUpdateFields`, so protected fields cannot be bypassed by a filter.
-- On `update`: runs **before** `stripUpdateFields`, so protected fields cannot be bypassed by a filter.
+`transforms` is a per-field map (`Record<fieldName, { read?, write? }>`). Each entry can define a `transforms[field].read` callback, a `transforms[field].write` callback, or both.
 
 ```ts
 const User = defineModel({
@@ -136,89 +149,50 @@ const User = defineModel({
 });
 ```
 
-## Field protection
+---
 
-`immutableFields` (default `['id', 'createdAt']`) and `ignoreAttributesAtUpdate` (default `[]`) behave the same way: matching keys are silently removed from `set` and `update` data. They do not affect `create`.
+## Field Protection & `immutableFields`
 
-- **Passing `immutableFields` replaces the default.** Repeat `'createdAt'` if it should stay protected. `id` is always removed.
-- A field is removed if its dotted path **equals** a protected name or **starts with** `<name>.`. The path is the same whether you write a dot-notation key (`'profile.email'`) or nest plain objects (`{ profile: { email } }`).
-- Only plain objects are inspected. Arrays, `Date`, `Uint8Array`, timestamps and `FieldValue` sentinels are left as values.
-- A parent object that stripping leaves empty is omitted, so it is not written as `{}`. An empty object you pass yourself is kept.
-- **Hot-path note:** when no protected field uses dot notation, `stripUpdateFields` scans only top-level keys and returns the input object unchanged (zero-copy) if no excluded key is present.
+`immutableFields` (default `['id', 'createdAt']`) and `ignoreAttributesAtUpdate` (default `[]`) silently remove matching keys from `set` and `update` payloads. They do not affect `create`.
 
-With `immutableFields: ['createdAt', 'profile.email']`:
+- **Replacing Defaults**: Providing `immutableFields` replaces the default list. Include `'createdAt'` explicitly if it should remain protected. `id` is always protected when injection is enabled.
+- **Dot-Notation & Nested Objects**: A field is removed if its dotted path **equals** a protected name or **starts with** `<name>.`. The behavior is identical whether writing dot-notation keys (`'profile.email'`) or nested plain objects (`{ profile: { email } }`).
+- **Zero-Copy Hot Path**: When no protected field uses dot notation, `stripUpdateFields` scans top-level keys and returns the input object unchanged (zero-copy) if no excluded key is present.
 
-| Input to `update` | Removed? |
-| --- | --- |
-| `{ 'profile.email': 'x' }` | yes |
-| `{ 'profile.email.domain': 'x' }` | yes |
-| `{ 'profile.name': 'x' }` | no |
-| `{ profile: { email: 'x', name: 'Ada' } }` | `email` only |
-| `{ profile: { email: 'x' } }` | yes — the emptied `profile` is omitted too |
+::: warning Nested Map Replacement
+Stripping modifies the payload, not how Firestore writes maps. An `update()` with a nested object **replaces that entire map**, so `update({ profile: { name: 'Ada' } })` deletes the stored `profile.email`. Use dot-notation keys (`'profile.name'`) or a merge `set` to preserve sibling fields.
+:::
 
-Protecting `'profile'` removes both `profile` and every `profile.*` key. These are client-side conveniences, not a security boundary; enforce immutability in Firestore Security Rules.
+---
 
-> [!WARNING]
-> Stripping changes the payload, not how Firestore writes it. `update()` with a nested object **replaces that whole map**, so `update({ profile: { name: 'Ada' } })` also deletes the stored `profile.email`. Use dot-notation keys (`'profile.name'`) or a merge `set` to keep it. A non-merge `set` replaces the whole document.
+## Partial Updates & Touched-Path Validation (`fieldSchemas`)
 
-## Timestamps
+<GuideDiagram variant="touched-validation" locale="en" />
 
-```ts
-defineModel({
-  name: 'articles',
-  schemas,
-  timestamps: {
-    enabled: true,                 // default
-    createdAtField: 'created',     // default 'createdAt'
-    updatedAtField: 'modified',    // default 'updatedAt'
-    archivedAtField: 'removed',    // default 'archivedAt'
-  },
-  immutableFields: ['id', 'created'],
-});
-```
+When performing partial updates (`update()`) or merge sets, standard full-document validation would fail because required fields are omitted. The ODM provides a robust 3-layer protection and validation mechanism:
 
-- A renamed `createdAtField` is **not** protected automatically. Add it to `immutableFields`, as above.
-- `enabled: false` stops all three timestamps from being added. Restore still removes `archivedAtField`.
-- `ModelArchivedData` always types the archive field as `archivedAt`, even if you rename it.
+1. **Layer 1: Path Conflict Detection (`assertNoPathConflicts`)**: Rejects overlapping ancestor-descendant keys (e.g., `{ a: { b: 1 }, 'a.b': 2 }`) to prevent Firestore write anomalies.
+2. **Layer 2: Protected Field Guard**: Strips or rejects (`onImmutableUpdate: 'strip' | 'error'`) immutable and ignored update attributes.
+3. **Layer 3: Touched-Path Validation (`fieldSchemas`)**: Validates only the exact dot-paths touched by the update against registered field schemas (supporting single-segment wildcards like `'scores.*'`). Unmatched paths follow `unknownUpdatePath` (`'allow'`, `'strip'`, or `'error'`).
 
-## `parentalIdField`
+---
 
-Defaults to `'parentalId'`. Set a string to rename it, or `false` to disable it. It is written only by `create`, only when the document has a parent, and only if neither your input nor the schema output already contains it. It is added after validation, so the `set` schema need not declare it.
+## Timestamps & `parentalIdField`
 
-## FieldValue sentinels and validation
+- **Timestamps**: Configured via `timestamps: { enabled: true, createdAtField: 'createdAt', updatedAtField: 'updatedAt', archivedAtField: 'archivedAt' }`. Setting `enabled: false` stops automatic timestamps (though `restore` still cleans up `archivedAtField`).
+- **`parentalIdField`**: Defaults to `'parentalId'`. Automatically records the parent document ID for subcollection documents on `create()`.
 
-Sentinel factories freeze their results and brand them with `Symbol.for("typed-firestore-odm.fieldValue")`. Plain JSON cannot carry this symbol key, so a JSON object with a matching `__odmFieldValue` string is treated as ordinary data.
+---
 
-A schema expecting `number` would reject `increment(1)`. For `create` and non-merge `set`, the pipeline first checks for sentinels with `containsSentinel`; plain objects bypass deep cloning and validate directly. When a sentinel is present, the pipeline:
+## FieldValue Sentinels and Validation
 
-1. Copies the input, replacing each sentinel with a plain copy of it, and records its path.
-2. Validates the copy. **On success**, it puts the original sentinels back into the schema output.
-3. **On failure**, throws `SchemaValidationError` for any issue outside the sentinel paths.
-4. If every issue is at or below a sentinel path, validates again with a placeholder for each rejected sentinel:
+Sentinel factories (`serverTimestamp()`, `increment()`, `arrayUnion()`, `arrayRemove()`, `deleteField()`) produce frozen objects branded with `Symbol.for("typed-firestore-odm.fieldValue")`.
 
-   | Sentinel | Placeholder |
-   | --- | --- |
-   | `increment(n)` | `n`, then `0` |
-   | `arrayUnion(...items)`, `arrayRemove(...items)` | `[...items]` |
-   | `serverTimestamp()` | a timestamp-like object, then a `Date` |
-   | `deleteField()` | the key is left out |
+When sentinels are present in `create` or non-merge `set` payloads:
+1. The pipeline copies the input, replacing sentinels with plain placeholder copies to satisfy type checks.
+2. If validation succeeds, original sentinels are restored in the schema output.
+3. If validation fails exclusively at sentinel paths, re-validation runs with valid placeholder values (`0`, `[items]`, `Date`, etc.) to allow transforms and defaults while insulating sentinel evaluation.
 
-   On success, the pipeline restores sentinels only at paths present in the schema output. Transforms, defaults, and coercion still apply to other fields, and unknown keys stripped by the schema stay removed.
-5. If no placeholder satisfies the schema, the pipeline throws `SchemaValidationError`.
-
-> [!IMPORTANT]
-> Placeholders are not the values Firestore will store, so schema constraints are not enforced on sentinel results.
-
-For strict checks such as `z.instanceof(Timestamp)` or array and numeric `.min()` constraints, use `timestampSchema()` for timestamp-like placeholders or explicitly accept sentinels with `withFieldValueSchema()`. You can put these definitions in `schemas.create` or `schemas.set` to keep a stricter read schema.
-
-```ts
-import { z } from 'zod';
-import { withFieldValueSchema } from '@blueheartsworkshop/typed-firestore-odm/zod';
-
-const schema = z.object({
-  name: z.string().trim(),
-  seenAt: withFieldValueSchema(z.date()),
-});
-```
-
-`update` and merge writes skip validation, so sentinels pass straight to the adapter. Timestamps added by the pipeline are appended after validation and need no schema entry for writing.
+::: tip Using Sentinels with Strict Schemas
+For strict checks like `z.instanceof(Timestamp)` or `.min()` constraints, use `timestampSchema()` or accept sentinels explicitly via `withFieldValueSchema()`.
+:::
