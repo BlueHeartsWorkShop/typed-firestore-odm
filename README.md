@@ -11,6 +11,17 @@
 
 **YAML-First, Prisma-style Firestore ODM for TypeScript.** Declare your models once in `models.yaml` and run them immediately with zero codegen via `@blueheartsworkshop/typed-firestore-odm/yaml` (no Zod or Valibot required), or optionally generate static TypeScript, Zod/Valibot schemas, `firestore.indexes.json`, `firestore.rules`, and test fixtures. Prefer code? The TypeScript-first API validates with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more). Every model runs on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
+## v1.1.0 Release Highlights (2026-12-31)
+
+- **Framework Reactive Bindings (`./react`, `./vue`, `./svelte`)**:
+  - `@blueheartsworkshop/typed-firestore-odm/react`: `useReactiveStore`, `useDocument`, `useQuery` built on `useSyncExternalStore` (StrictMode safe).
+  - `@blueheartsworkshop/typed-firestore-odm/vue`: `useReactiveStore`, `useDocument`, `useQuery` composables powered by `shallowRef` + `watchEffect(onCleanup)` + `toValue`.
+  - `@blueheartsworkshop/typed-firestore-odm/svelte`: Zero-runtime-import `toSvelteStore`, `documentStore`, `queryStore` readable store adapters.
+  - All three are optional `peerDependencies`; core `dependencies` remains strictly `@standard-schema/spec`.
+- **CLI `doctor` command (`typed-firestore-odm doctor [input] [--json] [--strict]`)**: Diagnoses 7 common config issues across models and subcollections (`missing-security-rules`, `missing-composite-index`, `missing-vector-index`, `unknown-ref-target`, `transitions-without-optimistic-lock`, `invalid-transition-field`, `derive-unknown-source`).
+- **10-Tab Live Playground**: Adds `firestore.rules.test.ts`, `schema.json` (JSON Schema Draft 2020-12), and `openapi.json` (OpenAPI 3.1) preview tabs, a **Declarative Suite (v1.0)** preset, and an **Auto-indexes** toggle.
+- **Core Runtime Mutation Hardening**: Added targeted tests for `collection.ts`, `document.ts`, `query.ts`, and `pipeline.ts` (`collection.ts` `86.31%`, `document.ts` `80.97%` mutation score).
+
 ## v1.0.0 GA Release Highlights (2026-12-31)
 
 - **General Availability (`v1.0.0`)**: Stable SemVer-guaranteed API across all 9 entrypoints (`core`, `admin`, `web`, `memory`, `zod`, `yaml`, `yaml/runtime`, `vite`, `codegen`).
@@ -114,7 +125,10 @@ See [Realtime subscriptions](https://github.com/BlueHeartsWorkShop/typed-firesto
 | `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `loadModels`, `loadOdmConfig`, `Register`, `RegisteredModels` (Node zero-codegen runtime YAML ODM) | No peer dependency (`yaml` is bundled; Zod/Valibot **not** required) |
 | `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` | `defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`, `Register`, `RegisteredModels` (Browser/Edge pure runtime) | No peer dependency (zero `node:fs`, zero `yaml` parser) |
 | `@blueheartsworkshop/typed-firestore-odm/vite` | `typedFirestoreYaml` (Vite / Rollup plugin: virtual YAML module, HMR, auto `.d.ts`) | No peer dependency (`yaml` bundled, build-time only) |
-| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `seed [input] --dry-run`, `diff <before> <after>`, `odm.config.yaml` auto-discovery; `generate` supports `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check` | No peer dependency |
+| `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore`, `useDocument`, `useQuery`, `optionsKey` | `react` >= 18 (optional) |
+| `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore`, `useDocument`, `useQuery` | `vue` >= 3.3 (optional) |
+| `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore`, `documentStore`, `queryStore` | `svelte` >= 4 (optional, zero runtime imports) |
+| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `doctor [input] [--json] [--strict]`, `seed [input] --dry-run`, `diff <before> <after>`, `introspect <file>`, `odm.config.yaml` auto-discovery; `generate` supports `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--auto-indexes`, `--rules`, `--rules-test`, `--json-schema`, `--openapi`, `--fixtures`, `--watch`, `--check` | No peer dependency |
 
 The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, or `zod`. All three are optional peer dependencies, so you install only what you use. The only runtime dependency is `@standard-schema/spec`.
 

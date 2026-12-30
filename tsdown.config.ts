@@ -11,6 +11,9 @@ export default [
       // Keep YAML model constraints on the same declarations as models imported from the core.
       'yaml/index': 'src/yaml/index.ts',
       'yaml/runtime': 'src/yaml/runtime.ts',
+      'react/index': 'src/react/index.ts',
+      'vue/index': 'src/vue/index.ts',
+      'svelte/index': 'src/svelte/index.ts',
     },
     format: ['esm', 'cjs'],
     dts: true,
@@ -24,6 +27,8 @@ export default [
         'firebase',
         'firebase/firestore',
         'zod',
+        'react',
+        'vue',
       ],
     },
   }),

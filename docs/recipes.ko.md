@@ -592,3 +592,42 @@ const withBuyer = await db.collections.orders.docByKey({ orgId: 'acme', slug: 'f
 });
 console.log(withBuyer?.label, withBuyer?.buyer?.name, withBuyer?._rev);
 ```
+
+## React · Vue · Svelte 바인딩 및 `doctor` CLI (v1.1.0) {#framework-bindings}
+
+```ts
+// React
+import { useDocument, useQuery } from '@blueheartsworkshop/typed-firestore-odm/react';
+
+function TaskView({ doc, query }) {
+  const task = useDocument(doc);
+  const list = useQuery(query);
+  if (task.loading || list.loading) return 'Loading...';
+  return `${task.data?.title} (${list.data.length})`;
+}
+```
+
+```ts
+// Vue 3
+import { shallowRef } from 'vue';
+import { useDocument, useQuery } from '@blueheartsworkshop/typed-firestore-odm/vue';
+
+const taskRef = shallowRef(doc);
+const { data, loading, error, stop } = useDocument(taskRef);
+const { data: items } = useQuery(() => query);
+```
+
+```ts
+// Svelte
+import { documentStore, queryStore } from '@blueheartsworkshop/typed-firestore-odm/svelte';
+
+export const task = documentStore(doc);
+export const tasks = queryStore(query);
+// Svelte 컴포넌트에서 `$task.data`, `$tasks.data`로 바로 구독할 수 있습니다.
+```
+
+```bash
+# 보안 규칙, 인덱스, 잘못된 ref, 상태 전이, derive 경로 진단
+npx typed-firestore-odm doctor models.yaml --strict
+npx typed-firestore-odm doctor models.yaml --json
+```

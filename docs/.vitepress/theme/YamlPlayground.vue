@@ -11,13 +11,15 @@ import { defineDatabaseFromConfig } from '../../../src/yaml/runtime';
 import { generateFromYaml, generateIndexesFromYaml } from '../../../src/codegen/generator';
 import { generateTypesFromYaml } from '../../../src/codegen/dts';
 import { generateRulesFromYaml } from '../../../src/codegen/rules';
+import { generateRulesTestsFromYaml } from '../../../src/codegen/rules-test';
+import { generateJsonSchemaFromYaml, generateOpenApiFromYaml } from '../../../src/codegen/json-schema';
 import { generateFixturesFromYaml } from '../../../src/codegen/fixtures';
 import { YamlModelError } from '../../../src/codegen/types';
 
 type Locale = 'en' | 'ko';
-type PresetId = 'blog' | 'ecommerce' | 'account' | 'minimal';
+type PresetId = 'blog' | 'ecommerce' | 'account' | 'minimal' | 'declarative';
 type SchemaLibrary = 'zod' | 'valibot';
-type CodeArtifactId = 'models' | 'dts' | 'rules' | 'indexes' | 'fixtures';
+type CodeArtifactId = 'models' | 'dts' | 'rules' | 'rulesTest' | 'indexes' | 'jsonSchema' | 'openapi' | 'fixtures';
 type ArtifactId = CodeArtifactId | 'sandbox' | 'diff';
 
 interface SandboxDocument {
@@ -66,7 +68,10 @@ const ARTIFACT_TABS: readonly ArtifactTab[] = [
   { id: 'models', filename: 'models.gen.ts', mime: 'text/typescript;charset=utf-8', badge: 'TS' },
   { id: 'dts', filename: 'odm.d.ts', mime: 'text/typescript;charset=utf-8', badge: 'd.ts' },
   { id: 'rules', filename: 'firestore.rules', mime: 'text/plain;charset=utf-8', badge: 'Rules' },
+  { id: 'rulesTest', filename: 'firestore.rules.test.ts', mime: 'text/typescript;charset=utf-8', badge: 'Rules Test' },
   { id: 'indexes', filename: 'firestore.indexes.json', mime: 'application/json;charset=utf-8', badge: 'JSON' },
+  { id: 'jsonSchema', filename: 'schema.json', mime: 'application/json;charset=utf-8', badge: 'Schema' },
+  { id: 'openapi', filename: 'openapi.json', mime: 'application/json;charset=utf-8', badge: 'OpenAPI' },
   { id: 'fixtures', filename: 'fixtures.gen.ts', mime: 'text/typescript;charset=utf-8', badge: 'Tests' },
   { id: 'sandbox', filename: 'live-sandbox', mime: 'application/json;charset=utf-8', badge: 'Live' },
   { id: 'diff', filename: 'schema.diff.md', mime: 'text/markdown;charset=utf-8', badge: 'Diff' },
@@ -217,6 +222,81 @@ orders:
     email: string(email)
 `,
   },
+  {
+    id: 'declarative',
+    label: { en: 'Declarative Suite (v1.0)', ko: '선언형 스위트 (v1.0)' },
+    yaml: `roles:
+  admin: "request.auth != null && request.auth.token.role == 'admin'"
+  editor: "request.auth != null && request.auth.token.role in ['admin', 'editor']"
+models:
+  authors:
+    timestamps: true
+    access:
+      read: public
+      create: authenticated
+      update: role(admin)
+      delete: role(admin)
+    fields:
+      name: string
+      email: string(email)
+    seeds:
+      - id: ada
+        data:
+          name: Ada Lovelace
+          email: ada@example.com
+  articles:
+    timestamps: true
+    optimisticLock: true
+    key: "{authorId}_{slug}"
+    derive:
+      slug:
+        from: title
+        op: slug
+    access:
+      read: public
+      create: [authenticated, owner(authorId)]
+      update: [owner(authorId), role(editor)]
+      delete: role(admin)
+    fields:
+      authorId: ref(authors)
+      title: string
+      slug: string?
+      category: string = general
+      status:
+        type: enum
+        values: [draft, review, published, archived]
+        default: draft
+        transitions:
+          draft: [review, archived]
+          review: [draft, published]
+          published: [archived]
+          archived: []
+      embedding:
+        type: vector
+        dimension: 384
+        distanceMeasure: COSINE
+        optional: true
+    scopes:
+      byCategory:
+        where: { category: $category, status: published }
+        orderBy: [{ field: createdAt, direction: desc }]
+      similar:
+        where: { category: $category }
+        nearest:
+          field: embedding
+          queryVector: $queryVector
+          limit: 10
+          distanceMeasure: COSINE
+    seeds:
+      - id: ada_hello-world
+        data:
+          authorId: ada
+          title: Hello World
+          slug: hello-world
+          category: guide
+          status: draft
+`,
+  },
 ];
 
 const TEXT = {
@@ -231,10 +311,11 @@ const TEXT = {
     copy: 'Copy',
     copied: 'Copied',
     download: 'Download',
-    statusValid: 'Valid · 5 artifacts',
+    autoIndexes: 'Auto-indexes',
+    statusValid: 'Valid · 8 artifacts',
     statusError: 'YAML error',
     errorTitle: 'Validation error',
-    brokenOutput: 'Fix the YAML error to preview all 5 generated artifacts.',
+    brokenOutput: 'Fix the YAML error to preview all 8 generated artifacts.',
     lines: (count: number) => `${count} ${count === 1 ? 'line' : 'lines'}`,
     chars: (count: number) => `${count} ${count === 1 ? 'char' : 'chars'}`,
     sandboxTab: 'Live in-memory sandbox',
@@ -271,10 +352,11 @@ const TEXT = {
     copy: '복사',
     copied: '복사됨',
     download: '다운로드',
-    statusValid: '유효함 · 아티팩트 5종',
+    autoIndexes: '자동 인덱스',
+    statusValid: '유효함 · 아티팩트 8종',
     statusError: 'YAML 오류',
     errorTitle: '검증 오류',
-    brokenOutput: 'YAML 오류를 수정하면 5종 아티팩트 미리보기가 표시됩니다.',
+    brokenOutput: 'YAML 오류를 수정하면 8종 아티팩트 미리보기가 표시됩니다.',
     lines: (count: number) => `${count}줄`,
     chars: (count: number) => `${count}자`,
     sandboxTab: '인메모리 라이브 샌드박스',
@@ -308,6 +390,7 @@ const selectedPresetId = ref<PresetId>(initialPreset.id);
 const yamlInput = ref(initialPreset.yaml);
 const schema = ref<SchemaLibrary>('zod');
 const packageName = ref(DEFAULT_PACKAGE);
+const autoIndexes = ref(true);
 const activeArtifact = ref<ArtifactId>('models');
 const copied = ref(false);
 const tabRefs = ref<(HTMLButtonElement | null)[]>([]);
@@ -339,10 +422,13 @@ const compiled = computed<CompilationResult>(() => {
       moduleSpecifiers: ['virtual:typed-firestore-odm/models'],
     });
     const rules = generateRulesFromYaml(yamlInput.value);
-    const indexes = generateIndexesFromYaml(yamlInput.value);
+    const rulesTest = generateRulesTestsFromYaml(yamlInput.value);
+    const indexes = generateIndexesFromYaml(yamlInput.value, { autoIndexes: autoIndexes.value });
+    const jsonSchema = generateJsonSchemaFromYaml(yamlInput.value);
+    const openapi = generateOpenApiFromYaml(yamlInput.value);
     const fixtures = generateFixturesFromYaml(yamlInput.value);
     return {
-      outputs: { models, dts, rules, indexes, fixtures },
+      outputs: { models, dts, rules, rulesTest, indexes, jsonSchema, openapi, fixtures },
       error: null,
     };
   } catch (err) {
@@ -353,7 +439,7 @@ const compiled = computed<CompilationResult>(() => {
           ? err.message
           : String(err);
     return {
-      outputs: { models: '', dts: '', rules: '', indexes: '', fixtures: '' },
+      outputs: { models: '', dts: '', rules: '', rulesTest: '', indexes: '', jsonSchema: '', openapi: '', fixtures: '' },
       error: message,
     };
   }
@@ -800,6 +886,14 @@ function downloadCode(): void {
             :placeholder="labels.packageNamePlaceholder"
           >
         </label>
+        <label class="option toggle-option">
+          <input
+            v-model="autoIndexes"
+            type="checkbox"
+            class="toggle-checkbox"
+          >
+          <span class="toolbar-label">{{ labels.autoIndexes }}</span>
+        </label>
         <div
           class="status-pill"
           :class="errorMessage ? 'is-error' : 'is-valid'"
@@ -1163,6 +1257,21 @@ function downloadCode(): void {
 .text-input:focus {
   border-color: var(--vp-c-brand-1);
   outline: none;
+}
+
+.toggle-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-checkbox {
+  accent-color: var(--vp-c-brand-1);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
 }
 
 .status-pill {

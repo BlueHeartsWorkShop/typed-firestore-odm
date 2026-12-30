@@ -1,6 +1,6 @@
 {
   "name": "@blueheartsworkshop/typed-firestore-odm",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Type-safe, YAML-First Firestore ODM for TypeScript with zero-codegen static typing (--types-only, Register), browser/edge runtime, Vite plugin, Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.",
   "type": "module",
   "license": "MIT",
@@ -48,7 +48,9 @@
   "engines": {
     "node": ">=20"
   },
-  "sideEffects": ["./dist/cli.mjs"],
+  "sideEffects": [
+    "./dist/cli.mjs"
+  ],
   "publishConfig": {
     "access": "public"
   },
@@ -142,6 +144,36 @@
         "types": "./dist/codegen/index.d.cts",
         "default": "./dist/codegen/index.cjs"
       }
+    },
+    "./react": {
+      "import": {
+        "types": "./dist/react/index.d.mts",
+        "default": "./dist/react/index.mjs"
+      },
+      "require": {
+        "types": "./dist/react/index.d.cts",
+        "default": "./dist/react/index.cjs"
+      }
+    },
+    "./vue": {
+      "import": {
+        "types": "./dist/vue/index.d.mts",
+        "default": "./dist/vue/index.mjs"
+      },
+      "require": {
+        "types": "./dist/vue/index.d.cts",
+        "default": "./dist/vue/index.cjs"
+      }
+    },
+    "./svelte": {
+      "import": {
+        "types": "./dist/svelte/index.d.mts",
+        "default": "./dist/svelte/index.mjs"
+      },
+      "require": {
+        "types": "./dist/svelte/index.d.cts",
+        "default": "./dist/svelte/index.cjs"
+      }
     }
   },
   "main": "./dist/index.cjs",
@@ -177,7 +209,10 @@
   "peerDependencies": {
     "firebase": ">=11.0.0",
     "firebase-admin": ">=12.0.0",
+    "react": ">=18.0.0",
+    "svelte": ">=4.0.0",
     "valibot": ">=1.0.0",
+    "vue": ">=3.3.0",
     "zod": ">=3.24.0"
   },
   "peerDependenciesMeta": {
@@ -187,7 +222,16 @@
     "firebase": {
       "optional": true
     },
+    "react": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
     "valibot": {
+      "optional": true
+    },
+    "vue": {
       "optional": true
     },
     "zod": {
@@ -196,15 +240,18 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/react": "^19.3.4",
     "firebase": "^13.5.1",
     "firebase-admin": "^14.7.0",
     "mermaid": "^11.17.2",
+    "react": "^19.3.1",
     "tsdown": "^0.23.13",
     "typescript": "^5.9.3",
     "valibot": "^1.6.0",
     "vitepress": "^1.6.4",
     "vitepress-plugin-mermaid": "^2.0.17",
     "vitest": "^5.1.2",
+    "vue": "^3.5.48",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }

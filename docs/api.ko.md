@@ -2,7 +2,7 @@
 
 # API 레퍼런스 {#api-레퍼런스}
 
-이 문서는 `@blueheartsworkshop/typed-firestore-odm` v1.0.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
+이 문서는 `@blueheartsworkshop/typed-firestore-odm` v1.1.0의 공개 API를 다룹니다. 열두 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
 
 <ReferenceDiagram variant="api-entrypoints" locale="ko" />
 
@@ -17,6 +17,9 @@
 | [`@blueheartsworkshop/typed-firestore-odm/yaml/runtime`](#yaml-runtime) | 파싱된 설정에서 모델 및 데이터베이스 구성 | 브라우저·Edge·Node.js |
 | [`@blueheartsworkshop/typed-firestore-odm/vite`](#vite-plugin) | YAML import 및 타입 선언 생성 | Vite / Rollup 빌드 환경 |
 | [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen) | YAML 파싱 및 산출물 생성 | Node.js 파일 로더, 번들에 포함된 YAML 파서 |
+| [`@blueheartsworkshop/typed-firestore-odm/react`](#framework-bindings-v110) | `useReactiveStore`, `useDocument`, `useQuery` | `react >= 18` (선택적 peer) |
+| [`@blueheartsworkshop/typed-firestore-odm/vue`](#framework-bindings-v110) | `useReactiveStore`, `useDocument`, `useQuery` | `vue >= 3.3` (선택적 peer) |
+| [`@blueheartsworkshop/typed-firestore-odm/svelte`](#framework-bindings-v110) | `toSvelteStore`, `documentStore`, `queryStore` | `svelte >= 4` (선택적 peer, 런타임 import 0개) |
 
 `typed-firestore-odm` CLI 실행 파일은 [YAML-First 가이드](./yaml-codegen.ko.md)를 참고하세요.
 
@@ -1361,6 +1364,17 @@ interface SchemaDiffReport {
 | `generateJsonSchema` / `generateJsonSchemaFromYaml` | JSON Schema Draft 2020-12 문서 생성(`--json-schema`). |
 | `generateOpenApi` / `generateOpenApiFromYaml` | OpenAPI 3.1.0 문서 생성(`--openapi`). |
 | `introspectDocuments(samples)` | 샘플 JSON 문서에서 시작용 `models.yaml` 추론(`typed-firestore-odm introspect <file>`). |
+
+## 프레임워크 바인딩 및 CLI `doctor` (v1.1.0) {#framework-bindings-v110}
+
+| 엔트리포인트 / API | 설명 |
+| --- | --- |
+| `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore(store)`, `useDocument(doc, options?)`, `useQuery(query, options?)`, `optionsKey(options?)`. `useSyncExternalStore` 기반, StrictMode 안전. |
+| `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore(storeSource)`는 `ShallowRef<T \| undefined>` 반환, `useDocument(docSource, options?)`·`useQuery(querySource, options?)`는 `shallowRef` 상태와 `stop()` 반환. |
+| `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore(store)`, `documentStore(doc, options?)`, `queryStore(query, options?)`. 런타임 프레임워크 import 0개, 동기 초기 emit 지원. |
+| `diagnoseModelsConfig(config, options?)` (`./codegen`) | 모델·서브컬렉션 전반에 7가지 진단 규칙을 실행해 `DoctorReport` 반환. |
+| `diagnoseModelsYaml(yamlText, options?)` (`./codegen`) | YAML 파싱 후 `DoctorReport` 반환. |
+| `formatDoctorReport(report, { format?: 'text' \| 'json' })` (`./codegen`) | `DoctorReport`를 텍스트 또는 JSON 형식으로 포맷(`typed-firestore-odm doctor`). |
 
 ## 관련 매뉴얼 {#관련-매뉴얼}
 

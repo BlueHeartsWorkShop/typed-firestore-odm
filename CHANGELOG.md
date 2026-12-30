@@ -4,6 +4,26 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-31
+
+### Added
+- **Framework Reactive Bindings (`./react`, `./vue`, `./svelte`)**:
+  - `@blueheartsworkshop/typed-firestore-odm/react`: `useReactiveStore`, `useDocument`, `useQuery`, and `optionsKey` built on React's `useSyncExternalStore` (StrictMode safe, never disposes shared stores on unmount).
+  - `@blueheartsworkshop/typed-firestore-odm/vue`: `useReactiveStore`, `useDocument`, and `useQuery` composables powered by `shallowRef` + `watchEffect(onCleanup)` + `toValue` with automatic unsubscribe on reactive source changes and scope disposal.
+  - `@blueheartsworkshop/typed-firestore-odm/svelte`: Zero-runtime-import Svelte readable store adapters (`toSvelteStore`, `documentStore`, `queryStore`) with synchronous initial emit and duplicate-sync guard.
+  - Added optional `peerDependencies` (`react >= 18`, `vue >= 3.3`, `svelte >= 4`) while keeping core `dependencies` strictly at `@standard-schema/spec`.
+- **CLI `doctor` command (`typed-firestore-odm doctor [input] [--json] [--strict]`)**:
+  - Diagnoses 7 common configuration issues recursively across models and subcollections: `missing-security-rules`, `missing-composite-index`, `missing-vector-index`, `unknown-ref-target`, `transitions-without-optimistic-lock`, `invalid-transition-field`, and `derive-unknown-source`.
+  - Programmatic API exported from `./codegen`: `diagnoseModelsConfig`, `diagnoseModelsYaml`, and `formatDoctorReport`.
+- **Live Playground Declarative Suite Expansion (10 Tabs)**:
+  - Added `firestore.rules.test.ts`, `schema.json` (JSON Schema Draft 2020-12), and `openapi.json` (OpenAPI 3.1) preview tabs alongside the existing 5 artifacts, Live Sandbox, and Schema Diff.
+  - Added the **Declarative Suite (v1.0)** preset and an **Auto-indexes** toolbar toggle wired to `generateIndexesFromYaml(yaml, { autoIndexes })`.
+
+### Improved
+- **Core Runtime Mutation Testing & Hardening**:
+  - Added `tests/unit/core-mutation-hardening.test.ts` and `tests/unit/query-pipeline-hardening.test.ts` covering composite key validation, `getMany` soft-delete filtering, collection query/vector delegators, `document.transition()`/`merge()`/`sub`, `snapshotRawKey` edge types, declarative `QuerySpec.nearest`, `onlyDeleted()` compatibility, `stream()` abort signals, strict schemas, and union stripping.
+  - Stryker mutation scores: `collection.ts` `61.90%` → **`86.31%`**, `document.ts` `79.20%` → **`80.97%`** (Batch A overall **`83.25%`**), `query.ts` `52.96%` → **`55.73%`** (NoCoverage `195` → `99`), `pipeline.ts` **`63.76%`**.
+
 ## [1.0.0] - 2026-12-31
 
 ### Changed

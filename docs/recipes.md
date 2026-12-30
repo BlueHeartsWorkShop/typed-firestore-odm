@@ -592,3 +592,42 @@ const withBuyer = await db.collections.orders.docByKey({ orgId: 'acme', slug: 'f
 });
 console.log(withBuyer?.label, withBuyer?.buyer?.name, withBuyer?._rev);
 ```
+
+## React, Vue, Svelte bindings & `doctor` CLI (v1.1.0) {#framework-bindings}
+
+```ts
+// React
+import { useDocument, useQuery } from '@blueheartsworkshop/typed-firestore-odm/react';
+
+function TaskView({ doc, query }) {
+  const task = useDocument(doc);
+  const list = useQuery(query);
+  if (task.loading || list.loading) return 'Loading...';
+  return `${task.data?.title} (${list.data.length})`;
+}
+```
+
+```ts
+// Vue 3
+import { shallowRef } from 'vue';
+import { useDocument, useQuery } from '@blueheartsworkshop/typed-firestore-odm/vue';
+
+const taskRef = shallowRef(doc);
+const { data, loading, error, stop } = useDocument(taskRef);
+const { data: items } = useQuery(() => query);
+```
+
+```ts
+// Svelte
+import { documentStore, queryStore } from '@blueheartsworkshop/typed-firestore-odm/svelte';
+
+export const task = documentStore(doc);
+export const tasks = queryStore(query);
+// Use `$task.data` and `$tasks.data` directly in Svelte components.
+```
+
+```bash
+# Diagnose missing security rules, indexes, broken refs, transitions, and derive paths
+npx typed-firestore-odm doctor models.yaml --strict
+npx typed-firestore-odm doctor models.yaml --json
+```

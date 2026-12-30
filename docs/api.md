@@ -2,7 +2,7 @@
 
 # API reference {#api-reference}
 
-This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v1.0.0. The nine import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
+This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v1.1.0. The twelve import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
 
 <ReferenceDiagram variant="api-entrypoints" locale="en" />
 
@@ -17,6 +17,9 @@ This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm
 | [`@blueheartsworkshop/typed-firestore-odm/yaml/runtime`](#yaml-runtime) | Models and databases from parsed configuration | Browser, Edge, and Node.js |
 | [`@blueheartsworkshop/typed-firestore-odm/vite`](#vite-plugin) | YAML imports and declaration generation | Vite / Rollup build environment |
 | [`@blueheartsworkshop/typed-firestore-odm/codegen`](#typed-firestore-odmcodegen) | YAML parsing and artifact generation | Node.js file loaders, bundled YAML parser |
+| [`@blueheartsworkshop/typed-firestore-odm/react`](#framework-bindings-v110) | `useReactiveStore`, `useDocument`, `useQuery` | `react >= 18` (optional peer) |
+| [`@blueheartsworkshop/typed-firestore-odm/vue`](#framework-bindings-v110) | `useReactiveStore`, `useDocument`, `useQuery` | `vue >= 3.3` (optional peer) |
+| [`@blueheartsworkshop/typed-firestore-odm/svelte`](#framework-bindings-v110) | `toSvelteStore`, `documentStore`, `queryStore` | `svelte >= 4` (optional peer, zero runtime imports) |
 
 For the `typed-firestore-odm` CLI executable, see the [YAML-First guide](./yaml-codegen.md).
 
@@ -1361,6 +1364,17 @@ interface SchemaDiffReport {
 | `generateJsonSchema` / `generateJsonSchemaFromYaml` | Generates JSON Schema Draft 2020-12 documents (`--json-schema`). |
 | `generateOpenApi` / `generateOpenApiFromYaml` | Generates OpenAPI 3.1.0 documents (`--openapi`). |
 | `introspectDocuments(samples)` | Infers a starter `models.yaml` from sample JSON documents (`typed-firestore-odm introspect <file>`). |
+
+## Framework bindings & CLI doctor (v1.1.0) {#framework-bindings-v110}
+
+| Entrypoint / API | Description |
+| --- | --- |
+| `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore(store)`, `useDocument(doc, options?)`, `useQuery(query, options?)`, `optionsKey(options?)`. Built on `useSyncExternalStore`; StrictMode safe. |
+| `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore(storeSource)` returns `ShallowRef<T \| undefined>`; `useDocument(docSource, options?)` and `useQuery(querySource, options?)` return `shallowRef` state + `stop()`. |
+| `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore(store)`, `documentStore(doc, options?)`, `queryStore(query, options?)`. Zero runtime framework imports; synchronous initial emit. |
+| `diagnoseModelsConfig(config, options?)` (`./codegen`) | Runs 7 recursive model/subcollection diagnostic rules and returns `DoctorReport`. |
+| `diagnoseModelsYaml(yamlText, options?)` (`./codegen`) | Parses YAML and returns `DoctorReport`. |
+| `formatDoctorReport(report, { format?: 'text' \| 'json' })` (`./codegen`) | Formats a `DoctorReport` for terminal or JSON output (`typed-firestore-odm doctor`). |
 
 ## Related manuals {#related-manuals}
 

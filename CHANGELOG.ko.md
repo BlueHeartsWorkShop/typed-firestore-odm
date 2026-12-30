@@ -4,6 +4,26 @@
 
 이 프로젝트의 주요 변경 사항을 기록합니다. 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따르며, 버전은 [Semantic Versioning](https://semver.org/lang/ko/spec/v2.0.0.html)을 준수합니다.
 
+## [1.1.0] - 2026-12-31
+
+### 추가
+- **프레임워크 반응형 바인딩 (`./react`, `./vue`, `./svelte`)**:
+  - `@blueheartsworkshop/typed-firestore-odm/react`: React `useSyncExternalStore` 기반 `useReactiveStore`, `useDocument`, `useQuery`, `optionsKey` (StrictMode 안전, 언마운트 시 공유 스토어 `dispose()` 미호출).
+  - `@blueheartsworkshop/typed-firestore-odm/vue`: `shallowRef` + `watchEffect(onCleanup)` + `toValue` 기반 `useReactiveStore`, `useDocument`, `useQuery` 컴포저블 (소스 변경·스코프 해제 시 자동 구독 해제).
+  - `@blueheartsworkshop/typed-firestore-odm/svelte`: 런타임 프레임워크 import 0개인 Svelte readable 스토어 어댑터(`toSvelteStore`, `documentStore`, `queryStore`, 동기 초기 emit 및 중복 방어 포함).
+  - 선택적 `peerDependencies`(`react >= 18`, `vue >= 3.3`, `svelte >= 4`) 추가, 코어 `dependencies`는 `@standard-schema/spec` 단독 유지.
+- **CLI `doctor` 명령 (`typed-firestore-odm doctor [input] [--json] [--strict]`)**:
+  - 모델·서브컬렉션을 재귀 순회하며 7가지 설정 진단 수행: `missing-security-rules`, `missing-composite-index`, `missing-vector-index`, `unknown-ref-target`, `transitions-without-optimistic-lock`, `invalid-transition-field`, `derive-unknown-source`.
+  - `./codegen`에서 `diagnoseModelsConfig`, `diagnoseModelsYaml`, `formatDoctorReport` 프로그래매틱 API 공개.
+- **Live Playground 선언형 스위트 확장 (10탭)**:
+  - 기존 5종 아티팩트·라이브 샌드박스·Schema Diff에 `firestore.rules.test.ts`, `schema.json`(JSON Schema Draft 2020-12), `openapi.json`(OpenAPI 3.1) 탭 추가.
+  - **선언형 스위트 (v1.0)** 프리셋과 `generateIndexesFromYaml(yaml, { autoIndexes })`에 연결된 **자동 인덱스** 토글 추가.
+
+### 개선
+- **코어 런타임 Stryker 변이 테스트 및 보강**:
+  - `tests/unit/core-mutation-hardening.test.ts` 및 `tests/unit/query-pipeline-hardening.test.ts` 추가(복합 키 검증, `getMany` soft-delete 필터, 컬렉션 쿼리·벡터 위임, `document.transition()`/`merge()`/`sub`, `snapshotRawKey` 특수 타입, 선언형 `QuerySpec.nearest`, `onlyDeleted()` 호환성, `stream()` abort 신호, strict 스키마, union stripping).
+  - Stryker 변이 점수: `collection.ts` `61.90%` → **`86.31%`**, `document.ts` `79.20%` → **`80.97%`** (Batch A 전체 **`83.25%`**), `query.ts` `52.96%` → **`55.73%`** (NoCoverage `195` → `99`), `pipeline.ts` **`63.76%`**.
+
 ## [1.0.0] - 2026-12-31
 
 ### 변경

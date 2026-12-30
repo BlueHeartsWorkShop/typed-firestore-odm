@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createMemoryAdapter } from '../adapters/memory';
 import {
+  diagnoseModelsConfig,
   diffModelsConfig,
+  formatDoctorReport,
   formatSchemaDiff,
   generateFirestoreIndexes,
   generateFirestoreRules,
@@ -42,6 +44,9 @@ Commands:
     --watch              Regenerate when the input changes
     --check              Exit 1 if an output is missing or out of date
   validate [input]   Validate models, rules and indexes without writing files
+  doctor [input]     Diagnose common configuration, index, rule, and ref issues
+    --json               Output report as JSON
+    --strict             Exit 1 when warnings are reported
   seed [input]       Run YAML seeds (in-memory adapter; use --dry-run to validate)
     --dry-run            Seed an in-memory adapter only
     --mode <set|create>  Write mode (default: set)
@@ -60,7 +65,7 @@ Options:
   -h, --help         Show this help
   -v, --version      Show the version`;
 
-const DIFF_FLAGS = ['json', 'markdown', 'fail-on-breaking', 'suggest-migrations'] as const;
+const DIFF_FLAGS = ['markdown', 'fail-on-breaking', 'suggest-migrations'] as const;
 
 const TEMPLATE = `# typed-firestore-odm models
 models:
@@ -226,7 +231,7 @@ function validateCommand(target: string | undefined): number {
 function diffCommand(
   before: string | undefined,
   rest: readonly string[],
-  values: Partial<Record<(typeof DIFF_FLAGS)[number], boolean>>,
+  values: Partial<Record<'json' | (typeof DIFF_FLAGS)[number], boolean>>,
 ): number {
   const [after, ...extra] = rest;
   if (!before?.trim() || !after?.trim()) throw new Error('diff requires <before> and <after> inputs');
@@ -324,6 +329,7 @@ export function runCli(argv: readonly string[]): number {
         'dry-run': { type: 'boolean' },
         mode: { type: 'string' },
         json: { type: 'boolean' },
+        strict: { type: 'boolean' },
         markdown: { type: 'boolean' },
         'fail-on-breaking': { type: 'boolean' },
         'suggest-migrations': { type: 'boolean' },
@@ -340,6 +346,26 @@ export function runCli(argv: readonly string[]): number {
     if (values.help || command === undefined) {
       console.log(USAGE);
       return 0;
+    }
+    if (command === 'doctor') {
+      rejectGenerateFlags(values, 'doctor');
+      for (const flag of ['dry-run', 'mode', 'markdown', 'fail-on-breaking', 'suggest-migrations'] as const) {
+        if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by doctor`);
+      }
+      if (extra.length > 0) throw new Error(`unexpected argument "${extra[0]}"`);
+      if (target !== undefined && target.trim() === '') throw new Error('input path must not be empty');
+      const { input, loaded } = resolveSource(target, 'doctor');
+      const reportResult = diagnoseModelsConfig(loaded.config, { sourceFile: input });
+      process.stdout.write(formatDoctorReport(reportResult, { format: values.json ? 'json' : 'text' }));
+      if (!reportResult.ok) return 1;
+      if (values.strict && reportResult.warnings > 0) return 1;
+      return 0;
+    }
+    if (values.strict !== undefined) {
+      throw new Error('option "--strict" is only supported by doctor');
+    }
+    if (values.json !== undefined && command !== 'diff') {
+      throw new Error('option "--json" is only supported by diff and doctor');
     }
     if (command === 'introspect') {
       for (const flag of DIFF_FLAGS) {

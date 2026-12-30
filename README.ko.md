@@ -11,6 +11,17 @@
 
 **TypeScript를 위한 YAML 우선(YAML-First), Prisma 스타일 Firestore ODM입니다.** `models.yaml`에 모델을 한 번만 선언하면 `@blueheartsworkshop/typed-firestore-odm/yaml`로 코드 생성 없이 바로 실행할 수 있고(Zod·Valibot 불필요), 필요하면 정적 TypeScript, Zod/Valibot 스키마, `firestore.indexes.json`, `firestore.rules`, 테스트 픽스처도 생성할 수 있습니다. 코드를 선호한다면 TypeScript 우선 API에서 [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
+## v1.1.0 릴리즈 하이라이트 (2026-12-31)
+
+- **프레임워크 반응형 바인딩 (`./react`, `./vue`, `./svelte`)**:
+  - `@blueheartsworkshop/typed-firestore-odm/react`: `useSyncExternalStore` 기반 `useReactiveStore`, `useDocument`, `useQuery` (StrictMode 안전).
+  - `@blueheartsworkshop/typed-firestore-odm/vue`: `shallowRef` + `watchEffect(onCleanup)` + `toValue` 기반 `useReactiveStore`, `useDocument`, `useQuery` 컴포저블.
+  - `@blueheartsworkshop/typed-firestore-odm/svelte`: 런타임 import 0개인 `toSvelteStore`, `documentStore`, `queryStore` readable 스토어 어댑터.
+  - 모두 선택적 `peerDependencies`이며 코어 `dependencies`는 `@standard-schema/spec` 단독 유지.
+- **CLI `doctor` 명령 (`typed-firestore-odm doctor [input] [--json] [--strict]`)**: 모델·서브컬렉션의 7가지 설정 이슈(`missing-security-rules`, `missing-composite-index`, `missing-vector-index`, `unknown-ref-target`, `transitions-without-optimistic-lock`, `invalid-transition-field`, `derive-unknown-source`)를 진단합니다.
+- **10탭 Live Playground**: `firestore.rules.test.ts`, `schema.json`(JSON Schema Draft 2020-12), `openapi.json`(OpenAPI 3.1) 탭, **선언형 스위트 (v1.0)** 프리셋, **자동 인덱스** 토글을 추가했습니다.
+- **코어 런타임 변이 테스트 보강**: `collection.ts`(`86.31%`), `document.ts`(`80.97%`), `query.ts`, `pipeline.ts` 집중 보강 테스트를 추가했습니다.
+
 ## v1.0.0 GA 릴리즈 하이라이트 (2026-12-31)
 
 - **정식 릴리즈 (`v1.0.0` GA)**: 9개 엔트리포인트(`core`, `admin`, `web`, `memory`, `zod`, `yaml`, `yaml/runtime`, `vite`, `codegen`) 전반의 공개 API 안정화 및 SemVer 보장.
@@ -114,7 +125,10 @@ pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --fail-on-brea
 | `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `loadModels`, `loadOdmConfig`, `Register`, `RegisteredModels` (Node 코드 생성 없는 런타임 YAML ODM) | peer dependency 없음 (`yaml` 번들됨, Zod/Valibot **불필요**) |
 | `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` | `defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`, `Register`, `RegisteredModels` (브라우저/Edge 순수 런타임) | peer dependency 없음 (`node:fs`·`yaml` 파서 0KB) |
 | `@blueheartsworkshop/typed-firestore-odm/vite` | `typedFirestoreYaml` (Vite / Rollup 플러그인: 가상 YAML 모듈, HMR, `.d.ts` 자동 방출) | peer dependency 없음 (`yaml` 번들됨, 빌드 타임 전용) |
-| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `seed [input] --dry-run`, `diff <before> <after>`, `odm.config.yaml` 자동 탐색. `generate`는 `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check` 지원 | peer dependency 없음 |
+| `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore`, `useDocument`, `useQuery`, `optionsKey` | `react` >= 18 (선택적) |
+| `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore`, `useDocument`, `useQuery` | `vue` >= 3.3 (선택적) |
+| `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore`, `documentStore`, `queryStore` | `svelte` >= 4 (선택적, 런타임 import 0개) |
+| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `doctor [input] [--json] [--strict]`, `seed [input] --dry-run`, `diff <before> <after>`, `introspect <file>`, `odm.config.yaml` 자동 탐색. `generate`는 `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--auto-indexes`, `--rules`, `--rules-test`, `--json-schema`, `--openapi`, `--fixtures`, `--watch`, `--check` 지원 | peer dependency 없음 |
 
 코어 엔트리포인트는 격리되어 있어 `firebase-admin`, `firebase`, `zod`를 절대 import하지 않습니다. 셋 모두 선택적 peer dependency이므로 사용하는 것만 설치하면 됩니다. 런타임 의존성은 `@standard-schema/spec` 하나뿐입니다.
 

@@ -1,6 +1,6 @@
 # @blueheartsworkshop/typed-firestore-odm
 
-> Type-safe, YAML-First Firestore ODM for TypeScript (v1.0.0) with declarative relations/include, roles/access rules & rules tests, state transitions, optimistic locking, derive/computed/composite keys, vector YAML & `--auto-indexes`, JSON Schema/OpenAPI/introspect, reactive snapshot stores, realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
+> Type-safe, YAML-First Firestore ODM for TypeScript (v1.1.0) with React/Vue/Svelte reactive bindings, CLI `doctor` diagnostics, declarative relations/include, roles/access rules & rules tests, state transitions, optimistic locking, derive/computed/composite keys, vector YAML & `--auto-indexes`, JSON Schema/OpenAPI/introspect, reactive snapshot stores, realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
 
 - Package: `@blueheartsworkshop/typed-firestore-odm` (ESM & CJS, Node.js >= 20, Browser)
 - Repository: https://github.com/BlueHeartsWorkShop/typed-firestore-odm
@@ -15,10 +15,13 @@
 - `@blueheartsworkshop/typed-firestore-odm/web` — `createWebAdapter` for `firebase/firestore`
 - `@blueheartsworkshop/typed-firestore-odm/memory` — Standalone in-memory adapter for tests without Firebase SDK
 - `@blueheartsworkshop/typed-firestore-odm/zod` — Optional Zod v3/v4 helpers (`timestampSchema`, `dateOrTimestampSchema`, `createModelSchemas`)
-- `@blueheartsworkshop/typed-firestore-odm/codegen` — YAML-to-TypeScript model codegen & pure `.d.ts` generator (`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateTypeDeclarations`, `generateTypesFromYaml`, `diffModelsConfig`, `diffModelsYaml`, `formatSchemaDiff`, `YamlModelError`)
+- `@blueheartsworkshop/typed-firestore-odm/codegen` — YAML-to-TypeScript model codegen & pure `.d.ts` generator (`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateTypeDeclarations`, `generateTypesFromYaml`, `diffModelsConfig`, `diffModelsYaml`, `formatSchemaDiff`, `diagnoseModelsConfig`, `diagnoseModelsYaml`, `formatDoctorReport`, `YamlModelError`)
 - `@blueheartsworkshop/typed-firestore-odm/yaml` — Node YAML-First runtime loader (`defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `compileFieldSchema`, `compileModelSchemas`, `loadModels`, `loadOdmConfig`, `Register`, `RegisteredModels`)
 - `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` — Browser/Edge-safe pure runtime (zero `node:fs`, zero `yaml` parser; `defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`, `Register`, `RegisteredModels`)
 - `@blueheartsworkshop/typed-firestore-odm/vite` — Vite / Rollup plugin (`typedFirestoreYaml()`, no peer dependencies, build-time only) compiling YAML models into `virtual:typed-firestore-odm/models` with HMR and automatic `.d.ts` emission
+- `@blueheartsworkshop/typed-firestore-odm/react` — React 18+ bindings (`useReactiveStore`, `useDocument`, `useQuery`, `optionsKey`) built on `useSyncExternalStore`
+- `@blueheartsworkshop/typed-firestore-odm/vue` — Vue 3.3+ composables (`useReactiveStore`, `useDocument`, `useQuery`) built on `shallowRef` + `watchEffect`
+- `@blueheartsworkshop/typed-firestore-odm/svelte` — Zero-runtime-import Svelte readable store adapters (`toSvelteStore`, `documentStore`, `queryStore`)
 
 ## Realtime (v0.7.0)
 
@@ -56,13 +59,14 @@
 
 ## CLI
 
-- `typed-firestore-odm` — `init [path] [--config] [--force]` writes a starter `models.yaml`; with `--config`, also writes `odm.config.yaml`. `generate [input]` generates TypeScript (and `.d.ts`, indexes, rules, fixtures). Without `input`, uses `odm.config.yaml`. Options: `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. `validate [input]` parses and validates the YAML without writing files. `seed [input] [--dry-run]` writes seed data; `--dry-run` prints what would be written. Supports `--mode create|set`. `diff <before> <after>` compares two YAML model files or directories (`--json`, `--markdown`, `--fail-on-breaking`, `--suggest-migrations`).
+- `typed-firestore-odm` — `init [path] [--config] [--force]` writes a starter `models.yaml`; with `--config`, also writes `odm.config.yaml`. `generate [input]` generates TypeScript (and `.d.ts`, indexes, rules, fixtures). Without `input`, uses `odm.config.yaml`. Options: `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. `validate [input]` parses and validates the YAML without writing files. `doctor [input] [--json] [--strict]` diagnoses common rules, index, ref, transition, and derive issues. `seed [input] [--dry-run]` writes seed data; `--dry-run` prints what would be written. Supports `--mode create|set`. `diff <before> <after>` compares two YAML model files or directories (`--json`, `--markdown`, `--fail-on-breaking`, `--suggest-migrations`).
 
 | Command / option | Meaning |
 | --- | --- |
 | `init [path] [--config] [--force]` | Write a starter `models.yaml`. `--force` overwrites an existing file. `--config` also writes `odm.config.yaml`. |
 | `generate [input]` | Generate TypeScript or `.d.ts` from a YAML file or directory. Without `input`, uses `odm.config.yaml`. Options: `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
 | `validate [input]` | Parse and validate the YAML (including `include`s) without writing files. Exits 1 on error. |
+| `doctor [input] [--json] [--strict]` | Diagnose missing security rules, composite/vector indexes, unknown `ref` targets, transitions without `optimisticLock`, invalid transition fields, and unknown `derive` sources. |
 | `seed [input] [--dry-run]` | Write the YAML `seeds`; `--dry-run` prints what would be written. `--mode` controls idempotent upsert (`set`, default) or fail-if-exists (`create`). |
 | `diff <before> <after>` | Compare two YAML model files or directories. Options: `--json`, `--markdown`, `--fail-on-breaking`, `--suggest-migrations`. |
 
