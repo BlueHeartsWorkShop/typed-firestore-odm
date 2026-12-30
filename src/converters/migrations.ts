@@ -328,7 +328,17 @@ function coerce(value: unknown, to: CoerceTarget): unknown {
       return (to === 'int' ? Number.isInteger(number) : Number.isFinite(number)) ? number : value;
     }
     case 'string':
-      return typeof value === 'boolean' || Number.isFinite(value) ? String(value) : value;
+      if (typeof value === 'boolean' || Number.isFinite(value)) return String(value);
+      if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : value;
+      if (isTimestampLike(value)) {
+        try {
+          const date = value.toDate();
+          return Number.isFinite(date.getTime()) ? date.toISOString() : value;
+        } catch {
+          return value;
+        }
+      }
+      return value;
     case 'boolean':
       if (value === 'true') return true;
       if (value === 'false') return false;

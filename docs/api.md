@@ -2,7 +2,7 @@
 
 # API reference {#api-reference}
 
-This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v0.6.0. The nine import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
+This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v0.7.0. The nine import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
 
 <ReferenceDiagram variant="api-entrypoints" locale="en" />
 
@@ -492,11 +492,68 @@ const match = await users.findOne({ where: { name: 'Ada' } });
 - `paginate()` adds missing inequality fields in lexical order before the `__name__` tie-breaker. Automatically added fields use the final sort direction and must appear in `select()` when a projection is applied. The cursor includes their values.
 - **`Collection` vs `CollectionGroup` cursor on `'__name__'`:** `Collection` emits `lastSnapshot.id`; `CollectionGroup` emits `lastSnapshot.path`.
 
+### Realtime subscriptions (`onSnapshot`) {#realtime}
+
+```ts
+type Unsubscribe = () => void;
+type SnapshotErrorHandler = (error: unknown) => void;
+
+// Document
+onSnapshot(
+  onNext: (data: ModelGetData<M> | undefined) => void,
+  onError?: SnapshotErrorHandler,
+  options?: ReadOptions,
+): Unsubscribe;
+
+// Collection, CollectionGroup, TypedQuery (TResult is the query's result type)
+onSnapshot(
+  onNext: (items: readonly TResult[], meta: QuerySnapshotMeta<TResult>) => void,
+  onError?: SnapshotErrorHandler,
+  options?: ReadOptions,
+): Unsubscribe;
+
+type SnapshotChangeType = 'added' | 'modified' | 'removed';
+
+interface SnapshotChange<T> {
+  readonly type: SnapshotChangeType;
+  readonly doc: T;
+  readonly id: string;
+  readonly oldIndex: number; // -1 for 'added'
+  readonly newIndex: number; // -1 for 'removed'
+}
+
+interface QuerySnapshotMeta<T> {
+  readonly size: number;
+  readonly empty: boolean;
+  readonly changes: readonly SnapshotChange<T>[];
+}
+```
+
+`ArchiveCollection` has no `onSnapshot` method of its own. Subscribe through its query: `archive.query().onSnapshot(...)`.
+
+- **Initial result:** A listener receives the current state first. In the first query result every item is `added`.
+- **Changes:** The ODM compares successive results by document path. `removed` entries come first and carry the previous data. `modified` means the stored data changed; a position change alone is not reported.
+- **Read behavior:** Results go through the same conversion, migrations, and soft-delete visibility as reads. A document listener receives `undefined` for a missing or soft-deleted document. A document that is soft-deleted leaves an active query as `removed`.
+- **Errors:** Conversion or validation errors go to `onError`, and that emission is skipped. Always pass `onError`: without it the error is thrown inside the adapter callback, and the Memory adapter discards it.
+- **`select()`:** Admin and Web listeners receive whole documents and project them locally, so a change outside the selected fields can call `onNext` with empty `changes`.
+- **Support:** Calling `onSnapshot` on an adapter without the matching `subscribe*` method throws `UnsupportedOperationError`.
+
+```ts
+const stopList = users.where('age', '>=', 18).onSnapshot(
+  (items, meta) => console.log(meta.size, meta.changes.map(change => change.type)),
+  error => console.error(error),
+);
+const stopDoc = users.doc('ada').onSnapshot(user => console.log(user?.name), error => console.error(error));
+
+stopList();
+stopDoc();
+```
+
 ### `CollectionGroup` {#collectiongroup}
 
 Properties: `collectionId` (equals `model.name`), `model`, `adapter`.
 
-Methods: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `includeDeleted()`, `onlyDeleted()`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
+Methods: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `includeDeleted()`, `onlyDeleted()`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`, [`onSnapshot(onNext, onError?, options?)`](#realtime).
 
 Uses the same strict field-path typing (`QueryField`, `WhereValue`, `SelectResult`, `TypedAggregateSpec`, `NumericFieldPath`) as `Collection` and `TypedQuery`.
 
@@ -861,7 +918,9 @@ Other exported types: `AnyModel`, `ModelOptions`, `ModelShorthandOptions`, `Mode
 | Type | Contract |
 | --- | --- |
 | `FirestoreAdapter` / `Adapter` | Shared adapter interface and its alias. Includes document reads and writes, collection and group queries and aggregations, batches, transactions, value encoding, and timestamps. |
-| `AdapterCapabilities` | `supportsBatchCreate`, `supportsServerProjection`, `supportsBatchGet`, `maxBatchWrites`, and optional `maxBatchCreateWrites`. |
+| `AdapterCapabilities` | `supportsBatchCreate`, `supportsServerProjection`, `supportsBatchGet`, `maxBatchWrites`, and optional `maxBatchCreateWrites` and `supportsRealtime` (`true` on Admin, Web, and Memory). |
+| `DocumentSnapshotListener` / `QuerySnapshotListener` | `(snapshot: DocumentSnapshotLike) => void` / `(snapshots: readonly DocumentSnapshotLike[]) => void`. Used by the optional `FirestoreAdapter` methods `subscribeDocument`, `subscribeCollection`, and `subscribeCollectionGroup`. |
+| `Unsubscribe` / `SnapshotErrorHandler` | `() => void` / `(error: unknown) => void`. See [Realtime subscriptions](#realtime). |
 | `AdapterTransaction` / `AdapterBatch` | Transaction has `get` and queued writes. Batch exposes queued writes and `commit(): Promise<void>`. |
 | `DocumentSnapshotLike<T>` | `id`, `path`, `exists`, and `data(): T \| undefined`. |
 | `QueryConstraintSpec` | Discriminated union for `where`, `orderBy`, `limit`, `limitToLast`, four cursor constraints, and `select`. |
@@ -1146,6 +1205,44 @@ The `FromYaml` functions parse text before generating their artifact. `generateI
 | Generated index JSON | `FirestoreIndexField`, `FirestoreIndex`, `FirestoreFieldOverride`, `FirestoreFieldOverrideIndex`, `FirestoreIndexesConfig` |
 
 `SchemaLibrary` is `'zod' | 'valibot'`. In `ModelSpec`, `validateOnUpdate: true` emits validators for eligible paths and `'strict'` also emits `unknownUpdatePath: 'error'`. A field-level `false` opts that field out. See [YAML Codegen](./yaml-codegen.md).
+
+### Schema diff {#schema-diff}
+
+```ts
+function diffModelsConfig(before: ModelsConfig, after: ModelsConfig): SchemaDiffReport;
+function diffModelsYaml(beforeYaml: string, afterYaml: string): SchemaDiffReport;
+function formatSchemaDiff(report: SchemaDiffReport, options?: { readonly format?: 'text' | 'markdown' }): string;
+
+type SchemaChangeSeverity = 'breaking' | 'non-breaking';
+
+type SchemaChangeKind =
+  | 'model_added' | 'model_removed' | 'subcollection_added' | 'subcollection_removed'
+  | 'field_added' | 'field_removed' | 'field_type_changed'
+  | 'field_nullability_changed' | 'field_optionality_changed'
+  | 'enum_values_added' | 'enum_values_removed' | 'ref_target_changed'
+  | 'immutable_changed' | 'index_added' | 'index_removed'
+  | 'rules_changed' | 'soft_delete_changed' | 'schema_version_changed';
+
+interface SchemaChange {
+  readonly kind: SchemaChangeKind;
+  readonly severity: SchemaChangeSeverity;
+  readonly path: string;
+  readonly message: string;
+  readonly before?: unknown;
+  readonly after?: unknown;
+}
+
+interface SchemaDiffReport {
+  readonly changes: readonly SchemaChange[];
+  readonly breakingCount: number;
+  readonly nonBreakingCount: number;
+  readonly hasBreaking: boolean;
+  readonly suggestedMigrations: Readonly<Record<string, readonly MigrationStep[]>>;
+  readonly suggestedMigrationsYaml: string;
+}
+```
+
+`diffModelsYaml` takes YAML text and throws `YamlModelError` for invalid input. `formatSchemaDiff` defaults to `'text'`. See [Schema Diff & Migration Planner](./yaml-codegen.md#schema-diff) for classification rules and limits.
 
 ## Related manuals {#related-manuals}
 

@@ -192,6 +192,7 @@ For declaration-only generation, set `typesOnly: true` and optionally `typesOut:
 | `generate [input]` | Generate TypeScript (and indexes, rules, fixtures). Without `input`, discovers `odm.config.yaml`, then `models.yaml` or `models.yml`. Available options are `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
 | `validate [input]` | Parse and validate the YAML (including `include`s) without writing files. Exits 1 on error. |
 | `seed [input] [--dry-run] [--mode <set\|create>]` | Validate seeds using `createMemoryAdapter()` only. The command never writes to live Firestore or the Firestore Emulator. The default mode is `set`. With `--dry-run`, the CLI reports the validated document and collection counts. |
+| `diff <before> <after> [--json\|--markdown] [--fail-on-breaking] [--suggest-migrations]` | Compare two model files or directories. See [Schema Diff & Migration Planner](#schema-diff). |
 
 ## YAML Syntax Reference
 
@@ -862,6 +863,62 @@ export const users = usersModel.extend({
 ```
 
 `writeFilters` receive the outgoing document data and a write context, and return the data to write. They run after `id` is stripped and before validation, so they can normalize input but should not add fields the schema does not declare. Put the extended model in a file you own, and import the generated model from there.
+
+## Schema Diff & Migration Planner (`diff`) {#schema-diff}
+
+Compare two versions of your models before you deploy. Each input is a YAML file or a models directory.
+
+```sh
+# Keep the previous version around, for example from your main branch
+git show main:models.yaml > models.before.yaml
+
+pnpm exec typed-firestore-odm diff models.before.yaml models.yaml
+pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --markdown --suggest-migrations
+pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --fail-on-breaking
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | Print the whole `SchemaDiffReport` as JSON. Cannot be combined with `--markdown`. |
+| `--markdown` | Print the report as Markdown. |
+| `--fail-on-breaking` | Exit 1 when there is a breaking change. Input and usage errors also exit 1. |
+| `--suggest-migrations` | Append the suggested migrations YAML to text or Markdown output. No effect with `--json`, which already includes it. |
+
+For example, removing `users.name` and adding a required `users.displayName: string` prints:
+
+```text
+2 breaking, 0 non-breaking change(s)
+
+[breaking] users.displayName: Field added
+[breaking] users.name: Field removed
+```
+
+**Breaking changes** include removed models, subcollections, fields, union variants, enum values, and indexes; added required fields (no default and not `readOnly`); type, discriminator, and `ref` target changes; a field that stops accepting `null` or becomes required without a default; newly immutable fields; a lowered `schemaVersion`; and any change to `rules` or `softDelete`.
+
+::: warning Limits
+The diff does not compare every option. Changes to bounds and string constraints (`min`, `max`, `format`, `pattern`), defaults, collection `name`, or `timestamps` are not reported, so a clean result is not a guarantee of compatibility.
+:::
+
+### Suggested migrations
+
+Suggestions are keyed by dotted model path and use `default`, `drop`, and `coerce` operations. Review them before use:
+
+- A renamed field looks like a removal plus an addition, so the suggestion **drops the old data**. Replace those operations with `rename`.
+- `default` values are placeholders such as `""`, `0`, or `false`.
+- Array items, record values, and union variants need hand-written migrations.
+- `toVersion` is `after`'s `schemaVersion` when it is already higher than `before`'s, or `before`'s `schemaVersion + 1` otherwise (missing versions default to `1`). Copy the steps into the model's `migrations` and set its `schemaVersion` to at least that number.
+
+### Diff API
+
+```ts
+import { diffModelsYaml, formatSchemaDiff } from '@blueheartsworkshop/typed-firestore-odm/codegen';
+
+const report = diffModelsYaml(beforeYaml, afterYaml);
+console.log(formatSchemaDiff(report, { format: 'markdown' }));
+if (report.hasBreaking) console.log(report.suggestedMigrationsYaml);
+```
+
+`diffModelsConfig(before, after)` does the same for parsed `ModelsConfig` objects, such as `loadModels(path).config`. The diff functions themselves use no Node.js APIs. See the [API reference](./api.md#schema-diff) for the report types.
 
 ## Programmatic API
 

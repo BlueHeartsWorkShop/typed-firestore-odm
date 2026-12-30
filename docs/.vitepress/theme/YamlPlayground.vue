@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { createMemoryAdapter } from '../../../src/adapters/memory';
+import type { MemoryAdapter } from '../../../src/adapters/memory';
+import { diffModelsYaml, formatSchemaDiff } from '../../../src/codegen/diff';
+import type { SchemaDiffReport } from '../../../src/codegen/diff';
+import { parseModelsYaml } from '../../../src/codegen/parser';
+import type { FieldSpec, ModelSpec, ModelsConfig, SeedEntry } from '../../../src/codegen/types';
+import type { QuerySnapshotMeta, SnapshotChangeType } from '../../../src/core/query';
+import { defineDatabaseFromConfig } from '../../../src/yaml/runtime';
 import { generateFromYaml, generateIndexesFromYaml } from '../../../src/codegen/generator';
 import { generateTypesFromYaml } from '../../../src/codegen/dts';
 import { generateRulesFromYaml } from '../../../src/codegen/rules';
@@ -9,7 +17,33 @@ import { YamlModelError } from '../../../src/codegen/types';
 type Locale = 'en' | 'ko';
 type PresetId = 'blog' | 'ecommerce' | 'account' | 'minimal';
 type SchemaLibrary = 'zod' | 'valibot';
-type ArtifactId = 'models' | 'dts' | 'rules' | 'indexes' | 'fixtures';
+type CodeArtifactId = 'models' | 'dts' | 'rules' | 'indexes' | 'fixtures';
+type ArtifactId = CodeArtifactId | 'sandbox' | 'diff';
+
+interface SandboxDocument {
+  readonly id: string;
+  exists(options?: { includeDeleted?: boolean }): Promise<boolean>;
+  create(data: Record<string, unknown>): Promise<void>;
+  update(data: Record<string, unknown>): Promise<void>;
+  delete(): Promise<void>;
+  subcollection(key: string): SandboxCollection;
+}
+
+/** The slice of `Collection` the sandbox uses; YAML models have no static types here. */
+interface SandboxCollection {
+  doc(id?: string): SandboxDocument;
+  onSnapshot(
+    onNext: (docs: readonly unknown[], meta: QuerySnapshotMeta<unknown>) => void,
+    onError?: (error: unknown) => void,
+  ): () => void;
+}
+
+interface SandboxEvent {
+  readonly seq: number;
+  readonly type: SnapshotChangeType;
+  readonly id: string;
+  readonly time: Date;
+}
 
 interface Preset {
   readonly id: PresetId;
@@ -34,6 +68,8 @@ const ARTIFACT_TABS: readonly ArtifactTab[] = [
   { id: 'rules', filename: 'firestore.rules', mime: 'text/plain;charset=utf-8', badge: 'Rules' },
   { id: 'indexes', filename: 'firestore.indexes.json', mime: 'application/json;charset=utf-8', badge: 'JSON' },
   { id: 'fixtures', filename: 'fixtures.gen.ts', mime: 'text/typescript;charset=utf-8', badge: 'Tests' },
+  { id: 'sandbox', filename: 'live-sandbox', mime: 'application/json;charset=utf-8', badge: 'Live' },
+  { id: 'diff', filename: 'schema.diff.md', mime: 'text/markdown;charset=utf-8', badge: 'Diff' },
 ];
 
 const PRESETS: readonly Preset[] = [
@@ -201,6 +237,28 @@ const TEXT = {
     brokenOutput: 'Fix the YAML error to preview all 5 generated artifacts.',
     lines: (count: number) => `${count} ${count === 1 ? 'line' : 'lines'}`,
     chars: (count: number) => `${count} ${count === 1 ? 'char' : 'chars'}`,
+    sandboxTab: 'Live in-memory sandbox',
+    diffTab: 'Schema diff against the preset',
+    model: 'Model',
+    loadSeeds: 'Load Seeds',
+    createDoc: 'Create Sample Doc',
+    updateDoc: 'Update First Doc',
+    deleteDoc: 'Delete First Doc',
+    resetDb: 'Reset DB',
+    documents: (count: number) => `Live documents (${count})`,
+    noDocuments: 'No documents yet. Load seeds or create a sample document.',
+    eventLog: 'onSnapshot event log',
+    noEvents: 'No events yet.',
+    changeTypes: { added: 'added', modified: 'modified', removed: 'removed' },
+    sandboxError: 'Sandbox error',
+    seedsLoaded: (created: number, skipped: number) => `Seeds: ${created} created, ${skipped} already present.`,
+    nothingToUpdate: 'This model has no field that can be updated.',
+    diffBroken: 'Fix the YAML error to compare schemas.',
+    noChanges: 'No schema changes compared with the selected preset.',
+    applyBreaking: 'Apply Sample Breaking Change',
+    breaking: (count: number) => `${count} breaking`,
+    nonBreaking: (count: number) => `${count} non-breaking`,
+    migrations: 'Suggested migrations (YAML)',
   },
   ko: {
     presets: '프리셋',
@@ -219,6 +277,28 @@ const TEXT = {
     brokenOutput: 'YAML 오류를 수정하면 5종 아티팩트 미리보기가 표시됩니다.',
     lines: (count: number) => `${count}줄`,
     chars: (count: number) => `${count}자`,
+    sandboxTab: '인메모리 라이브 샌드박스',
+    diffTab: '프리셋 대비 스키마 변경점',
+    model: '모델',
+    loadSeeds: '시드 불러오기',
+    createDoc: '샘플 문서 생성',
+    updateDoc: '첫 문서 수정',
+    deleteDoc: '첫 문서 삭제',
+    resetDb: 'DB 초기화',
+    documents: (count: number) => `실시간 문서 (${count})`,
+    noDocuments: '문서가 없습니다. 시드를 불러오거나 샘플 문서를 생성하세요.',
+    eventLog: 'onSnapshot 이벤트 로그',
+    noEvents: '아직 이벤트가 없습니다.',
+    changeTypes: { added: '추가', modified: '수정', removed: '삭제' },
+    sandboxError: '샌드박스 오류',
+    seedsLoaded: (created: number, skipped: number) => `시드: ${created}건 생성, ${skipped}건은 이미 있습니다.`,
+    nothingToUpdate: '이 모델에는 수정할 수 있는 필드가 없습니다.',
+    diffBroken: 'YAML 오류를 수정하면 스키마를 비교할 수 있습니다.',
+    noChanges: '선택한 프리셋과 비교해 스키마 변경이 없습니다.',
+    applyBreaking: '샘플 Breaking 변경 적용',
+    breaking: (count: number) => `Breaking ${count}건`,
+    nonBreaking: (count: number) => `Non-breaking ${count}건`,
+    migrations: '제안 마이그레이션 (YAML)',
   },
 } as const;
 
@@ -242,7 +322,7 @@ const activeTabMeta = computed(
 );
 
 interface CompilationResult {
-  readonly outputs: Record<ArtifactId, string>;
+  readonly outputs: Record<CodeArtifactId, string>;
   readonly error: string | null;
 }
 
@@ -279,7 +359,328 @@ const compiled = computed<CompilationResult>(() => {
   }
 });
 
-const generatedCode = computed(() => compiled.value.outputs[activeArtifact.value]);
+// ── Schema diff ────────────────────────────────────────────────────────────
+const diffResult = computed<{ report: SchemaDiffReport | null; error: string | null }>(() => {
+  const baseline = PRESETS.find(item => item.id === selectedPresetId.value) ?? initialPreset;
+  try {
+    return { report: diffModelsYaml(baseline.yaml, yamlInput.value), error: null };
+  } catch (err) {
+    return { report: null, error: errorText(err) };
+  }
+});
+
+const diffMarkdown = computed(() => {
+  const { report } = diffResult.value;
+  return report === null ? '' : formatSchemaDiff(report, { format: 'markdown' });
+});
+
+/** Adds a required field to the first `fields:` block, which the diff reports as breaking. */
+function applyBreakingChange(): void {
+  const addRequired = (yaml: string): string => yaml.replace(
+    /^[ \t]*fields:[ \t]*(?:#.*)?\r?\n([ \t]+)/m,
+    (match: string, indent: string) => `${match}requiredSampleField: string\n${indent}`,
+  );
+  const next = addRequired(yamlInput.value);
+  const preset = PRESETS.find(item => item.id === selectedPresetId.value) ?? initialPreset;
+  // Flow-style YAML has no block to extend, so start again from the preset.
+  yamlInput.value = next === yamlInput.value ? addRequired(preset.yaml) : next;
+  copied.value = false;
+}
+
+// ── Live sandbox ───────────────────────────────────────────────────────────
+const MAX_EVENTS = 100;
+
+const sandboxModels = ref<string[]>([]);
+const sandboxModel = ref('');
+const sandboxDocs = ref<{ id: string; data: unknown }[]>([]);
+const sandboxEvents = ref<SandboxEvent[]>([]);
+const sandboxError = ref<string | null>(null);
+const sandboxNotice = ref<((text: (typeof TEXT)[Locale]) => string) | null>(null);
+const sandboxBusy = ref(false);
+const sandboxReady = ref(false);
+
+let sandbox: {
+  readonly config: ModelsConfig;
+  readonly adapter: MemoryAdapter;
+  readonly collections: Readonly<Record<string, SandboxCollection>>;
+} | undefined;
+let unsubscribe: (() => void) | undefined;
+let eventSeq = 0;
+let sampleSeq = 0;
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** No-op handlers for every hook/transform name the YAML declares. */
+function passthroughRegistry(config: ModelsConfig) {
+  const hooks: [string, () => undefined][] = [];
+  const transforms: [string, (value: unknown) => unknown][] = [];
+  const walk = (models: Readonly<Record<string, ModelSpec>>): void => {
+    for (const model of Object.values(models)) {
+      for (const names of Object.values(model.hooks ?? {})) {
+        for (const name of names ?? []) hooks.push([name, () => undefined]);
+      }
+      for (const names of Object.values(model.transforms ?? {})) {
+        for (const name of names ?? []) transforms.push([name, value => value]);
+      }
+      walk(model.subcollections ?? {});
+    }
+  };
+  walk(config.models);
+  return { hooks: Object.fromEntries(hooks), transforms: Object.fromEntries(transforms) };
+}
+
+function stopSubscription(): void {
+  unsubscribe?.();
+  unsubscribe = undefined;
+}
+
+function teardownSandbox(): void {
+  stopSubscription();
+  sandbox = undefined;
+  sandboxReady.value = false;
+  sandboxBusy.value = false;
+  sandboxDocs.value = [];
+  sandboxEvents.value = [];
+  sandboxError.value = null;
+  sandboxNotice.value = null;
+}
+
+function subscribeModel(): void {
+  stopSubscription();
+  sandboxDocs.value = [];
+  sandboxEvents.value = [];
+  sandboxNotice.value = null;
+  const collection = sandbox?.collections[sandboxModel.value];
+  if (collection === undefined) return;
+
+  const live = new Map<string, unknown>();
+  try {
+    unsubscribe = collection.onSnapshot((_docs, meta) => {
+      const time = new Date();
+      const events: SandboxEvent[] = [];
+      for (const { type, id, doc } of meta.changes) {
+        if (type === 'removed') live.delete(id);
+        else live.set(id, doc);
+        events.push({ seq: ++eventSeq, type, id, time });
+      }
+      // Same order as the unfiltered query, which sorts by document ID.
+      sandboxDocs.value = [...live]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([id, data]) => ({ id, data }));
+      sandboxEvents.value = [...events.reverse(), ...sandboxEvents.value].slice(0, MAX_EVENTS);
+    }, (err) => {
+      sandboxError.value = errorText(err);
+    });
+  } catch (err) {
+    sandboxError.value = errorText(err);
+  }
+}
+
+function buildSandbox(): void {
+  teardownSandbox();
+  if (typeof window === 'undefined') return;
+  try {
+    const config = parseModelsYaml(yamlInput.value);
+    const adapter = createMemoryAdapter();
+    const database = defineDatabaseFromConfig(config, adapter, passthroughRegistry(config));
+    sandbox = {
+      config,
+      adapter,
+      collections: database.collections as unknown as Record<string, SandboxCollection>,
+    };
+    sandboxModels.value = Object.keys(config.models);
+    if (!sandboxModels.value.includes(sandboxModel.value)) sandboxModel.value = sandboxModels.value[0] ?? '';
+    sandboxReady.value = true;
+    subscribeModel();
+  } catch (err) {
+    sandboxModels.value = [];
+    sandboxError.value = errorText(err);
+  }
+}
+
+watch(yamlInput, () => {
+  if (activeArtifact.value === 'sandbox') buildSandbox();
+  else teardownSandbox();
+});
+watch(activeArtifact, (id) => {
+  if (id === 'sandbox' && sandbox === undefined) buildSandbox();
+});
+onBeforeUnmount(() => {
+  teardownSandbox();
+  if (copiedTimer !== undefined) clearTimeout(copiedTimer);
+});
+
+function sampleValue(spec: FieldSpec, key: string, n: number): unknown {
+  switch (spec.kind) {
+    case 'string': {
+      if (spec.format === 'email') return `user${n}@example.com`;
+      if (spec.format === 'url') return `https://example.com/${n}`;
+      if (spec.format === 'uuid') return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+      return `${key} ${n}`.padEnd(spec.min ?? 0, 'x').slice(0, spec.max);
+    }
+    case 'number':
+    case 'int': {
+      const min = spec.min === undefined ? -Infinity : spec.kind === 'int' ? Math.ceil(spec.min) : spec.min;
+      return Math.min(Math.max(n, min), spec.max ?? Infinity);
+    }
+    case 'boolean': return n % 2 === 0;
+    case 'date':
+    case 'timestamp': return new Date();
+    case 'enum': return spec.values[0];
+    case 'ref': return `sample-${n}`;
+    case 'array': {
+      const length = Math.min(Math.max(spec.min ?? 1, 1), spec.max ?? Infinity);
+      return Array.from({ length }, (_, i) => sampleValue(spec.item, key, n + i));
+    }
+    case 'record': return {};
+    case 'object': return sampleData(spec.fields, n);
+    case 'union': {
+      const [tag, fields] = Object.entries(spec.variants)[0]!;
+      return { [spec.discriminator]: tag, ...sampleData(fields, n) };
+    }
+    default: return `${key} ${n}`;
+  }
+}
+
+/** Only required fields: defaults and optional fields are left to the schema. */
+function sampleData(fields: Readonly<Record<string, FieldSpec>>, n: number): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(fields)
+      .filter(([, spec]) => !spec.readOnly && !spec.optional && spec.default === undefined)
+      .map(([key, spec]) => [key, sampleValue(spec, key, n)]),
+  );
+}
+
+function sampleUpdate(model: ModelSpec, current: unknown): Record<string, unknown> | undefined {
+  const locked = new Set(['id', ...(model.immutableFields ?? []), ...(model.ignoreAttributesAtUpdate ?? [])]);
+  const candidates = Object.entries(model.fields).filter(([key, spec]) =>
+    !locked.has(key) && !spec.immutable && !spec.ignoreOnUpdate && !spec.readOnly && !spec.createOnly &&
+    ['string', 'number', 'int', 'boolean', 'enum'].includes(spec.kind));
+  const picked =
+    candidates.find(([, spec]) => spec.kind === 'string' && spec.format === undefined && spec.pattern === undefined) ??
+    candidates[0];
+  if (picked === undefined) return undefined;
+  const [key, spec] = picked;
+  const previous = (current as Record<string, unknown>)[key];
+  if (spec.kind === 'boolean') return { [key]: previous !== true };
+  if (spec.kind === 'enum') {
+    return { [key]: spec.values[(spec.values.indexOf(previous as string) + 1) % spec.values.length] };
+  }
+  return { [key]: sampleValue(spec, key, ++sampleSeq) };
+}
+
+async function runSandboxAction(
+  action: (current: NonNullable<typeof sandbox>, collection: SandboxCollection, model: ModelSpec) => Promise<void>,
+): Promise<void> {
+  const current = sandbox;
+  const collection = current?.collections[sandboxModel.value];
+  const model = current?.config.models[sandboxModel.value];
+  if (current === undefined || collection === undefined || model === undefined || sandboxBusy.value) return;
+  sandboxBusy.value = true;
+  sandboxError.value = null;
+  sandboxNotice.value = null;
+  try {
+    await action(current, collection, model);
+  } catch (err) {
+    // A YAML edit may have replaced the database while the write was in flight.
+    if (sandbox === current) sandboxError.value = errorText(err);
+  } finally {
+    if (sandbox === current) sandboxBusy.value = false;
+  }
+}
+
+const seedEntries = computed<readonly SeedEntry[]>(() => {
+  if (!sandboxReady.value) return [];
+  const key = sandboxModel.value;
+  return [...(sandbox?.config.models[key]?.seeds ?? []), ...(sandbox?.config.seeds?.[key] ?? [])];
+});
+
+function loadSeeds(): Promise<void> {
+  const entries = seedEntries.value;
+  return runSandboxAction(async (current, collection) => {
+    let created = 0;
+    let skipped = 0;
+    const load = async (target: SandboxCollection, seeds: readonly SeedEntry[]): Promise<void> => {
+      for (const seed of seeds) {
+        const document = target.doc(seed.id);
+        if (await document.exists({ includeDeleted: true })) {
+          skipped++;
+        } else {
+          await document.create({ ...seed.data });
+          created++;
+        }
+        for (const [key, children] of Object.entries(seed.subcollections ?? {})) {
+          await load(document.subcollection(key), children);
+        }
+      }
+    };
+    await load(collection, entries);
+    if (sandbox === current) sandboxNotice.value = text => text.seedsLoaded(created, skipped);
+  });
+}
+
+function createSampleDoc(): Promise<void> {
+  return runSandboxAction(async (_current, collection, model) => {
+    const document = collection.doc();
+    const data = sampleData(model.fields, ++sampleSeq);
+    if (Object.hasOwn(model.fields, 'id')) data.id = document.id;
+    await document.create(data);
+  });
+}
+
+function updateFirstDoc(): Promise<void> {
+  return runSandboxAction(async (_current, collection, model) => {
+    const first = sandboxDocs.value[0];
+    if (first === undefined) return;
+    const data = sampleUpdate(model, first.data);
+    if (data === undefined) {
+      sandboxNotice.value = text => text.nothingToUpdate;
+      return;
+    }
+    await collection.doc(first.id).update(data);
+  });
+}
+
+function deleteFirstDoc(): Promise<void> {
+  return runSandboxAction(async (_current, collection) => {
+    const first = sandboxDocs.value[0];
+    if (first !== undefined) await collection.doc(first.id).delete();
+  });
+}
+
+function resetDatabase(): void {
+  sandboxError.value = null;
+  sandboxNotice.value = null;
+  sandbox?.adapter.clear();
+}
+
+function toJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    const toDate = (item as { toDate?: unknown } | null)?.toDate;
+    return typeof toDate === 'function' ? (item as { toDate(): Date }).toDate().toISOString() : item;
+  }, 2);
+}
+
+const sandboxDocsJson = computed(() => toJson(sandboxDocs.value));
+
+// ── Output shared by copy / download ───────────────────────────────────────
+const generatedCode = computed(() => {
+  const id = activeArtifact.value;
+  if (id === 'sandbox') {
+    return sandboxReady.value
+      ? toJson({ model: sandboxModel.value, documents: sandboxDocs.value, events: sandboxEvents.value })
+      : '';
+  }
+  if (id === 'diff') {
+    const migrations = diffResult.value.report?.suggestedMigrationsYaml;
+    return migrations
+      ? `${diffMarkdown.value}\n\n\`\`\`yaml\n${migrations}\`\`\`\n`
+      : diffMarkdown.value;
+  }
+  return compiled.value.outputs[id];
+});
 const errorMessage = computed(() => compiled.value.error);
 const outputLineCount = computed(() =>
   generatedCode.value === '' ? 0 : generatedCode.value.split('\n').length,
@@ -337,7 +738,7 @@ function downloadCode(): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = meta.filename;
+  anchor.download = meta.id === 'sandbox' ? `${meta.filename}.json` : meta.filename;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
@@ -500,10 +901,12 @@ function downloadCode(): void {
               class="artifact-tab"
               :aria-selected="activeArtifact === tab.id"
               :tabindex="activeArtifact === tab.id ? 0 : -1"
+              :title="tab.id === 'sandbox' ? labels.sandboxTab : tab.id === 'diff' ? labels.diffTab : undefined"
               @click="activeArtifact = tab.id; copied = false"
               @keydown="onArtifactTabKeydown($event, idx)"
             >
               <span>{{ tab.filename }}</span>
+              <span v-if="tab.id === 'sandbox' || tab.id === 'diff'" class="tab-badge">{{ tab.badge }}</span>
             </button>
           </div>
           <div class="actions">
@@ -527,7 +930,104 @@ function downloadCode(): void {
             </button>
           </div>
         </header>
+        <div v-if="activeArtifact === 'sandbox'" class="code-output tool-panel" role="tabpanel" tabindex="0">
+          <div class="sandbox-controls">
+            <label class="sandbox-model">
+              <span class="toolbar-label">{{ labels.model }}</span>
+              <select
+                v-model="sandboxModel"
+                class="text-input"
+                :disabled="!sandboxReady"
+                @change="sandboxError = null; subscribeModel()"
+              >
+                <option v-for="name in sandboxModels" :key="name" :value="name">{{ name }}</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              class="action-button"
+              :disabled="!sandboxReady || sandboxBusy || seedEntries.length === 0"
+              @click="loadSeeds"
+            >
+              {{ labels.loadSeeds }}
+            </button>
+            <button type="button" class="action-button" :disabled="!sandboxReady || sandboxBusy" @click="createSampleDoc">
+              {{ labels.createDoc }}
+            </button>
+            <button
+              type="button"
+              class="action-button"
+              :disabled="!sandboxReady || sandboxBusy || sandboxDocs.length === 0"
+              @click="updateFirstDoc"
+            >
+              {{ labels.updateDoc }}
+            </button>
+            <button
+              type="button"
+              class="action-button"
+              :disabled="!sandboxReady || sandboxBusy || sandboxDocs.length === 0"
+              @click="deleteFirstDoc"
+            >
+              {{ labels.deleteDoc }}
+            </button>
+            <button type="button" class="action-button" :disabled="!sandboxReady || sandboxBusy" @click="resetDatabase">
+              {{ labels.resetDb }}
+            </button>
+          </div>
+
+          <div v-if="sandboxError" class="error-banner" role="alert">
+            <span class="error-title">{{ labels.sandboxError }}</span>
+            <span class="error-message">{{ sandboxError }}</span>
+          </div>
+          <p v-if="sandboxNotice" class="panel-note" role="status">{{ sandboxNotice(labels) }}</p>
+
+          <template v-if="sandboxReady">
+            <h4 class="toolbar-label">{{ labels.documents(sandboxDocs.length) }}</h4>
+            <pre v-if="sandboxDocs.length > 0" class="panel-code"><code>{{ sandboxDocsJson }}</code></pre>
+            <p v-else class="panel-note">{{ labels.noDocuments }}</p>
+
+            <h4 class="toolbar-label">{{ labels.eventLog }}</h4>
+            <ul v-if="sandboxEvents.length > 0" class="event-log" aria-live="polite">
+              <li v-for="event in sandboxEvents" :key="event.seq">
+                <span class="change-badge" :class="`is-${event.type}`">{{ labels.changeTypes[event.type] }}</span>
+                <span class="pane-meta">{{ event.time.toLocaleTimeString(props.locale) }}</span>
+                <span class="event-id">{{ event.id }}</span>
+              </li>
+            </ul>
+            <p v-else class="panel-note">{{ labels.noEvents }}</p>
+          </template>
+        </div>
+
+        <div v-else-if="activeArtifact === 'diff'" class="code-output tool-panel" role="tabpanel" tabindex="0">
+          <template v-if="diffResult.report">
+            <template v-if="diffResult.report.changes.length === 0">
+              <p class="panel-note">{{ labels.noChanges }}</p>
+              <div>
+                <button type="button" class="action-button" @click="applyBreakingChange">
+                  {{ labels.applyBreaking }}
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <div class="diff-summary">
+                <span class="change-badge is-removed">{{ labels.breaking(diffResult.report.breakingCount) }}</span>
+                <span class="change-badge is-added">{{ labels.nonBreaking(diffResult.report.nonBreakingCount) }}</span>
+              </div>
+              <pre class="panel-code is-wrapped"><code>{{ diffMarkdown }}</code></pre>
+              <template v-if="diffResult.report.suggestedMigrationsYaml">
+                <h4 class="toolbar-label">{{ labels.migrations }}</h4>
+                <pre class="panel-code"><code>{{ diffResult.report.suggestedMigrationsYaml }}</code></pre>
+              </template>
+            </template>
+          </template>
+          <template v-else>
+            <p class="panel-note">{{ labels.diffBroken }}</p>
+            <p class="error-message">{{ diffResult.error }}</p>
+          </template>
+        </div>
+
         <pre
+          v-else
           class="code-output"
           :class="{ empty: generatedCode === '' }"
           role="tabpanel"
@@ -683,7 +1183,7 @@ function downloadCode(): void {
   color: #047857;
 }
 
-:global(.dark) .status-pill.is-valid {
+:global(.dark .yaml-playground .status-pill.is-valid) {
   color: #34d399;
 }
 
@@ -754,7 +1254,17 @@ function downloadCode(): void {
 }
 
 .output-header {
+  flex-wrap: wrap;
   padding-inline-start: 6px;
+}
+
+.output-header .artifact-tablist {
+  flex-basis: 100%;
+}
+
+.output-header .actions {
+  margin-inline-start: auto;
+  padding-bottom: 8px;
 }
 
 .pane-title {
@@ -922,6 +1432,126 @@ function downloadCode(): void {
   font-family: inherit;
   font-size: 13px;
   text-align: center;
+}
+
+.tab-badge {
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.tool-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: var(--vp-font-family-base);
+}
+
+.tool-panel > * {
+  flex-shrink: 0;
+}
+
+.tool-panel h4 {
+  margin: 0;
+}
+
+.sandbox-controls,
+.diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sandbox-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: 4px;
+}
+
+.sandbox-model select {
+  width: auto;
+}
+
+.panel-note {
+  margin: 0;
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+}
+
+.tool-panel .panel-code {
+  max-height: 260px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg);
+  font-family: var(--vp-font-family-mono);
+}
+
+.tool-panel .panel-code.is-wrapped code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.event-log {
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.event-log li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+
+.event-id {
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.change-badge {
+  padding: 1px 8px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.change-badge.is-added {
+  border-color: color-mix(in oklab, #10b981 40%, var(--vp-c-border));
+  background: color-mix(in oklab, #10b981 12%, transparent);
+  color: #047857;
+}
+
+:global(.dark .yaml-playground .change-badge.is-added) {
+  color: #34d399;
+}
+
+.change-badge.is-modified {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.change-badge.is-removed {
+  border-color: var(--vp-c-danger-1);
+  background: var(--vp-c-danger-soft);
+  color: var(--vp-c-danger-1);
 }
 
 @media (max-width: 959px) {

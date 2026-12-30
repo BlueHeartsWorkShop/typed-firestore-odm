@@ -9,6 +9,7 @@ import {
   normalizeSetOptions,
   observeOperation,
   planLimits,
+  projectFields,
   UserCallbackError,
 } from './shared';
 import type {
@@ -16,10 +17,14 @@ import type {
   AdapterTransaction,
   AggregateResult,
   AggregateSpec,
+  DocumentSnapshotListener,
   DocumentSnapshotLike,
   FirestoreAdapter,
   OdmObserver,
   QueryConstraintSpec,
+  QuerySnapshotListener,
+  SnapshotErrorHandler,
+  Unsubscribe,
 } from './types';
 
 export interface AdminAdapterOptions {
@@ -30,6 +35,7 @@ const ADMIN_CAPABILITIES: AdapterCapabilities = Object.freeze({
   supportsBatchCreate: true,
   supportsServerProjection: true,
   supportsBatchGet: true,
+  supportsRealtime: true,
   maxBatchWrites: MAX_BATCH_WRITES,
 });
 
@@ -69,19 +75,55 @@ function applyConstraint(query: Query, constraint: Exclude<QueryConstraintSpec, 
   }
 }
 
-async function getQuery(query: Query, constraints: readonly QueryConstraintSpec[]) {
+function buildAdminQuery(base: Query, constraints: readonly QueryConstraintSpec[]) {
   let selectedFields: readonly string[] | undefined;
-  const plan = planLimits(constraints);
-  if (plan.empty) return [];
-  for (const constraint of plan.kept) {
+  let query = base;
+  for (const constraint of constraints) {
     if (constraint.type === 'select') {
       selectedFields = constraint.fields;
     } else {
       query = applyConstraint(query, constraint);
     }
   }
-  if (selectedFields !== undefined) query = query.select(...selectedFields);
-  return (await query.get()).docs.map(snapshotOf);
+  return { query, selectedFields };
+}
+
+async function getQuery(base: Query, constraints: readonly QueryConstraintSpec[]) {
+  const plan = planLimits(constraints);
+  if (plan.empty) return [];
+  const { query, selectedFields } = buildAdminQuery(base, plan.kept);
+  const readQuery = selectedFields === undefined ? query : query.select(...selectedFields);
+  return (await readQuery.get()).docs.map(snapshotOf);
+}
+
+function subscribeQuery(
+  base: () => Query,
+  constraints: readonly QueryConstraintSpec[],
+  onNext: QuerySnapshotListener,
+  onError?: SnapshotErrorHandler,
+): Unsubscribe {
+  const plan = planLimits(constraints);
+  if (plan.empty) {
+    let active = true;
+    queueMicrotask(() => { if (active) onNext([]); });
+    return () => { active = false; };
+  }
+  const { query, selectedFields } = buildAdminQuery(base(), plan.kept);
+  // Firestore Admin listeners do not support query field masks.
+  return query.onSnapshot(qs => {
+    const snapshots = qs.docs.map(snapshotOf);
+    if (selectedFields === undefined) {
+      onNext(snapshots);
+      return;
+    }
+    onNext(snapshots.map(snapshot => ({
+      ...snapshot,
+      data: () => {
+        const raw = snapshot.data();
+        return raw === undefined ? undefined : projectFields(raw, selectedFields);
+      },
+    })));
+  }, err => onError?.(err));
 }
 
 async function aggregateQuery<TSpec extends AggregateSpec>(
@@ -231,6 +273,12 @@ export function createAdminAdapter(db: Firestore, options: AdminAdapterOptions =
       () => getQuery(db.collectionGroup(id), constraints),
       { path: id, docCount: snaps => snaps.length },
     ),
+    subscribeDocument: (path, onNext: DocumentSnapshotListener, onError) =>
+      db.doc(path).onSnapshot(snap => onNext(snapshotOf(snap)), err => onError?.(err)),
+    subscribeCollection: (path, constraints, onNext, onError) =>
+      subscribeQuery(() => db.collection(path), constraints, onNext, onError),
+    subscribeCollectionGroup: (id, constraints, onNext, onError) =>
+      subscribeQuery(() => db.collectionGroup(id), constraints, onNext, onError),
     aggregateCollection: (path, spec, constraints = []) => observeOperation(
       observer,
       'admin',

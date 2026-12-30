@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="ko" />
 
-`typed-firestore-odm` v0.6.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
+`typed-firestore-odm` v0.7.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
 
 관련 문서 · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [트랜잭션과 오류](./transactions-and-errors.ko.md) · [API 레퍼런스](./api.ko.md)
 
@@ -176,7 +176,7 @@ const restored = await users.archiveCollection().restore('ada', users);
 
 ## 6. Firebase SDK와 ODM 함께 사용하기
 
-타입이 지정된 쓰기와 쿼리에는 ODM을 사용합니다. 실시간 리스너, 오프라인 영속성, Vector Search처럼 ODM이 제공하지 않는 기능은 SDK를 직접 사용합니다.
+타입이 지정된 쓰기와 쿼리에는 ODM을 사용합니다. 오프라인 영속성, Vector Search처럼 ODM이 제공하지 않는 기능은 SDK를 직접 사용합니다. 변환을 거친 실시간 리스너는 ODM의 [`onSnapshot`](#_12-소프트-삭제를-반영하는-실시간-목록)을 사용하고, SDK 스냅샷 메타데이터가 필요할 때 SDK 리스너를 사용하세요.
 
 ```ts
 import { collection, getFirestore, onSnapshot } from 'firebase/firestore';
@@ -378,3 +378,44 @@ export const db = defineDatabaseFromConfig(config, createWebAdapter(firestore));
 ```sh
 pnpm exec typed-firestore-odm generate models.yaml --types-only -o src/odm.d.ts
 ```
+
+---
+
+## 12. 소프트 삭제를 반영하는 실시간 목록
+
+목록을 매번 다시 만드는 대신 `meta.changes`를 적용해 로컬 뷰를 동기화합니다. 소프트 삭제한 문서는 활성 쿼리에서 `removed`로 빠집니다.
+
+```ts
+import { z } from 'zod';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+
+const Task = defineModel({
+  name: 'tasks',
+  schema: z.object({ title: z.string(), priority: z.number() }),
+  softDelete: true,
+});
+const tasks = Task.collection(createMemoryAdapter());
+const view = new Map<string, string>();
+
+const unsubscribe = tasks.orderBy('priority', 'desc').onSnapshot(
+  (items, meta) => {
+    for (const change of meta.changes) {
+      if (change.type === 'removed') view.delete(change.id);
+      else view.set(change.id, change.doc.title);
+    }
+  },
+  error => console.error(error),
+);
+
+await tasks.create({ title: 'Ship', priority: 2 }, 'ship'); // added
+await tasks.doc('ship').update({ title: 'Ship v0.7.0' });   // modified
+await tasks.doc('ship').softDelete();                       // removed
+await tasks.doc('ship').restore();                          // added
+
+unsubscribe(); // 뷰가 사라질 때 호출
+```
+
+- 순서가 중요하면 `items`를 사용하세요. 변경 내역으로 갱신한 `Map`은 위치 변화를 추적하지 않습니다.
+- 활성 쿼리는 `deletedAt == null`로 필터링하므로 이 필드가 없는 문서는 일치하지 않습니다. 실제 Firestore에서 정렬과 함께 쓰면 복합 색인이 필요할 수 있습니다.
+- Web SDK에서는 반영 대기 중인 로컬 쓰기에도 리스너가 호출될 수 있으며, 이때 서버 타임스탬프는 `null`로 읽힙니다. 해당 필드를 선언한 읽기 스키마는 `null`을 허용하세요.
+- 컬렉션 그룹에서는 부모가 다르면 ID가 겹칠 수 있습니다. 이런 뷰는 `change.id`만이 아니라 부모 간에도 고유한 값을 키로 사용하세요.

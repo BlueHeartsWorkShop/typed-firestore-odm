@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createMemoryAdapter } from '../adapters/memory';
 import {
+  diffModelsConfig,
+  formatSchemaDiff,
   generateFirestoreIndexes,
   generateFirestoreRules,
   generateFixtures,
@@ -35,6 +37,11 @@ Commands:
   seed [input]       Run YAML seeds (in-memory adapter; use --dry-run to validate)
     --dry-run            Seed an in-memory adapter only
     --mode <set|create>  Write mode (default: set)
+  diff <before> <after> Compare two YAML model files or directories
+    --json               Output report as JSON
+    --markdown           Output report as Markdown
+    --fail-on-breaking   Exit 1 if breaking changes are detected
+    --suggest-migrations Print suggested migrations YAML
   init [path]        Write a starter YAML file (default: models.yaml)
     --config             Also write odm.config.yaml next to it
     --force              Overwrite existing files
@@ -42,6 +49,8 @@ Commands:
 Options:
   -h, --help         Show this help
   -v, --version      Show the version`;
+
+const DIFF_FLAGS = ['json', 'markdown', 'fail-on-breaking', 'suggest-migrations'] as const;
 
 const TEMPLATE = `# typed-firestore-odm models
 models:
@@ -192,6 +201,33 @@ function validateCommand(target: string | undefined): number {
   }
 }
 
+function diffCommand(
+  before: string | undefined,
+  rest: readonly string[],
+  values: Partial<Record<(typeof DIFF_FLAGS)[number], boolean>>,
+): number {
+  const [after, ...extra] = rest;
+  if (!before?.trim() || !after?.trim()) throw new Error('diff requires <before> and <after> inputs');
+  if (extra.length > 0) throw new Error(`unexpected argument "${extra[0]}"`);
+  if (values.json && values.markdown) throw new Error('--json and --markdown cannot be combined');
+
+  const beforeLoaded = loadModels(resolveExistingPath(before));
+  const afterLoaded = loadModels(resolveExistingPath(after));
+  const diff = diffModelsConfig(beforeLoaded.config, afterLoaded.config);
+  if (values.json) {
+    console.log(JSON.stringify(diff, null, 2));
+  } else {
+    const format = values.markdown ? 'markdown' : 'text';
+    console.log(formatSchemaDiff(diff, { format }));
+    if (values['suggest-migrations'] && diff.suggestedMigrationsYaml !== '') {
+      const yaml = diff.suggestedMigrationsYaml.trimEnd();
+      console.log(values.markdown ? `\n\`\`\`yaml\n${yaml}\n\`\`\`` : `\n${yaml}`);
+    }
+  }
+  // Returned rather than assigned: the binary sets process.exitCode from this value.
+  return values['fail-on-breaking'] && diff.hasBreaking ? 1 : 0;
+}
+
 function countSeeds(config: LoadedModels['config']): number {
   let n = 0;
   for (const entries of Object.values(config.seeds ?? {})) n += entries.length;
@@ -261,6 +297,10 @@ export function runCli(argv: readonly string[]): number {
         config: { type: 'boolean' },
         'dry-run': { type: 'boolean' },
         mode: { type: 'string' },
+        json: { type: 'boolean' },
+        markdown: { type: 'boolean' },
+        'fail-on-breaking': { type: 'boolean' },
+        'suggest-migrations': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -274,6 +314,17 @@ export function runCli(argv: readonly string[]): number {
     if (values.help || command === undefined) {
       console.log(USAGE);
       return 0;
+    }
+    if (command === 'diff') {
+      rejectGenerateFlags(values, 'diff');
+      for (const flag of ['dry-run', 'mode'] as const) {
+        if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by diff`);
+      }
+      return diffCommand(target, extra, values);
+    }
+    // The diff options share this parser, so keep other commands rejecting them.
+    for (const flag of DIFF_FLAGS) {
+      if (values[flag] !== undefined) throw new Error(`option "--${flag}" is only supported by diff`);
     }
     if (extra.length > 0) throw new Error(`unexpected argument "${extra[0]}"`);
 

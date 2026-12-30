@@ -1,17 +1,25 @@
 import { SchemaValidationError } from '../schema/standard-schema';
 import { deepFreeze } from '../converters/migrations';
-import type { AggregateResult, AggregateSpec, DocumentSnapshotLike, QueryConstraintSpec } from '../adapters/types';
+import type {
+  AggregateResult, AggregateSpec, DocumentSnapshotLike, QueryConstraintSpec, QuerySnapshotListener,
+  SnapshotErrorHandler, Unsubscribe,
+} from '../adapters/types';
 import type { FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue } from '../types/field-paths';
 import { isTimestampLike } from '../types/firestore';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import { getFieldByPath } from '../types/object-path';
 import { isPlainObject, setOwnProperty } from '../types/plain-object';
-import { readModel, readModelData, readRaw } from './conversion';
+import { readModelData, readRaw } from './conversion';
 import type { ReadOptions } from './conversion';
-import { QueryConstraintError } from './errors';
+import { QueryConstraintError, UnsupportedOperationError } from './errors';
 import type { AnyModel, ModelGetData } from './model-types';
 
 type QuerySource = (constraints: readonly QueryConstraintSpec[]) => Promise<readonly DocumentSnapshotLike[]>;
+export type QuerySubscribeSource = (
+  constraints: readonly QueryConstraintSpec[],
+  onNext: QuerySnapshotListener,
+  onError?: SnapshotErrorHandler,
+) => Unsubscribe;
 type AggregateSource = <TSpec extends AggregateSpec>(
   spec: TSpec,
   constraints: readonly QueryConstraintSpec[],
@@ -19,6 +27,62 @@ type AggregateSource = <TSpec extends AggregateSpec>(
 type OrderConstraint = Extract<QueryConstraintSpec, { type: 'orderBy' }>;
 type CursorConstraint = Extract<QueryConstraintSpec, { values: readonly unknown[] }>;
 const inequalityOps: ReadonlySet<WhereFilterOp> = new Set(['<', '<=', '>', '>=', '!=', 'not-in']);
+
+export type SnapshotChangeType = 'added' | 'modified' | 'removed';
+
+export interface SnapshotChange<T> {
+  readonly type: SnapshotChangeType;
+  readonly doc: T;
+  readonly id: string;
+  readonly oldIndex: number;
+  readonly newIndex: number;
+}
+
+export interface QuerySnapshotMeta<T> {
+  readonly size: number;
+  readonly empty: boolean;
+  readonly changes: readonly SnapshotChange<T>[];
+}
+
+function snapshotRawKey(value: unknown, ancestors: object[] = []): string {
+  if (value === null) return 'null';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value !== 'object') {
+    return `${typeof value}:${Object.is(value, -0) ? '-0' : JSON.stringify(String(value))}`;
+  }
+  if (value instanceof Date) return `date:${value.getTime()}`;
+  if (isTimestampLike(value)) {
+    return `timestamp:[${snapshotRawKey(value.seconds)},${snapshotRawKey(value.nanoseconds)}]`;
+  }
+  if (value instanceof Uint8Array) return `bytes:[${value.join(',')}]`;
+  if (value instanceof RegExp) return `regexp:[${JSON.stringify(value.source)},${value.flags}]`;
+
+  const ancestorIndex = ancestors.lastIndexOf(value);
+  if (ancestorIndex !== -1) return `circular:${ancestorIndex}`;
+  ancestors.push(value);
+  try {
+    if (value instanceof Map) {
+      const entries = Array.from(value, ([key, entry]) =>
+        `[${snapshotRawKey(key, ancestors)},${snapshotRawKey(entry, ancestors)}]`);
+      return `map:[${entries.sort().join(',')}]`;
+    }
+    if (value instanceof Set) {
+      const entries = Array.from(value, entry => snapshotRawKey(entry, ancestors));
+      return `set:[${entries.sort().join(',')}]`;
+    }
+    if (Array.isArray(value)) {
+      const entries = Array.from(value, (entry, index) =>
+        Object.hasOwn(value, index) ? snapshotRawKey(entry, ancestors) : 'hole');
+      return `[${entries.join(',')}]`;
+    }
+    const record = value as Record<string, unknown>;
+    const fields = Object.keys(record).sort().map(key =>
+      `${JSON.stringify(key)}:${snapshotRawKey(record[key], ancestors)}`);
+    return `{${fields.join(',')}}`;
+  } finally {
+    ancestors.pop();
+  }
+}
 
 export interface PaginateOptions {
   readonly pageSize: number;
@@ -304,6 +368,7 @@ export class TypedQuery<
     private readonly knownParentId?: string | null,
     private readonly softDeleteMode: SoftDeleteMode = 'active',
     private readonly archiveMode = false,
+    private readonly subscribeSource?: QuerySubscribeSource,
   ) {}
 
   private clone(
@@ -319,6 +384,7 @@ export class TypedQuery<
       this.knownParentId,
       softDeleteMode,
       this.archiveMode,
+      this.subscribeSource,
     );
   }
 
@@ -434,9 +500,6 @@ export class TypedQuery<
   }
 
   private readSnapshot(snapshot: DocumentSnapshotLike, options?: ReadOptions): TResult | undefined {
-    if (!this.archiveMode) {
-      return readModel(this.model, snapshot, options, this.knownParentId) as TResult | undefined;
-    }
     return this.readSnapshotData(snapshot, snapshot.exists ? snapshot.data() : undefined, options);
   }
 
@@ -527,6 +590,55 @@ export class TypedQuery<
       if (data !== undefined) items.push(data);
     }
     return items;
+  }
+
+  onSnapshot(
+    onNext: (items: readonly TResult[], meta: QuerySnapshotMeta<TResult>) => void,
+    onError?: SnapshotErrorHandler,
+    options?: ReadOptions,
+  ): Unsubscribe {
+    if (this.subscribeSource === undefined) {
+      throw new UnsupportedOperationError('adapter does not support realtime subscriptions', { operation: 'onSnapshot' });
+    }
+
+    const readOptions = this.resolveReadOptions(options);
+    type Entry = { readonly index: number; readonly doc: TResult; readonly rawKey: string; readonly id: string };
+    let previous = new Map<string, Entry>();
+    return this.subscribeSource(this.resolveConstraints(options), snapshots => {
+      const current = new Map<string, Entry>();
+      const items: TResult[] = [];
+      try {
+        for (const snapshot of snapshots) {
+          const raw = snapshot.exists ? snapshot.data() : undefined;
+          if (raw === undefined) continue;
+          const rawKey = snapshotRawKey(raw);
+          const doc = this.readSnapshotData(snapshot, raw, readOptions);
+          if (doc === undefined) continue;
+          // A collection group can contain matching document IDs under different parents.
+          current.set(snapshot.path, { index: items.length, doc, rawKey, id: snapshot.id });
+          items.push(doc);
+        }
+      } catch (error) {
+        if (onError === undefined) throw error;
+        onError(error);
+        return;
+      }
+
+      const changes: SnapshotChange<TResult>[] = [];
+      for (const [path, { doc, id, index }] of previous) {
+        if (!current.has(path)) changes.push({ type: 'removed', doc, id, oldIndex: index, newIndex: -1 });
+      }
+      for (const [path, { doc, id, index, rawKey }] of current) {
+        const prior = previous.get(path);
+        if (prior === undefined) {
+          changes.push({ type: 'added', doc, id, oldIndex: -1, newIndex: index });
+        } else if (rawKey !== prior.rawKey) {
+          changes.push({ type: 'modified', doc, id, oldIndex: prior.index, newIndex: index });
+        }
+      }
+      previous = current;
+      onNext(items, { size: items.length, empty: items.length === 0, changes });
+    }, onError);
   }
 
   async getRaw(): Promise<readonly TRaw[]> {

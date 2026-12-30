@@ -1,7 +1,7 @@
 import {
   arrayRemove, arrayUnion, average, collection, collectionGroup, count, deleteDoc, deleteField, doc,
   documentId, endAt, endBefore, getAggregateFromServer, getDoc, getDocs, increment, limit, limitToLast,
-  orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, startAt, sum,
+  onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, startAt, sum,
   Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import type {
@@ -31,10 +31,14 @@ import type {
   AdapterCapabilities,
   AggregateResult,
   AggregateSpec,
+  DocumentSnapshotListener,
   DocumentSnapshotLike,
   FirestoreAdapter,
   OdmObserver,
   QueryConstraintSpec,
+  QuerySnapshotListener,
+  SnapshotErrorHandler,
+  Unsubscribe,
 } from './types';
 
 export interface WebAdapterOptions {
@@ -70,19 +74,20 @@ function toConstraint(constraint: Exclude<QueryConstraintSpec, { readonly type: 
   }
 }
 
-async function getQuery(base: Query, constraints: readonly QueryConstraintSpec[]) {
+function buildWebQuery(base: Query, constraints: readonly QueryConstraintSpec[]) {
   let selectedFields: readonly string[] | undefined;
   const queryConstraints: QueryConstraint[] = [];
-  const plan = planLimits(constraints);
-  if (plan.empty) return [];
-  for (const constraint of plan.kept) {
+  for (const constraint of constraints) {
     if (constraint.type === 'select') {
       selectedFields = constraint.fields;
     } else {
       queryConstraints.push(toConstraint(constraint));
     }
   }
-  const snapshots = (await getDocs(query(base, ...queryConstraints))).docs.map(snapshotOf);
+  return { query: query(base, ...queryConstraints), selectedFields };
+}
+
+function projectSnapshots(snapshots: DocumentSnapshotLike[], selectedFields: readonly string[] | undefined) {
   if (selectedFields === undefined) return snapshots;
   return snapshots.map(snapshot => ({
     ...snapshot,
@@ -91,6 +96,33 @@ async function getQuery(base: Query, constraints: readonly QueryConstraintSpec[]
       return raw === undefined ? undefined : (selectedFields.length === 0 ? {} : projectFields(raw, selectedFields));
     },
   }));
+}
+
+async function getQuery(base: Query, constraints: readonly QueryConstraintSpec[]) {
+  const plan = planLimits(constraints);
+  if (plan.empty) return [];
+  const { query, selectedFields } = buildWebQuery(base, plan.kept);
+  return projectSnapshots((await getDocs(query)).docs.map(snapshotOf), selectedFields);
+}
+
+function subscribeQuery(
+  base: () => Query,
+  constraints: readonly QueryConstraintSpec[],
+  onNext: QuerySnapshotListener,
+  onError?: SnapshotErrorHandler,
+): Unsubscribe {
+  const plan = planLimits(constraints);
+  if (plan.empty) {
+    let active = true;
+    queueMicrotask(() => { if (active) onNext([]); });
+    return () => { active = false; };
+  }
+  const { query, selectedFields } = buildWebQuery(base(), plan.kept);
+  return onSnapshot(
+    query,
+    qs => onNext(projectSnapshots(qs.docs.map(snapshotOf), selectedFields)),
+    err => onError?.(err),
+  );
 }
 
 async function aggregateQuery<TSpec extends AggregateSpec>(
@@ -139,6 +171,7 @@ export function createWebAdapter(db: Firestore, options: WebAdapterOptions = {})
     supportsBatchCreate: false,
     supportsServerProjection: false,
     supportsBatchGet: strategy === 'inQuery',
+    supportsRealtime: true,
     maxBatchWrites: MAX_BATCH_WRITES,
     maxBatchCreateWrites,
   });
@@ -342,6 +375,12 @@ export function createWebAdapter(db: Firestore, options: WebAdapterOptions = {})
       () => getQuery(collectionGroup(db, id), constraints),
       { path: id, docCount: snaps => snaps.length },
     ),
+    subscribeDocument: (path, onNext: DocumentSnapshotListener, onError) =>
+      onSnapshot(docRef(path), snap => onNext(snapshotOf(snap)), err => onError?.(err)),
+    subscribeCollection: (path, constraints, onNext, onError) =>
+      subscribeQuery(() => collection(db, path), constraints, onNext, onError),
+    subscribeCollectionGroup: (id, constraints, onNext, onError) =>
+      subscribeQuery(() => collectionGroup(db, id), constraints, onNext, onError),
     aggregateCollection: (path, spec, constraints = []) => observeOperation(
       observer,
       'web',

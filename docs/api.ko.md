@@ -2,7 +2,7 @@
 
 # API 레퍼런스 {#api-레퍼런스}
 
-이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.6.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
+이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.7.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
 
 <ReferenceDiagram variant="api-entrypoints" locale="ko" />
 
@@ -492,11 +492,68 @@ const match = await users.findOne({ where: { name: 'Ada' } });
 - `paginate()`는 빠진 부등식 필드를 이름순으로 정렬 목록에 추가하고 `__name__`으로 동률을 구분한다. 자동 추가 필드는 마지막 정렬 방향을 따르고 `select()`와 커서에도 포함된다.
 - **`Collection` vs `CollectionGroup`의 `'__name__'` cursor:** `Collection`은 `lastSnapshot.id`, `CollectionGroup`은 `lastSnapshot.path`를 사용한다.
 
+### 실시간 구독 (`onSnapshot`) {#realtime}
+
+```ts
+type Unsubscribe = () => void;
+type SnapshotErrorHandler = (error: unknown) => void;
+
+// Document
+onSnapshot(
+  onNext: (data: ModelGetData<M> | undefined) => void,
+  onError?: SnapshotErrorHandler,
+  options?: ReadOptions,
+): Unsubscribe;
+
+// Collection, CollectionGroup, TypedQuery (TResult는 쿼리의 결과 타입)
+onSnapshot(
+  onNext: (items: readonly TResult[], meta: QuerySnapshotMeta<TResult>) => void,
+  onError?: SnapshotErrorHandler,
+  options?: ReadOptions,
+): Unsubscribe;
+
+type SnapshotChangeType = 'added' | 'modified' | 'removed';
+
+interface SnapshotChange<T> {
+  readonly type: SnapshotChangeType;
+  readonly doc: T;
+  readonly id: string;
+  readonly oldIndex: number; // 'added'면 -1
+  readonly newIndex: number; // 'removed'면 -1
+}
+
+interface QuerySnapshotMeta<T> {
+  readonly size: number;
+  readonly empty: boolean;
+  readonly changes: readonly SnapshotChange<T>[];
+}
+```
+
+`ArchiveCollection`에는 자체 `onSnapshot` 메서드가 없습니다. `archive.query().onSnapshot(...)`처럼 쿼리를 통해 구독하세요.
+
+- **최초 결과:** 리스너는 먼저 현재 상태를 받습니다. 쿼리의 첫 결과에서는 모든 항목이 `added`입니다.
+- **변경 내역:** ODM이 연속한 결과를 문서 경로 기준으로 비교합니다. `removed` 항목이 먼저 오며 이전 데이터를 담습니다. `modified`는 저장 데이터가 바뀐 경우이며, 위치만 바뀐 것은 보고하지 않습니다.
+- **읽기 동작:** 결과에는 일반 읽기와 같은 변환, 마이그레이션, 소프트 삭제 표시 정책이 적용됩니다. 문서 리스너는 없거나 소프트 삭제된 문서에 대해 `undefined`를 받습니다. 소프트 삭제한 문서는 활성 쿼리에서 `removed`로 빠집니다.
+- **오류:** 변환·검증 오류는 `onError`로 전달되고 해당 결과는 건너뜁니다. `onError`는 항상 전달하세요. 없으면 오류가 어댑터 콜백 안에서 던져지며, Memory 어댑터는 이를 버립니다.
+- **`select()`:** Admin과 Web 리스너는 전체 문서를 받아 로컬에서 프로젝션하므로, 선택하지 않은 필드만 바뀌어도 `changes`가 빈 `onNext`가 호출될 수 있습니다.
+- **지원 여부:** 대응하는 `subscribe*` 메서드가 없는 어댑터에서 `onSnapshot`을 호출하면 `UnsupportedOperationError`를 던집니다.
+
+```ts
+const stopList = users.where('age', '>=', 18).onSnapshot(
+  (items, meta) => console.log(meta.size, meta.changes.map(change => change.type)),
+  error => console.error(error),
+);
+const stopDoc = users.doc('ada').onSnapshot(user => console.log(user?.name), error => console.error(error));
+
+stopList();
+stopDoc();
+```
+
 ### `CollectionGroup` {#collectiongroup}
 
 속성: `collectionId`(`model.name`과 같음), `model`, `adapter`.
 
-메서드: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `includeDeleted()`, `onlyDeleted()`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`.
+메서드: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `includeDeleted()`, `onlyDeleted()`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`, [`onSnapshot(onNext, onError?, options?)`](#realtime).
 
 `Collection` 및 `TypedQuery`와 동일한 엄격한 필드 경로 타이핑(`QueryField`, `WhereValue`, `SelectResult`, `TypedAggregateSpec`, `NumericFieldPath`)을 사용한다.
 
@@ -861,7 +918,9 @@ interface ConverterPipelineOptions {
 | 타입 | 계약 |
 | --- | --- |
 | `FirestoreAdapter` / `Adapter` | 공통 어댑터 인터페이스와 별칭입니다. 문서 읽기와 쓰기, 컬렉션 및 그룹 쿼리와 집계, 배치, 트랜잭션, 값 인코딩, 타임스탬프를 제공합니다. |
-| `AdapterCapabilities` | `supportsBatchCreate`, `supportsServerProjection`, `supportsBatchGet`, `maxBatchWrites`, 선택적 `maxBatchCreateWrites`. |
+| `AdapterCapabilities` | `supportsBatchCreate`, `supportsServerProjection`, `supportsBatchGet`, `maxBatchWrites`, 선택적 `maxBatchCreateWrites`와 `supportsRealtime`(Admin, Web, Memory는 `true`). |
+| `DocumentSnapshotListener` / `QuerySnapshotListener` | `(snapshot: DocumentSnapshotLike) => void` / `(snapshots: readonly DocumentSnapshotLike[]) => void`. `FirestoreAdapter`의 선택적 메서드 `subscribeDocument`, `subscribeCollection`, `subscribeCollectionGroup`이 사용합니다. |
+| `Unsubscribe` / `SnapshotErrorHandler` | `() => void` / `(error: unknown) => void`. [실시간 구독](#realtime)을 참고하세요. |
 | `AdapterTransaction` / `AdapterBatch` | 트랜잭션은 `get`과 쓰기 예약을, 배치는 쓰기 예약과 `commit(): Promise<void>`를 제공합니다. |
 | `DocumentSnapshotLike<T>` | `id`, `path`, `exists`, `data(): T \| undefined`. |
 | `QueryConstraintSpec` | `where`, `orderBy`, `limit`, `limitToLast`, 네 가지 커서 제약, `select`의 판별 유니언입니다. |
@@ -1146,6 +1205,44 @@ interface GenerateFixturesOptions {
 | 생성된 색인 JSON | `FirestoreIndexField`, `FirestoreIndex`, `FirestoreFieldOverride`, `FirestoreFieldOverrideIndex`, `FirestoreIndexesConfig` |
 
 `SchemaLibrary`는 `'zod' | 'valibot'`입니다. `ModelSpec`에서 `validateOnUpdate: true`는 대상 경로의 검증기를 생성하며 `'strict'`는 `unknownUpdatePath: 'error'`도 생성합니다. 필드 수준에 `false`를 지정하면 해당 필드를 제외합니다. [YAML 코드 생성](./yaml-codegen.ko.md)을 참고하세요.
+
+### 스키마 비교 {#schema-diff}
+
+```ts
+function diffModelsConfig(before: ModelsConfig, after: ModelsConfig): SchemaDiffReport;
+function diffModelsYaml(beforeYaml: string, afterYaml: string): SchemaDiffReport;
+function formatSchemaDiff(report: SchemaDiffReport, options?: { readonly format?: 'text' | 'markdown' }): string;
+
+type SchemaChangeSeverity = 'breaking' | 'non-breaking';
+
+type SchemaChangeKind =
+  | 'model_added' | 'model_removed' | 'subcollection_added' | 'subcollection_removed'
+  | 'field_added' | 'field_removed' | 'field_type_changed'
+  | 'field_nullability_changed' | 'field_optionality_changed'
+  | 'enum_values_added' | 'enum_values_removed' | 'ref_target_changed'
+  | 'immutable_changed' | 'index_added' | 'index_removed'
+  | 'rules_changed' | 'soft_delete_changed' | 'schema_version_changed';
+
+interface SchemaChange {
+  readonly kind: SchemaChangeKind;
+  readonly severity: SchemaChangeSeverity;
+  readonly path: string;
+  readonly message: string;
+  readonly before?: unknown;
+  readonly after?: unknown;
+}
+
+interface SchemaDiffReport {
+  readonly changes: readonly SchemaChange[];
+  readonly breakingCount: number;
+  readonly nonBreakingCount: number;
+  readonly hasBreaking: boolean;
+  readonly suggestedMigrations: Readonly<Record<string, readonly MigrationStep[]>>;
+  readonly suggestedMigrationsYaml: string;
+}
+```
+
+`diffModelsYaml`은 YAML 텍스트를 받으며 입력이 잘못되면 `YamlModelError`를 던집니다. `formatSchemaDiff`의 기본 형식은 `'text'`입니다. 분류 기준과 한계는 [Schema Diff & Migration Planner](./yaml-codegen.ko.md#schema-diff)를 참고하세요.
 
 ## 관련 매뉴얼 {#관련-매뉴얼}
 

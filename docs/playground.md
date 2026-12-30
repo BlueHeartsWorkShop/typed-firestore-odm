@@ -6,9 +6,14 @@ aside: false
 
 # YAML-First Interactive Playground
 
-Edit a single `models.yaml` definition and inspect **all 5 production artifacts** live in your browser: **`models.gen.ts`**, **`odm.d.ts`**, **`firestore.rules`**, **`firestore.indexes.json`**, and **`fixtures.gen.ts`**. Everything runs locally with `@blueheartsworkshop/typed-firestore-odm/codegen` — zero server round-trips.
+Edit a single `models.yaml` definition and use **7 tabs** live in your browser: 5 production artifacts (**`models.gen.ts`**, **`odm.d.ts`**, **`firestore.rules`**, **`firestore.indexes.json`**, **`fixtures.gen.ts`**), a **Live Sandbox**, and a **Schema Diff**. Everything runs locally — zero server round-trips.
 
 <YamlPlayground locale="en" />
+
+## Live Sandbox and Schema Diff
+
+- **`live-sandbox`**: Builds an in-memory database from your YAML. Load seeds or create, update, and delete documents in a top-level model, and watch `onSnapshot` report `added` / `modified` / `removed`. Hooks and transforms are replaced with no-ops, and editing the YAML rebuilds the database.
+- **`schema.diff.md`**: Compares your YAML with the selected preset, shows breaking and non-breaking changes, and suggests migrations when it can. Review them as described in [Schema Diff & Migration Planner](./yaml-codegen.md#schema-diff).
 
 ## Next Steps
 

@@ -1,6 +1,6 @@
 # @blueheartsworkshop/typed-firestore-odm
 
-> Type-safe, YAML-First Firestore ODM for TypeScript (v0.6.0) with zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
+> Type-safe, YAML-First Firestore ODM for TypeScript (v0.7.0) with realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
 
 - Package: `@blueheartsworkshop/typed-firestore-odm` (ESM & CJS, Node.js >= 20, Browser)
 - Repository: https://github.com/BlueHeartsWorkShop/typed-firestore-odm
@@ -15,14 +15,28 @@
 - `@blueheartsworkshop/typed-firestore-odm/web` — `createWebAdapter` for `firebase/firestore`
 - `@blueheartsworkshop/typed-firestore-odm/memory` — Standalone in-memory adapter for tests without Firebase SDK
 - `@blueheartsworkshop/typed-firestore-odm/zod` — Optional Zod v3/v4 helpers (`timestampSchema`, `dateOrTimestampSchema`, `createModelSchemas`)
-- `@blueheartsworkshop/typed-firestore-odm/codegen` — YAML-to-TypeScript model codegen & pure `.d.ts` generator (`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateTypeDeclarations`, `generateTypesFromYaml`, `YamlModelError`)
+- `@blueheartsworkshop/typed-firestore-odm/codegen` — YAML-to-TypeScript model codegen & pure `.d.ts` generator (`parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateTypeDeclarations`, `generateTypesFromYaml`, `diffModelsConfig`, `diffModelsYaml`, `formatSchemaDiff`, `YamlModelError`)
 - `@blueheartsworkshop/typed-firestore-odm/yaml` — Node YAML-First runtime loader (`defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `compileFieldSchema`, `compileModelSchemas`, `loadModels`, `loadOdmConfig`, `Register`, `RegisteredModels`)
 - `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` — Browser/Edge-safe pure runtime (zero `node:fs`, zero `yaml` parser; `defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`, `Register`, `RegisteredModels`)
 - `@blueheartsworkshop/typed-firestore-odm/vite` — Vite / Rollup plugin (`typedFirestoreYaml()`, no peer dependencies, build-time only) compiling YAML models into `virtual:typed-firestore-odm/models` with HMR and automatic `.d.ts` emission
 
+## Realtime (v0.7.0)
+
+- `Document.onSnapshot(onNext(data | undefined), onError?, options?)` returns `Unsubscribe`.
+- `Collection` / `CollectionGroup` / `TypedQuery` `.onSnapshot(onNext(items, meta), onError?, options?)`; `meta` is `{ size, empty, changes }`, each change `{ type: 'added' | 'modified' | 'removed', doc, id, oldIndex, newIndex }`.
+- `ArchiveCollection` subscribes through `archive.query().onSnapshot(...)`.
+- Supported by Admin, Web, and Memory adapters (`capabilities.supportsRealtime`); soft-delete visibility and read migrations apply.
+
+## Schema diff (v0.7.0)
+
+- `diffModelsConfig(before, after)` / `diffModelsYaml(beforeYaml, afterYaml)` return `SchemaDiffReport` (`changes`, `breakingCount`, `nonBreakingCount`, `hasBreaking`, `suggestedMigrations`, `suggestedMigrationsYaml`).
+- `formatSchemaDiff(report, { format: 'text' | 'markdown' })`.
+- CLI: `typed-firestore-odm diff <before> <after> [--json | --markdown] [--fail-on-breaking] [--suggest-migrations]`.
+- Not compared: bounds and string constraints, defaults, collection `name`, `timestamps`. Review suggested migrations: a field rename appears as drop plus add.
+
 ## CLI
 
-- `typed-firestore-odm` — `init [path] [--config] [--force]` writes a starter `models.yaml`; with `--config`, also writes `odm.config.yaml`. `generate [input]` generates TypeScript (and `.d.ts`, indexes, rules, fixtures). Without `input`, uses `odm.config.yaml`. Options: `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. `validate [input]` parses and validates the YAML without writing files. `seed [input] [--dry-run]` writes seed data; `--dry-run` prints what would be written. Supports `--mode create|set`.
+- `typed-firestore-odm` — `init [path] [--config] [--force]` writes a starter `models.yaml`; with `--config`, also writes `odm.config.yaml`. `generate [input]` generates TypeScript (and `.d.ts`, indexes, rules, fixtures). Without `input`, uses `odm.config.yaml`. Options: `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. `validate [input]` parses and validates the YAML without writing files. `seed [input] [--dry-run]` writes seed data; `--dry-run` prints what would be written. Supports `--mode create|set`. `diff <before> <after>` compares two YAML model files or directories (`--json`, `--markdown`, `--fail-on-breaking`, `--suggest-migrations`).
 
 | Command / option | Meaning |
 | --- | --- |
@@ -30,6 +44,7 @@
 | `generate [input]` | Generate TypeScript or `.d.ts` from a YAML file or directory. Without `input`, uses `odm.config.yaml`. Options: `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
 | `validate [input]` | Parse and validate the YAML (including `include`s) without writing files. Exits 1 on error. |
 | `seed [input] [--dry-run]` | Write the YAML `seeds`; `--dry-run` prints what would be written. `--mode` controls idempotent upsert (`set`, default) or fail-if-exists (`create`). |
+| `diff <before> <after>` | Compare two YAML model files or directories. Options: `--json`, `--markdown`, `--fail-on-breaking`, `--suggest-migrations`. |
 
 YAML-First features supported in generated/loaded models:
 

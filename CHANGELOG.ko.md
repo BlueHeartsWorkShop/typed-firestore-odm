@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+### 추가
+
+- Admin, Web, Memory 어댑터에 실시간 구독(`onSnapshot`)을 추가해 `Document`, `Collection`, `CollectionGroup`, `TypedQuery`에서 사용할 수 있습니다(보관 기록은 `archive.query().onSnapshot()`). 쿼리 리스너는 `meta.changes`(`SnapshotChange`: `added` / `modified` / `removed`)를 받고, 소프트 삭제 필터와 읽기 마이그레이션을 적용하며, `Unsubscribe` 함수를 반환합니다.
+- `FirestoreAdapter`의 선택적 메서드 `subscribeDocument`, `subscribeCollection`, `subscribeCollectionGroup`과 `AdapterCapabilities.supportsRealtime`을 추가했습니다.
+- `@blueheartsworkshop/typed-firestore-odm/codegen`에 선언형 Schema Diff & Migration Planner(`diffModelsConfig`, `diffModelsYaml`, `formatSchemaDiff`)를 추가하고, CLI 명령 `typed-firestore-odm diff <before> <after>`(`--json`, `--markdown`, `--fail-on-breaking`, `--suggest-migrations`)를 추가했습니다.
+
+### 변경
+
+- GitHub Pages YAML Playground를 7개 탭으로 확장했습니다. 아티팩트 5종, 인메모리 `onSnapshot` 기반 라이브 샌드박스, 선택한 프리셋과 실시간으로 비교하는 Schema Diff입니다.
+
 ## [0.6.0] - 2026-12-30
 
 ### 추가
@@ -149,7 +161,8 @@
 - Zod 헬퍼(`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.1...v0.4.2

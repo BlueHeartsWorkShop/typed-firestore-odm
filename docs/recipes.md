@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="en" />
 
-Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.6.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
+Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.7.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
 
 Related: [Architecture](./architecture.md) · [Converters](./converters.md) · [Adapters](./adapters.md) · [Transactions & Errors](./transactions-and-errors.md) · [API Reference](./api.md)
 
@@ -176,7 +176,7 @@ For straightforward single-document archiving, `await user.archive()` is also av
 
 ## 6. Raw Firebase SDK alongside the ODM
 
-Use the ODM for typed writes and queries while retaining raw SDK features that it does not provide, such as real-time listeners, offline persistence, or Vector Search.
+Use the ODM for typed writes and queries while retaining raw SDK features that it does not provide, such as offline persistence or Vector Search. For converted realtime listeners, use the ODM's [`onSnapshot`](#_12-realtime-lists-with-soft-delete); use the SDK listener when you need SDK snapshot metadata.
 
 ```ts
 import { collection, getFirestore, onSnapshot } from 'firebase/firestore';
@@ -378,3 +378,44 @@ Or generate the pure `.d.ts` declaration directly from the CLI without Zod or Va
 ```sh
 pnpm exec typed-firestore-odm generate models.yaml --types-only -o src/odm.d.ts
 ```
+
+---
+
+## 12. Realtime lists with soft delete
+
+Keep a local view in sync by applying `meta.changes` instead of rebuilding it. Soft-deleted documents leave an active query as `removed`.
+
+```ts
+import { z } from 'zod';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+
+const Task = defineModel({
+  name: 'tasks',
+  schema: z.object({ title: z.string(), priority: z.number() }),
+  softDelete: true,
+});
+const tasks = Task.collection(createMemoryAdapter());
+const view = new Map<string, string>();
+
+const unsubscribe = tasks.orderBy('priority', 'desc').onSnapshot(
+  (items, meta) => {
+    for (const change of meta.changes) {
+      if (change.type === 'removed') view.delete(change.id);
+      else view.set(change.id, change.doc.title);
+    }
+  },
+  error => console.error(error),
+);
+
+await tasks.create({ title: 'Ship', priority: 2 }, 'ship'); // added
+await tasks.doc('ship').update({ title: 'Ship v0.7.0' });   // modified
+await tasks.doc('ship').softDelete();                       // removed
+await tasks.doc('ship').restore();                          // added
+
+unsubscribe(); // call when the view unmounts
+```
+
+- Use `items` when order matters; a `Map` updated from changes does not track position changes.
+- Active queries filter `deletedAt == null`, so documents without that field are not matched. On real Firestore, combining this filter with ordering can require a composite index.
+- With the Web SDK, a listener can fire for a pending local write where server timestamps still read as `null`. Allow `null` in read schemas that declare them.
+- For collection groups, IDs can repeat across parents. Key such a view by a value that is unique across parents, not by `change.id` alone.

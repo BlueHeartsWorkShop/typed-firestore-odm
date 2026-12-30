@@ -11,6 +11,36 @@
 
 **YAML-First, Prisma-style Firestore ODM for TypeScript.** Declare your models once in `models.yaml` and run them immediately with zero codegen via `@blueheartsworkshop/typed-firestore-odm/yaml` (no Zod or Valibot required), or optionally generate static TypeScript, Zod/Valibot schemas, `firestore.indexes.json`, `firestore.rules`, and test fixtures. Prefer code? The TypeScript-first API validates with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more). Every model runs on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
+## v0.7.0 Release Highlights (2026-12-30)
+
+- **Realtime `onSnapshot`**: Subscribe to documents, collections, collection groups, and queries on the Admin, Web, and Memory adapters, with converted data and `added` / `modified` / `removed` diffs.
+- **Schema Diff CLI**: Compare two YAML model versions, flag breaking changes, and get suggested migrations.
+
+```ts
+import { z } from 'zod';
+import { createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+
+const User = defineModel({ name: 'users', schema: z.object({ name: z.string(), score: z.number() }), softDelete: true });
+const users = User.collection(createMemoryAdapter());
+
+const unsubscribe = users.where('score', '>=', 1).onSnapshot(
+  (items, meta) => {
+    for (const change of meta.changes) console.log(change.type, change.id, change.doc.name);
+  },
+  error => console.error(error),
+);
+
+await users.create({ name: 'Ada', score: 1 }, 'ada'); // added
+await users.doc('ada').softDelete();                  // removed
+unsubscribe();
+```
+
+```sh
+pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --fail-on-breaking --suggest-migrations
+```
+
+See [Realtime subscriptions](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md) and [Schema Diff](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md).
+
 ## v0.6.0 Release Highlights (2026-12-30)
 
 - **Zero-codegen static typing (`Register` / `RegisteredModels`)**: Augment `Register` on `@blueheartsworkshop/typed-firestore-odm/yaml` or `./yaml/runtime` for Prisma/TanStack-style autocomplete and strict dot-path inference without generating runtime schema files.
@@ -31,11 +61,11 @@
 | `@blueheartsworkshop/typed-firestore-odm/web` | `createWebAdapter` | `firebase` >= 11 |
 | `@blueheartsworkshop/typed-firestore-odm/memory` | `createMemoryAdapter`, `MemoryAdapter` | No peer dependency |
 | `@blueheartsworkshop/typed-firestore-odm/zod` | `timestampSchema`, `dateOrTimestampSchema`, `fieldValueSchema`, `withFieldValueSchema`, `createModelSchemas` | `zod` |
-| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateTypeDeclarations`, `generateTypesFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `YamlModelError` (YAML → TS models & pure `.d.ts`) | No peer dependency (`yaml` is bundled) |
+| `@blueheartsworkshop/typed-firestore-odm/codegen` | `parseModelsYaml`, `generateTypeScript`, `generateFromYaml`, `generateTypeDeclarations`, `generateTypesFromYaml`, `generateFirestoreIndexes`, `generateIndexesFromYaml`, `diffModelsConfig`, `diffModelsYaml`, `formatSchemaDiff`, `YamlModelError` (YAML → TS models & pure `.d.ts`, schema diff) | No peer dependency (`yaml` is bundled) |
 | `@blueheartsworkshop/typed-firestore-odm/yaml` | `defineDatabaseFromYaml`, `loadDatabaseFromFile`, `buildModelsFromYaml`, `seedDatabase`, `loadModels`, `loadOdmConfig`, `Register`, `RegisteredModels` (Node zero-codegen runtime YAML ODM) | No peer dependency (`yaml` is bundled; Zod/Valibot **not** required) |
 | `@blueheartsworkshop/typed-firestore-odm/yaml/runtime` | `defineDatabaseFromConfig`, `buildModelsFromConfig`, `deserializeModelsConfig`, `Register`, `RegisteredModels` (Browser/Edge pure runtime) | No peer dependency (zero `node:fs`, zero `yaml` parser) |
 | `@blueheartsworkshop/typed-firestore-odm/vite` | `typedFirestoreYaml` (Vite / Rollup plugin: virtual YAML module, HMR, auto `.d.ts`) | No peer dependency (`yaml` bundled, build-time only) |
-| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `seed [input] --dry-run`, `odm.config.yaml` auto-discovery; `generate` supports `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check` | No peer dependency |
+| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `seed [input] --dry-run`, `diff <before> <after>`, `odm.config.yaml` auto-discovery; `generate` supports `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check` | No peer dependency |
 
 The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, or `zod`. All three are optional peer dependencies, so you install only what you use. The only runtime dependency is `@standard-schema/spec`.
 

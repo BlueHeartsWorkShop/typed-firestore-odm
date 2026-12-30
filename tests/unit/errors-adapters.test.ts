@@ -269,6 +269,7 @@ describe('MemoryAdapter hardening', () => {
       supportsBatchCreate: true,
       supportsServerProjection: true,
       supportsBatchGet: true,
+      supportsRealtime: true,
       maxBatchWrites: 500,
     });
 
@@ -372,6 +373,7 @@ describe('WebAdapter redesign', () => {
       supportsBatchCreate: false,
       supportsServerProjection: false,
       supportsBatchGet: false,
+      supportsRealtime: true,
       maxBatchWrites: 500,
       maxBatchCreateWrites: 20,
     });
@@ -445,6 +447,7 @@ describe('AdminAdapter hardening', () => {
       supportsBatchCreate: true,
       supportsServerProjection: true,
       supportsBatchGet: true,
+      supportsRealtime: true,
       maxBatchWrites: 500,
     });
 

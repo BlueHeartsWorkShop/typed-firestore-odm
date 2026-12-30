@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+### Added
+- Realtime subscriptions (`onSnapshot`) on the Admin, Web, and Memory adapters, exposed by `Document`, `Collection`, `CollectionGroup`, and `TypedQuery` (archive records through `archive.query().onSnapshot()`). Query listeners receive `meta.changes` (`SnapshotChange`: `added` / `modified` / `removed`), apply soft-delete filtering and read migrations, and return an `Unsubscribe` function.
+- Optional `FirestoreAdapter` methods `subscribeDocument`, `subscribeCollection`, and `subscribeCollectionGroup`, plus `AdapterCapabilities.supportsRealtime`.
+- Declarative Schema Diff & Migration Planner (`diffModelsConfig`, `diffModelsYaml`, `formatSchemaDiff`) in `@blueheartsworkshop/typed-firestore-odm/codegen`, and the CLI command `typed-firestore-odm diff <before> <after>` with `--json`, `--markdown`, `--fail-on-breaking`, and `--suggest-migrations`.
+
+### Changed
+- The GitHub Pages YAML Playground now has 7 tabs: the 5 artifacts, a Live Sandbox driven by in-memory `onSnapshot`, and a real-time Schema Diff against the selected preset.
+
 ## [0.6.0] - 2026-12-30
 
 ### Added
@@ -144,7 +154,8 @@ Initial clean-room release.
 - Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.1...v0.4.2

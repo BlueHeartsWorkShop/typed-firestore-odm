@@ -192,6 +192,7 @@ importExtension: ''         # 생성된 상대 import의 확장자: '' | '.js' |
 | `generate [input]` | TypeScript(및 색인, 규칙, 픽스처)를 생성합니다. `input`이 없으면 `odm.config.yaml`, `models.yaml`, `models.yml` 순서로 탐색합니다. 사용할 수 있는 옵션은 `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`입니다. |
 | `validate [input]` | 파일을 쓰지 않고 YAML(`include` 포함)을 파싱·검증합니다. 오류 시 종료 코드 1. |
 | `seed [input] [--dry-run] [--mode <set\|create>]` | `createMemoryAdapter()`에서만 시드를 검증합니다. 실제 Firestore나 Firestore Emulator에는 쓰지 않습니다. 기본 모드는 `set`입니다. `--dry-run`을 사용하면 CLI가 검증한 문서 수와 컬렉션 수를 출력합니다. |
+| `diff <before> <after> [--json\|--markdown] [--fail-on-breaking] [--suggest-migrations]` | 두 모델 파일 또는 디렉터리를 비교합니다. [Schema Diff & Migration Planner](#schema-diff)를 참고하세요. |
 
 ## YAML 문법 레퍼런스
 
@@ -862,6 +863,62 @@ export const users = usersModel.extend({
 ```
 
 `writeFilters`는 나가는 문서 데이터와 쓰기 컨텍스트를 받아 저장할 데이터를 반환합니다. `id`를 제거한 뒤, 검증 전에 실행되므로 입력을 정규화하는 데 씁니다. 스키마에 선언되지 않은 필드를 추가하는 데는 쓰지 마세요. 확장한 모델은 직접 관리하는 파일에 두고, 생성된 모델은 그 파일에서 import하세요.
+
+## Schema Diff & Migration Planner (`diff`) {#schema-diff}
+
+배포 전에 두 버전의 모델을 비교합니다. 각 입력은 YAML 파일 또는 모델 디렉터리입니다.
+
+```sh
+# 이전 버전을 준비합니다. 예: main 브랜치에서 가져오기
+git show main:models.yaml > models.before.yaml
+
+pnpm exec typed-firestore-odm diff models.before.yaml models.yaml
+pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --markdown --suggest-migrations
+pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --fail-on-breaking
+```
+
+| 옵션 | 의미 |
+| --- | --- |
+| `--json` | `SchemaDiffReport` 전체를 JSON으로 출력합니다. `--markdown`과 함께 쓸 수 없습니다. |
+| `--markdown` | 보고서를 Markdown으로 출력합니다. |
+| `--fail-on-breaking` | 호환성을 깨는 변경이 있으면 종료 코드 1로 끝냅니다. 입력·사용법 오류도 1입니다. |
+| `--suggest-migrations` | 텍스트 또는 Markdown 출력 뒤에 제안 마이그레이션 YAML을 덧붙입니다. `--json`에는 이미 포함되므로 효과가 없습니다. |
+
+예를 들어 `users.name`을 제거하고 필수 필드 `users.displayName: string`을 추가하면 다음과 같이 출력합니다.
+
+```text
+2 breaking, 0 non-breaking change(s)
+
+[breaking] users.displayName: Field added
+[breaking] users.name: Field removed
+```
+
+**호환성을 깨는(breaking) 변경**에는 모델·서브컬렉션·필드·union variant·enum 값·색인의 제거, 필수 필드 추가(기본값이 없고 `readOnly`가 아님), 타입·판별자·`ref` 대상 변경, `null`을 더 이상 허용하지 않거나 기본값 없이 필수가 된 필드, 새로 불변이 된 필드, 낮아진 `schemaVersion`, `rules`나 `softDelete`의 모든 변경이 포함됩니다.
+
+::: warning 한계
+모든 옵션을 비교하지는 않습니다. 범위·문자열 제약(`min`, `max`, `format`, `pattern`), 기본값, 컬렉션 `name`, `timestamps`의 변경은 보고하지 않으므로, 결과에 breaking 변경이 없어도 호환성이 보장되는 것은 아닙니다.
+:::
+
+### 제안 마이그레이션
+
+제안은 점 표기 모델 경로를 키로 하며 `default`, `drop`, `coerce` 연산을 사용합니다. 적용하기 전에 검토하세요.
+
+- 필드 이름 변경은 제거와 추가로 보이므로, 제안을 그대로 적용하면 **기존 데이터가 삭제됩니다**. 해당 연산을 `rename`으로 바꾸세요.
+- `default` 값은 `""`, `0`, `false` 같은 임시 값입니다.
+- 배열 원소, record 값, union variant는 마이그레이션을 직접 작성해야 합니다.
+- `toVersion`은 `after`의 `schemaVersion`이 `before`보다 이미 크면 그 값을, 그렇지 않으면 `before`의 `schemaVersion + 1`을 사용합니다(누락된 버전은 `1`로 간주). 단계를 모델의 `migrations`에 옮기고 `schemaVersion`을 그 이상으로 설정하세요.
+
+### Diff API
+
+```ts
+import { diffModelsYaml, formatSchemaDiff } from '@blueheartsworkshop/typed-firestore-odm/codegen';
+
+const report = diffModelsYaml(beforeYaml, afterYaml);
+console.log(formatSchemaDiff(report, { format: 'markdown' }));
+if (report.hasBreaking) console.log(report.suggestedMigrationsYaml);
+```
+
+`diffModelsConfig(before, after)`는 `loadModels(path).config`처럼 파싱된 `ModelsConfig` 객체를 비교합니다. diff 함수 자체는 Node.js API를 사용하지 않습니다. 보고서 타입은 [API 레퍼런스](./api.ko.md#schema-diff)를 참고하세요.
 
 ## 프로그래밍 API
 

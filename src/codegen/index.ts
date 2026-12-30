@@ -13,6 +13,8 @@ export { generateFirestoreRules, generateRulesFromYaml, validateRuleExpr } from 
 export type { GenerateRulesOptions } from './rules';
 export { generateFixtures, generateFixturesFromYaml } from './fixtures';
 export type { GenerateFixturesOptions } from './fixtures';
+export { diffModelsConfig, diffModelsYaml, formatSchemaDiff } from './diff';
+export type { SchemaChangeSeverity, SchemaChangeKind, SchemaChange, SchemaDiffReport } from './diff';
 export { YamlModelError } from './types';
 export type {
   SchemaLibrary,

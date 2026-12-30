@@ -1,4 +1,4 @@
-import type { AggregateResult, FirestoreAdapter } from '../adapters/types';
+import type { AggregateResult, FirestoreAdapter, SnapshotErrorHandler, Unsubscribe } from '../adapters/types';
 import type { FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue } from '../types/field-paths';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import { assertCollectionPath, getParentDocumentId, joinPath } from '../types/paths';
@@ -9,7 +9,8 @@ import type { ReadOptions } from './conversion';
 import type { AnyModel, BoundScopes, ModelCreateInput, ModelGetData } from './model-types';
 import { TypedQuery } from './query';
 import type {
-  PageResult, PaginateOptions, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions, TypedAggregateSpec,
+  PageResult, PaginateOptions, QuerySnapshotMeta, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions,
+  TypedAggregateSpec,
 } from './query';
 import { ArchiveCollection } from './archive-collection';
 import { Document } from './document';
@@ -65,6 +66,14 @@ export class Collection<in out TModel extends AnyModel> {
     return this.query().get(options);
   }
 
+  onSnapshot(
+    onNext: (items: readonly ModelGetData<TModel>[], meta: QuerySnapshotMeta<ModelGetData<TModel>>) => void,
+    onError?: SnapshotErrorHandler,
+    options?: ReadOptions,
+  ): Unsubscribe {
+    return this.query().onSnapshot(onNext, onError, options);
+  }
+
   /** The model's named scopes, each starting from a fresh query on this collection. */
   get scopes(): BoundScopes<NonNullable<TModel['scopes']>> {
     return bindScopes<TModel>(this.model.scopes, () => this.query());
@@ -87,6 +96,9 @@ export class Collection<in out TModel extends AnyModel> {
       [],
       false,
       this.parentId ?? null,
+      'active',
+      false,
+      this.adapter.subscribeCollection?.bind(this.adapter, this.path),
     );
     return spec === undefined ? query : query.apply(spec);
   }

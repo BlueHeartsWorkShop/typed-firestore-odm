@@ -1,4 +1,4 @@
-import type { FirestoreAdapter, SetOptions } from '../adapters/types';
+import type { DocumentSnapshotLike, FirestoreAdapter, SetOptions, SnapshotErrorHandler, Unsubscribe } from '../adapters/types';
 import {
   getDocumentIdFromPath, getDocumentParentId, getParentCollectionPath, joinPath, splitPath,
 } from '../types/paths';
@@ -6,7 +6,7 @@ import {
   assertPathSegment, prepareSetWrite, readModelData, readRaw, siblingCollectionPath, softDeleteUpdate, writeData,
 } from './conversion';
 import type { MergeSetOptions, ReadOptions } from './conversion';
-import { DocumentNotFoundError } from './errors';
+import { DocumentNotFoundError, UnsupportedOperationError } from './errors';
 import type {
   AnyModel, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelSetInput, ModelSubcollections, ModelUpdateInput,
 } from './model-types';
@@ -53,12 +53,37 @@ export class Document<in out TModel extends AnyModel> {
   }
 
   async get(options?: ReadOptions): Promise<ModelGetData<TModel> | undefined> {
-    const snapshot = await this.adapter.getDocument(this.path);
+    return this.readSnapshot(await this.adapter.getDocument(this.path), options);
+  }
+
+  private readSnapshot(snapshot: DocumentSnapshotLike, options?: ReadOptions): ModelGetData<TModel> | undefined {
     const raw = snapshot.exists ? snapshot.data() : undefined;
     if (raw === undefined) return undefined;
     const includeDeleted = options?.includeDeleted ?? this.defaultIncludeDeleted;
     if (!includeDeleted && isSoftDeleted(this.model, raw)) return undefined;
     return readModelData(this.model, snapshot, raw, options, this.parentId ?? null);
+  }
+
+  onSnapshot(
+    onNext: (data: ModelGetData<TModel> | undefined) => void,
+    onError?: SnapshotErrorHandler,
+    options?: ReadOptions,
+  ): Unsubscribe {
+    if (this.adapter.subscribeDocument === undefined) {
+      throw new UnsupportedOperationError('adapter does not support realtime subscriptions', { operation: 'onSnapshot' });
+    }
+
+    return this.adapter.subscribeDocument(this.path, snapshot => {
+      let data: ModelGetData<TModel> | undefined;
+      try {
+        data = this.readSnapshot(snapshot, options);
+      } catch (error) {
+        if (onError === undefined) throw error;
+        onError(error);
+        return;
+      }
+      onNext(data);
+    }, onError);
   }
 
   async getOrThrow(options?: ReadOptions): Promise<ModelGetData<TModel>> {

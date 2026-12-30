@@ -6,9 +6,14 @@ aside: false
 
 # YAML-First 인터랙티브 플레이그라운드
 
-단일 `models.yaml` 정의를 편집하면 브라우저에서 **5종의 프로덕션 아티팩트**(**`models.gen.ts`**, **`odm.d.ts`**, **`firestore.rules`**, **`firestore.indexes.json`**, **`fixtures.gen.ts`**)가 실시간으로 생성됩니다. `@blueheartsworkshop/typed-firestore-odm/codegen` 엔진이 로컬 브라우저에서 직접 실행되며 서버 왕복이 전혀 없습니다.
+단일 `models.yaml` 정의를 편집하며 브라우저에서 **7개 탭**을 실시간으로 사용할 수 있습니다. 프로덕션 아티팩트 5종(**`models.gen.ts`**, **`odm.d.ts`**, **`firestore.rules`**, **`firestore.indexes.json`**, **`fixtures.gen.ts`**)과 **라이브 샌드박스**, **Schema Diff**입니다. 모두 로컬에서 실행되며 서버 왕복이 전혀 없습니다.
 
 <YamlPlayground locale="ko" />
+
+## 라이브 샌드박스와 Schema Diff
+
+- **`live-sandbox`**: 작성한 YAML로 인메모리 데이터베이스를 만듭니다. 최상위 모델에서 시드를 불러오거나 문서를 생성·수정·삭제하면 `onSnapshot`이 `added` / `modified` / `removed`를 보고합니다. hook과 transform은 아무 동작도 하지 않는 함수로 대체되며, YAML을 편집하면 데이터베이스를 다시 만듭니다.
+- **`schema.diff.md`**: 작성한 YAML을 선택한 프리셋과 비교해 breaking·non-breaking 변경을 표시하고, 가능한 경우 마이그레이션을 제안합니다. [Schema Diff & Migration Planner](./yaml-codegen.ko.md#schema-diff)의 안내에 따라 검토하세요.
 
 ## 다음 단계
 

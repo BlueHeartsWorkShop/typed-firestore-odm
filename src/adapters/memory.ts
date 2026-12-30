@@ -27,9 +27,13 @@ import type {
   AggregateResult,
   AggregateSpec,
   DocumentSnapshotLike,
+  DocumentSnapshotListener,
   FirestoreAdapter,
   OdmObserver,
   QueryConstraintSpec,
+  QuerySnapshotListener,
+  SnapshotErrorHandler,
+  Unsubscribe,
 } from './types';
 
 type DocumentData = Record<string, unknown>;
@@ -40,6 +44,7 @@ const MEMORY_CAPABILITIES: AdapterCapabilities = Object.freeze({
   supportsServerProjection: true,
   supportsBatchGet: true,
   maxBatchWrites: MAX_BATCH_WRITES,
+  supportsRealtime: true,
 });
 
 function hasExactKeys(value: object, k1: string, k2: string): boolean {
@@ -169,6 +174,50 @@ function cloneValue(value: unknown): unknown {
 
 function cloneData(data: DocumentData): DocumentData {
   return cloneDataInner(data, new WeakSet());
+}
+
+function serializeForDiff(value: unknown, seen = new WeakSet<object>()): string {
+  if (value === null) return 'null';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value !== 'object') {
+    return `${typeof value}:${Object.is(value, -0) ? '-0' : JSON.stringify(String(value))}`;
+  }
+  if (value instanceof Date) return `date:${value.getTime()}`;
+  if (isTimestampLike(value)) {
+    return `timestamp:[${serializeForDiff(value.seconds)},${serializeForDiff(value.nanoseconds)}]`;
+  }
+  if (value instanceof Uint8Array) return `bytes:[${value.join(',')}]`;
+  if (value instanceof RegExp) return `regexp:[${JSON.stringify(value.source)},${value.flags}]`;
+  if (isDocRefLike(value)) return `ref:${JSON.stringify(value.path)}`;
+  if (isGeoPointLike(value)) {
+    return `geopoint:[${serializeForDiff(value.latitude)},${serializeForDiff(value.longitude)}]`;
+  }
+
+  if (seen.has(value)) return 'circular';
+  seen.add(value);
+  try {
+    if (value instanceof Map) {
+      const entries = [...value].map(([key, entry]) =>
+        `[${serializeForDiff(key, seen)},${serializeForDiff(entry, seen)}]`);
+      return `map:[${entries.sort().join(',')}]`;
+    }
+    if (value instanceof Set) {
+      const entries = [...value].map(entry => serializeForDiff(entry, seen));
+      return `set:[${entries.sort().join(',')}]`;
+    }
+    if (Array.isArray(value)) {
+      const entries = Array.from(value, (entry, index) =>
+        Object.hasOwn(value, index) ? serializeForDiff(entry, seen) : 'hole');
+      return `[${entries.join(',')}]`;
+    }
+
+    const record = value as Record<string, unknown>;
+    const fields = Object.keys(record).sort().map(key =>
+      `${JSON.stringify(key)}:${serializeForDiff(record[key], seen)}`);
+    return `{${fields.join(',')}}`;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 function ownValue(data: unknown, key: string): unknown {
@@ -764,6 +813,91 @@ export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryA
   const { observer } = options;
   const ignoreUndefined = options.ignoreUndefinedProperties === true;
   let store: Store = new Map();
+
+  type DocListenerEntry = {
+    active: boolean;
+    path: string;
+    lastKey: string | undefined;
+    onNext: DocumentSnapshotListener;
+    onError?: SnapshotErrorHandler | undefined;
+  };
+  type QueryListenerEntry = {
+    active: boolean;
+    target: string;
+    isGroup: boolean;
+    constraints: readonly QueryConstraintSpec[];
+    lastKey: string | undefined;
+    onNext: QuerySnapshotListener;
+    onError?: SnapshotErrorHandler | undefined;
+  };
+  const docListeners = new Set<DocListenerEntry>();
+  const queryListeners = new Set<QueryListenerEntry>();
+
+  function emitDoc(entry: DocListenerEntry): void {
+    if (!entry.active) return;
+    let snap: DocumentSnapshotLike;
+    let key: string;
+    try {
+      snap = snapshot(entry.path, store.get(entry.path));
+      key = snap.exists ? '1:' + serializeForDiff(snap.data()) : '0';
+    } catch (err) {
+      entry.onError?.(err);
+      return;
+    }
+    if (entry.lastKey === key) return;
+    entry.lastKey = key;
+    if (!entry.active) return;
+    entry.onNext(snap);
+  }
+
+  function emitQuery(entry: QueryListenerEntry): void {
+    if (!entry.active) return;
+    let snaps: DocumentSnapshotLike[];
+    let key: string;
+    try {
+      snaps = runQuery(store, entry.constraints, entry.target, entry.isGroup);
+      key = serializeForDiff(snaps.map(snap => [snap.path, snap.data()]));
+    } catch (err) {
+      entry.onError?.(err);
+      return;
+    }
+    if (entry.lastKey === key) return;
+    entry.lastKey = key;
+    if (!entry.active) return;
+    entry.onNext(snaps);
+  }
+
+  function notifyListeners(): void {
+    for (const entry of [...docListeners]) emitDoc(entry);
+    for (const entry of [...queryListeners]) emitQuery(entry);
+  }
+
+  function subscribeQuery(
+    target: string,
+    isGroup: boolean,
+    constraints: readonly QueryConstraintSpec[],
+    onNext: QuerySnapshotListener,
+    onError: SnapshotErrorHandler | undefined,
+    start: number,
+  ): Unsubscribe {
+    const entry: QueryListenerEntry = {
+      active: true, target, isGroup, constraints: [...constraints], lastKey: undefined, onNext, onError,
+    };
+    queryListeners.add(entry);
+    queueMicrotask(() => emitQuery(entry));
+    safeNotify(() => observer?.onOperation?.({
+      adapter: 'memory',
+      operation: isGroup ? 'subscribeCollectionGroup' : 'subscribeCollection',
+      path: target,
+      durationMs: Date.now() - start,
+      ok: true,
+    }));
+    return () => {
+      entry.active = false;
+      queryListeners.delete(entry);
+    };
+  }
+
   function commit(writes: readonly Write[]): void {
     const next = new Map(store);
     const now = MemoryTimestamp.now();
@@ -780,6 +914,7 @@ export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryA
       }
     }
     store = next;
+    notifyListeners();
   }
 
   return {
@@ -872,6 +1007,30 @@ export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryA
       async () => runQuery(store, constraints, id, true),
       { path: id, docCount: snaps => snaps.length },
     ),
+    subscribeDocument: (path, onNext, onError): Unsubscribe => {
+      const start = Date.now();
+      const normalized = normalizePath(path);
+      const entry: DocListenerEntry = { active: true, path: normalized, lastKey: undefined, onNext, onError };
+      docListeners.add(entry);
+      queueMicrotask(() => emitDoc(entry));
+      safeNotify(() => observer?.onOperation?.({
+        adapter: 'memory',
+        operation: 'subscribeDocument',
+        path: normalized,
+        durationMs: Date.now() - start,
+        ok: true,
+      }));
+      return () => {
+        entry.active = false;
+        docListeners.delete(entry);
+      };
+    },
+    subscribeCollection: (path, constraints, onNext, onError) => {
+      const start = Date.now();
+      return subscribeQuery(normalizePath(path), false, constraints, onNext, onError, start);
+    },
+    subscribeCollectionGroup: (collectionId, constraints, onNext, onError) =>
+      subscribeQuery(collectionId, true, constraints, onNext, onError, Date.now()),
     aggregateCollection: (path, spec, constraints = []) => {
       const normalized = normalizePath(path);
       return observeOperation(
@@ -978,7 +1137,10 @@ export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryA
     ),
     encodeValue: cloneValue,
     nowTimestamp: MemoryTimestamp.now,
-    clear: () => { store = new Map(); },
+    clear: () => {
+      store = new Map();
+      notifyListeners();
+    },
     dump: () => new Map([...store].map(([path, data]) => [path, cloneData(data)])),
   };
 }

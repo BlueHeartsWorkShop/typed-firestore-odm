@@ -53,6 +53,7 @@ export interface AdapterCapabilities {
   readonly supportsBatchGet: boolean;
   readonly maxBatchWrites: number;
   readonly maxBatchCreateWrites?: number | undefined;
+  readonly supportsRealtime?: boolean | undefined;
 }
 
 export interface OdmOperationEvent {
@@ -105,8 +106,30 @@ export interface FirestoreAdapter {
   ): Promise<AggregateResult<TSpec>>;
   createBatch(): AdapterBatch;
   runTransaction<T>(callback: (transaction: AdapterTransaction) => T | Promise<T>): Promise<T>;
+  subscribeDocument?(
+    path: string,
+    onNext: DocumentSnapshotListener,
+    onError?: SnapshotErrorHandler,
+  ): Unsubscribe;
+  subscribeCollection?(
+    path: string,
+    constraints: readonly QueryConstraintSpec[],
+    onNext: QuerySnapshotListener,
+    onError?: SnapshotErrorHandler,
+  ): Unsubscribe;
+  subscribeCollectionGroup?(
+    collectionId: string,
+    constraints: readonly QueryConstraintSpec[],
+    onNext: QuerySnapshotListener,
+    onError?: SnapshotErrorHandler,
+  ): Unsubscribe;
   encodeValue(value: unknown): unknown;
   nowTimestamp(): TimestampLike;
 }
+
+export type Unsubscribe = () => void;
+export type SnapshotErrorHandler = (error: unknown) => void;
+export type DocumentSnapshotListener = (snapshot: DocumentSnapshotLike) => void;
+export type QuerySnapshotListener = (snapshots: readonly DocumentSnapshotLike[]) => void;
 
 export type Adapter = FirestoreAdapter;

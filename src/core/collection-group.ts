@@ -1,11 +1,12 @@
-import type { AggregateResult, FirestoreAdapter } from '../adapters/types';
+import type { AggregateResult, FirestoreAdapter, SnapshotErrorHandler, Unsubscribe } from '../adapters/types';
 import type {
   FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue,
 } from '../types/field-paths';
 import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
 import { TypedQuery } from './query';
 import type {
-  PageResult, PaginateOptions, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions, TypedAggregateSpec,
+  PageResult, PaginateOptions, QuerySnapshotMeta, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions,
+  TypedAggregateSpec,
 } from './query';
 import { bindScopes } from './conversion';
 import type { ReadOptions } from './conversion';
@@ -39,6 +40,10 @@ export class CollectionGroup<TModel extends AnyModel> {
       (aggregate, constraints) => this.adapter.aggregateCollectionGroup(this.collectionId, aggregate, constraints),
       [],
       true,
+      undefined,
+      'active',
+      false,
+      this.adapter.subscribeCollectionGroup?.bind(this.adapter, this.collectionId),
     );
     return spec === undefined ? query : query.apply(spec);
   }
@@ -89,6 +94,14 @@ export class CollectionGroup<TModel extends AnyModel> {
 
   getAll(options?: ReadOptions): Promise<readonly ModelGetData<TModel>[]> {
     return this.query().get(options);
+  }
+
+  onSnapshot(
+    onNext: (items: readonly ModelGetData<TModel>[], meta: QuerySnapshotMeta<ModelGetData<TModel>>) => void,
+    onError?: SnapshotErrorHandler,
+    options?: ReadOptions,
+  ): Unsubscribe {
+    return this.query().onSnapshot(onNext, onError, options);
   }
 
   aggregate<TSpec extends TypedAggregateSpec<ModelGetData<TModel>>>(spec: TSpec): Promise<AggregateResult<TSpec>> {
