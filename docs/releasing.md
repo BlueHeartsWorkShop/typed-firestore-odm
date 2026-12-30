@@ -1,94 +1,91 @@
 [한국어](./releasing.ko.md)
 
-# Releasing
+# Releasing {#releasing}
 
-How to prepare and publish a version of `typed-firestore-odm`. Related: [Architecture](./architecture.md) · [API reference](./api.md)
+Prepare, verify, and publish a version of `@blueheartsworkshop/typed-firestore-odm`. The [Release workflow](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/.github/workflows/release.yml) takes the version from `package.json` and publishes to npm through OIDC Trusted Publishing.
 
-![Release pipeline](./images/releasing-pipeline-en.svg)
+<ReferenceDiagram variant="release-pipeline" locale="en" />
 
-## Release checklist
+::: important Release entry point
+Run **Actions → Release → Run workflow** on `main`. With `publish` enabled, the workflow handles npm publishing first, then creates the tag and GitHub Release. A tag push or GitHub Release event does not trigger publishing.
+:::
 
-- [ ] The working tree is clean and on `main`.
-- [ ] The version follows [Semantic Versioning](https://semver.org/) (before 1.0, breaking changes bump the minor version).
-- [ ] `package.json`, both changelogs, both READMEs and `AGENTS.md` are updated.
-- [ ] Both languages of every changed document are updated.
-- [ ] All verification commands pass.
-- [ ] The package contents are reviewed (`npm pack --dry-run`).
-- [ ] Publishing is approved by the maintainer.
+## 1. Prepare the release commit {#_1-prepare-the-release-commit}
 
-## Bilingual documentation policy
+1. Set `version` in `package.json` according to [Semantic Versioning](https://semver.org/). Before 1.0, use a minor bump for breaking changes.
+2. Add the same dated `## [X.Y.Z] - YYYY-MM-DD` release heading to `CHANGELOG.md` and `CHANGELOG.ko.md`, with matching entries in each language. Update the version recorded in `AGENTS.md`.
+3. For public API or behavior changes, update both READMEs and the affected guides in the same commit. Keep headings, tables, examples, and callouts aligned across languages. Review the [API reference](./api.md) for changes to public exports and options.
+4. Merge the release commit into `main`. Confirm that **CI** passed for the commit you intend to publish.
 
-- Each document in `docs/` is a pair: `<name>.md` (English) and `<name>.ko.md` (Korean), linked at the top.
-- Both change in the **same commit**, with the same headings, tables, code samples and warnings.
-- Code, identifiers, paths and commands are identical in both.
-- `README.md` / `README.ko.md` and `CHANGELOG.md` / `CHANGELOG.ko.md` are pairs too.
-- A change to public exports, options or behavior under `src/` requires updating [api](./api.md) and any affected guide.
+## 2. Run the verification gates {#_2-run-the-verification-gates}
 
-## Version bump workflow
+| Workflow | Trigger | Toolchain | Verification and output |
+| --- | --- | --- | --- |
+| [CI](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/.github/workflows/ci.yml) | Pull request or push to `main` | Node.js 22, pnpm 12, Temurin JDK 25 | Runs the shared checks below, including the Firestore Emulator tests. |
+| [Release](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/.github/workflows/release.yml) | Manual dispatch on `main` | Node.js 24, pnpm 12, Temurin JDK 25, npm upgraded with `npm install -g npm@latest` | Runs the shared checks, smoke-tests built entrypoints, then performs a publish dry run or a live release. |
+| [Deploy Docs](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/.github/workflows/docs.yml) | Push to `main` or manual dispatch | Node.js 22, pnpm 12 | Runs `pnpm docs:build`, uploads `docs/.vitepress/dist`, and deploys it to GitHub Pages. |
 
-1. **`package.json`** — change `version`.
-2. **`CHANGELOG.md`** — add a dated section:
-
-   ```markdown
-   ## [0.2.0] - YYYY-MM-DD
-   ### Added
-   ### Changed
-   ### Fixed
-   ### Removed
-   ```
-
-3. **`CHANGELOG.ko.md`** — add the matching section with the same entries in Korean.
-4. **`AGENTS.md`** — update the recorded version and anything about structure or commands that changed.
-
-Also update `README.md` and `README.ko.md` when usage changes.
-
-## Verification
-
-| Command | Checks | Requires |
-| --- | --- | --- |
-| `pnpm check:release` | Versions, document pairs, export targets | — |
-| `pnpm typecheck` | `tsc --noEmit` | — |
-| `pnpm build` | ESM, CJS and declarations in `dist/` | — |
-| `pnpm test` | Unit tests | — |
-| `pnpm test:emulator:exec` | Admin and Web integration tests | JDK 21, network for `npx` |
-
-`pnpm check:release` runs `scripts/check-release.mjs`, which fails if:
-
-- the newest released `## [X.Y.Z]` heading in either changelog differs from the `package.json` version (`[Unreleased]` is ignored);
-- either language of `README`, `CHANGELOG` or a `docs/` guide is missing (file names are case-sensitive);
-- an `exports`, `main`, `module` or `types` target is outside `dist/`, or is missing from a built `dist/`.
-
-It does not check `AGENTS.md` or whether the two languages say the same thing. Run it again after `build`, so that export files are actually verified.
+All three workflows run on `ubuntu-latest` and install with `pnpm install --frozen-lockfile`. Reproduce the shared **CI** and **Release** checks in this order. See [Firestore Emulator integration tests](./testing.md) for test setup.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check:release
 pnpm typecheck
 pnpm build
 pnpm check:release
 pnpm test
 pnpm test:emulator:exec
-npm pack --dry-run
 ```
 
-The package publishes `dist`, `README.md` and `LICENSE` (the `files` field in `package.json`).
+`pnpm check:release` runs `scripts/check-release.mjs` and exits with an error when any of these checks fail.
 
-## GitHub Actions Release Workflow
+| Check | Rule |
+| --- | --- |
+| Changelog versions | The first `## [X.Y.Z]` release heading in each changelog must match `package.json`. The script skips `[Unreleased]`. |
+| Document pairs | Both languages of `README`, `CHANGELOG`, and each guide listed in the script must exist at their exact-case paths. |
+| Package entrypoints | `exports` must be present. The script walks nested target objects and checks `main`, `module`, and `types` when present. It rejects `null` and other non-string, non-object targets. Each string target must point under `dist/`. If `dist/` exists, the target must exist at its exact-case path. |
 
-A reusable GitHub Actions workflow (`/.github/workflows/release.yml`) orchestrates the release process. It is triggered manually from the **Actions** tab with an optional `publish` input (default `false`):
+Run the release check after the build so it verifies files on disk. Review translation parity and the `AGENTS.md` version separately.
 
-- **`publish = false`** (dry run): validates the build, runs typecheck, build, and all tests, then performs a dry-run publish. No tag or GitHub Release is created.
-- **`publish = true`**: full release. After successful verification, the workflow publishes to npm with provenance, creates a Git tag `v$VERSION` (skipping if already exists), and creates a GitHub Release with generated notes.
+After the shared checks, **Release** imports `dist/index.mjs` and `dist/adapters/memory.mjs` as ESM and loads `dist/index.cjs` through CommonJS. To inspect the npm payload locally, run `npm pack --dry-run` after building. Check for the compiled `dist/` files, both READMEs, both changelogs, and `LICENSE`, as listed in `package.json`.
 
-The workflow enforces `if: github.ref == 'refs/heads/main'` and uses npm OIDC Trusted Publishing via the `npm` GitHub environment (no `NPM_TOKEN` secret required). See `.github/workflows/release.yml` for the full definition.
+## 3. Bootstrap npm Trusted Publishing {#_3-bootstrap-npm-trusted-publishing}
 
-## Publish
+Perform this setup once for a package that does not yet exist on npm. If the package already exists, start with step 2.
 
-```sh
-git commit -am "chore: release vX.Y.Z"
-git tag vX.Y.Z
-git push origin main vX.Y.Z
-pnpm publish --access public
-```
+1. **Create the package on npm.** From a verified build, sign in locally as an npm maintainer with publish access to the scope and publish the first version.
 
-`git commit -a` does not include new files; `git add` them first. Publishing to npm cannot be cleanly undone, so publish only after the checklist is complete.
+   ```sh
+   npm login
+   npm publish --access public
+   ```
+
+2. **Register the GitHub Actions workflow.** Use npm CLI 11.15.0 or later and an npm account with package write access and 2FA enabled. Run the following command and complete the 2FA prompt. See the [npm trust CLI reference](https://docs.npmjs.com/cli/v11/commands/npm-trust/).
+
+   ```sh
+   npm trust github @blueheartsworkshop/typed-firestore-odm \
+     --repository BlueHeartsWorkShop/typed-firestore-odm \
+     --file release.yml \
+     --environment npm \
+     --allow-publish
+   ```
+
+3. **Run Release from `main`.** Follow the dry-run and publish sequence below. If `package.json` still points to the version published locally in step 1, **Release** skips the npm upload and creates the missing tag and GitHub Release. The first OIDC publish and its provenance require a version that is still unpublished.
+
+The `release` job runs in the GitHub environment named `npm`. Its `id-token: write` permission lets GitHub issue the OIDC identity npm verifies against the repository, workflow filename, and environment registered above. The resulting short-lived credential authorizes the publish, and `--provenance` records the build's origin with the public npm release. See [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/).
+
+## 4. Dry run and publish {#_4-dry-run-and-publish}
+
+1. In **Actions → Release → Run workflow**, select `main` and leave `publish` off. This is the default. Inspect the verification, smoke-test, and publish dry-run logs.
+2. Confirm the version and commit on `main` and obtain maintainer approval. Dispatch **Release** again from `main` with `publish` enabled. Each dispatch checks out the selected branch anew, so confirm the commit again if `main` advanced.
+3. Verify the version and provenance on [npm](https://www.npmjs.com/package/@blueheartsworkshop/typed-firestore-odm) for an OIDC publish. Confirm that `vX.Y.Z` points to the release commit and that the [GitHub Release](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/releases) has the generated notes. Check **Deploy Docs** separately if the release includes documentation changes.
+
+| Mode | Publish behavior | Tag and GitHub Release |
+| --- | --- | --- |
+| `publish: false` | `pnpm publish --access public --no-git-checks --dry-run` | Skips both. |
+| `publish: true` | Checks the exact version with `npm view "${PKG_NAME}@${VERSION}" version` and skips the upload if it already exists. Otherwise runs `pnpm publish --access public --no-git-checks --provenance`. | Creates and pushes `v$VERSION`, then generates GitHub Release notes. An existing tag skips this entire step. |
+
+A version containing `-` adds `--tag next` to the publish command in both modes and marks the GitHub Release as a prerelease when it is created.
+
+::: warning Retrying a partial release
+If the npm upload succeeded but tagging failed, verify that `main` still points to the intended release commit before rerunning. The workflow skips the existing npm version. If the tag exists and only the GitHub Release is missing, verify the tag points to the intended commit and create the GitHub Release from that tag. A rerun skips the entire tag and release step once the tag exists.
+:::

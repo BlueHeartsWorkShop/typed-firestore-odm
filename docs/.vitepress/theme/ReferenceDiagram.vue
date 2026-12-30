@@ -13,204 +13,190 @@ const props = withDefaults(
 );
 
 const isKo = computed(() => props.locale === 'ko');
+const diagramTitle = computed(() =>
+  props.variant === 'api-entrypoints'
+    ? (isKo.value ? '패키지 엔트리포인트와 주요 API' : 'Package entrypoints and key APIs')
+    : (isKo.value ? 'CI 검증과 npm OIDC 릴리스' : 'CI verification and npm OIDC release'),
+);
 </script>
 
 <template>
   <figure class="dg-root">
-    <!-- ================================================================
-         1. API ENTRYPOINTS & SURFACE MAP
-         ================================================================ -->
     <template v-if="variant === 'api-entrypoints'">
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
             <span class="dg-pill-amber">API SURFACE · v0.5.0</span>
-            <span class="dg-mono-muted">7 Isolated Subpath Entrypoints + CLI Binary</span>
+            <span class="dg-mono-muted">package.json</span>
           </div>
-          <div class="dg-hero-title">
-            {{ isKo ? '패키지 엔트리포인트 맵 & 의존성 격리 경계' : 'Package Entrypoint Map & Dependency Isolation Boundaries' }}
-          </div>
+          <div class="dg-hero-title">{{ diagramTitle }}</div>
           <div class="dg-hero-sub">
-            {{
-              isKo
-                ? '각 서브패스는 필요한 런타임 의존성만 격리하여 브라우저·서버·테스트·CI 번들을 최소화합니다'
-                : 'Each subpath isolates its own runtime dependencies so browser, server, test, and CI bundles stay minimal'
-            }}
+            {{ isKo ? '루트와 6개 서브패스는 ESM과 CommonJS를 지원합니다. CLI는 별도 실행 파일입니다.' : 'The root and six subpaths support ESM and CommonJS. The CLI is a separate executable.' }}
           </div>
         </div>
 
-        <svg
-          class="dg-svg"
-          viewBox="0 0 960 320"
-          role="img"
-          :aria-label="isKo ? 'API 엔트리포인트 맵' : 'API entrypoint map'"
-        >
-          <defs>
-            <marker id="ae-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
-            </marker>
-            <marker id="ae-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
-            </marker>
-          </defs>
+        <div class="dg-scroll">
+          <svg class="dg-svg" viewBox="0 0 960 364" role="img" :aria-label="diagramTitle">
+            <title>{{ diagramTitle }}</title>
 
-          <!-- Root Package -->
-          <rect x="20" y="18" width="920" height="74" rx="12" class="svg-node-amber" />
-          <rect x="36" y="32" width="62" height="20" rx="10" class="svg-badge-amber-bg" />
-          <text x="67" y="45.5" text-anchor="middle" class="svg-mono svg-badge-amber-tx">ROOT</text>
-          <text x="110" y="47" class="svg-mono svg-node-title">@blueheartsworkshop/typed-firestore-odm</text>
-          <text x="580" y="47" class="svg-mono svg-amber-sm">Zero Firebase · Zero Zod · Zero yaml</text>
-          <text x="36" y="74" class="svg-node-sub">
-            defineModel · defineSchema · createDatabase · Collection · Document · TypedQuery · ConverterPipeline · Sentinels · Errors · MemoryAdapter
-          </text>
+            <!-- Root package -->
+            <rect x="20" y="18" width="920" height="108" rx="12" class="svg-node-amber" />
+            <rect x="36" y="32" width="62" height="24" rx="12" class="svg-badge-amber-bg" />
+            <text x="67" y="47.5" text-anchor="middle" class="svg-mono svg-badge-amber-tx">ROOT</text>
+            <text x="110" y="48" class="svg-mono svg-node-title">@blueheartsworkshop/typed-firestore-odm</text>
+            <text x="36" y="74" class="svg-mono svg-node-sub">
+              defineModel · defineSchema · createDatabase · Collection
+            </text>
+            <text x="36" y="90" class="svg-mono svg-node-sub">
+              Document · TypedQuery · ConverterPipeline · createMemoryAdapter
+            </text>
+            <text x="36" y="110" class="svg-amber-sm">
+              {{ isKo ? '코어의 외부 런타임 의존성 0개 · Standard Schema는 타입으로만 사용' : 'Zero external runtime dependencies in core · Standard Schema is type-only' }}
+            </text>
 
-          <!-- Vertical connectors -->
-          <line x1="168" y1="92" x2="168" y2="122" class="svg-edge-amber" marker-end="url(#ae-amber)" />
-          <line x1="480" y1="92" x2="480" y2="122" class="svg-edge-blue" marker-end="url(#ae-blue)" />
-          <line x1="792" y1="92" x2="792" y2="122" class="svg-edge-amber" marker-end="url(#ae-amber)" />
+            <!-- Adapters -->
+            <rect x="20" y="144" width="296" height="202" rx="12" class="svg-band" />
+            <text x="36" y="166" class="svg-zone-label">{{ isKo ? 'Firestore 어댑터' : 'FIRESTORE ADAPTERS' }}</text>
 
-          <!-- Column 1: Adapters -->
-          <rect x="20" y="126" width="296" height="176" rx="12" class="svg-band" />
-          <text x="36" y="148" class="svg-zone-label">ADAPTERS (RUNTIME I/O)</text>
+            <rect x="34" y="178" width="268" height="44" rx="8" class="svg-node-amber" />
+            <text x="46" y="196" class="svg-mono svg-chip-tx">./admin</text>
+            <text x="46" y="212" class="svg-mono svg-node-sub">createAdminAdapter · firebase-admin</text>
 
-          <rect x="34" y="160" width="268" height="38" rx="8" class="svg-node-amber" />
-          <text x="46" y="183" class="svg-mono svg-chip-tx">./admin</text>
-          <text x="122" y="183" class="svg-node-sub">createAdminAdapter (Node)</text>
+            <rect x="34" y="230" width="268" height="44" rx="8" class="svg-node-blue" />
+            <text x="46" y="248" class="svg-mono svg-chip-tx">./web</text>
+            <text x="46" y="264" class="svg-mono svg-node-sub">createWebAdapter · firebase/firestore</text>
 
-          <rect x="34" y="206" width="268" height="38" rx="8" class="svg-node-blue" />
-          <text x="46" y="229" class="svg-mono svg-blue-title">./web</text>
-          <text x="122" y="229" class="svg-node-sub">createWebAdapter (Browser)</text>
+            <rect x="34" y="282" width="268" height="50" rx="8" class="svg-node-emerald" />
+            <text x="46" y="301" class="svg-mono svg-chip-tx">./memory</text>
+            <text x="46" y="319" class="svg-mono svg-node-sub">createMemoryAdapter · MemoryTimestamp</text>
 
-          <rect x="34" y="252" width="268" height="38" rx="8" class="svg-node-emerald" />
-          <text x="46" y="275" class="svg-mono svg-emerald-sub">./memory</text>
-          <text x="122" y="275" class="svg-node-sub">createMemoryAdapter (Tests)</text>
+            <!-- YAML and code generation -->
+            <rect x="332" y="144" width="296" height="202" rx="12" class="svg-band-blue" />
+            <text x="348" y="166" class="svg-zone-label">{{ isKo ? 'YAML 런타임과 코드 생성' : 'YAML RUNTIME & CODE GENERATION' }}</text>
 
-          <!-- Column 2: YAML & Codegen -->
-          <rect x="332" y="126" width="296" height="176" rx="12" class="svg-band-blue" />
-          <text x="348" y="148" class="svg-zone-label">YAML-FIRST &amp; CODEGEN</text>
+            <rect x="346" y="178" width="268" height="68" rx="8" class="svg-node" />
+            <text x="358" y="198" class="svg-mono svg-chip-tx">./yaml</text>
+            <text x="358" y="217" class="svg-mono svg-node-sub">defineDatabaseFromYaml</text>
+            <text x="358" y="233" class="svg-mono svg-node-sub">loadDatabaseFromFile · seedDatabase</text>
 
-          <rect x="346" y="160" width="268" height="58" rx="8" class="svg-node" />
-          <text x="358" y="182" class="svg-mono svg-chip-tx">./yaml</text>
-          <text x="358" y="202" class="svg-node-sub">defineDatabaseFromYaml · seedDatabase</text>
+            <rect x="346" y="254" width="268" height="78" rx="8" class="svg-node" />
+            <text x="358" y="274" class="svg-mono svg-chip-tx">./codegen</text>
+            <text x="358" y="293" class="svg-mono svg-node-sub">generateFromYaml · generateFixtures</text>
+            <text x="358" y="309" class="svg-mono svg-node-sub">generateFirestoreRules</text>
+            <text x="358" y="325" class="svg-mono svg-node-sub">generateFirestoreIndexes</text>
 
-          <rect x="346" y="228" width="268" height="62" rx="8" class="svg-node" />
-          <text x="358" y="250" class="svg-mono svg-chip-tx">./codegen</text>
-          <text x="358" y="270" class="svg-node-sub">generateFromYaml · Rules · Indexes · Fixtures</text>
+            <!-- Schema helpers and package executable -->
+            <rect x="644" y="144" width="296" height="202" rx="12" class="svg-band-amber" />
+            <text x="660" y="166" class="svg-zone-label">{{ isKo ? '스키마 헬퍼와 CLI' : 'SCHEMA HELPERS & CLI' }}</text>
 
-          <!-- Column 3: Helpers & CLI -->
-          <rect x="644" y="126" width="296" height="176" rx="12" class="svg-band-amber" />
-          <text x="660" y="148" class="svg-zone-label">SCHEMA HELPERS &amp; CLI</text>
+            <rect x="658" y="178" width="268" height="68" rx="8" class="svg-node" />
+            <text x="670" y="198" class="svg-mono svg-chip-tx">./zod</text>
+            <text x="670" y="217" class="svg-mono svg-node-sub">timestampSchema · createModelSchemas</text>
+            <text x="670" y="233" class="svg-mono svg-node-sub">withFieldValueSchema</text>
 
-          <rect x="658" y="160" width="268" height="58" rx="8" class="svg-node" />
-          <text x="670" y="182" class="svg-mono svg-chip-tx">./zod</text>
-          <text x="670" y="202" class="svg-node-sub">timestampSchema · withFieldValueSchema</text>
-
-          <rect x="658" y="228" width="268" height="62" rx="8" class="svg-node-amber" />
-          <text x="670" y="250" class="svg-mono svg-node-title">bin: typed-firestore-odm</text>
-          <text x="670" y="270" class="svg-amber-sm">init · generate · validate · seed</text>
-        </svg>
+            <rect x="658" y="254" width="268" height="78" rx="8" class="svg-node-amber" />
+            <text x="670" y="275" class="svg-mono svg-node-title">typed-firestore-odm</text>
+            <text x="670" y="294" class="svg-mono svg-node-sub">bin → dist/cli.mjs</text>
+            <text x="670" y="313" class="svg-mono svg-amber-sm">init · generate · validate · seed</text>
+          </svg>
+        </div>
       </div>
     </template>
 
-    <!-- ================================================================
-         2. RELEASE PIPELINE (OIDC Trusted Publishing)
-         ================================================================ -->
     <template v-else-if="variant === 'release-pipeline'">
       <div class="dg-shell">
         <div class="dg-hero-bar">
           <div class="dg-hero-top">
-            <span class="dg-pill-amber">RELEASE PIPELINE · OIDC TRUSTED PUBLISHING</span>
-            <span class="dg-mono-muted">.github/workflows/{ci,release,docs}.yml</span>
+            <span class="dg-pill-amber">RELEASE PIPELINE · v0.5.0</span>
+            <span class="dg-mono-muted">.github/workflows/</span>
           </div>
-          <div class="dg-hero-title">
-            {{ isKo ? '토큰 없는 npm OIDC Trusted Publishing & 문서 자동 배포 파이프라인' : 'Tokenless npm OIDC Trusted Publishing & Docs Deployment Pipeline' }}
-          </div>
+          <div class="dg-hero-title">{{ diagramTitle }}</div>
           <div class="dg-hero-sub">
-            {{
-              isKo
-                ? '로컬 검증 게이트 → 태그 푸시 → GitHub Actions OIDC 서명 배포(--provenance) → GitHub Pages 자동 동기화'
-                : 'Local release gates → git tag push → GitHub Actions OIDC publish (--provenance) → GitHub Pages sync'
-            }}
+            {{ isKo ? 'CI와 릴리스는 동일한 검증 순서를 따릅니다. npm 게시는 main에서 수동으로 시작합니다.' : 'CI and Release run the same checks in order. Start npm publishing manually from main.' }}
           </div>
         </div>
 
-        <svg
-          class="dg-svg"
-          viewBox="0 0 960 280"
-          role="img"
-          :aria-label="isKo ? 'OIDC 릴리스 파이프라인' : 'OIDC release pipeline'"
-        >
-          <defs>
-            <marker id="rp-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-amber" />
-            </marker>
-            <marker id="rp-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
-            </marker>
-            <marker id="rp-emerald" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-              <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-emerald" />
-            </marker>
-          </defs>
+        <div class="dg-scroll">
+          <svg class="dg-svg" viewBox="0 0 960 402" role="img" :aria-label="diagramTitle">
+            <title>{{ diagramTitle }}</title>
+            <defs>
+              <marker id="rp-blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,1 L8,4 L0,7 Z" class="svg-fill-blue" />
+              </marker>
+            </defs>
 
-          <!-- Step 1 -->
-          <rect x="20" y="34" width="194" height="128" rx="12" class="svg-node" />
-          <rect x="34" y="48" width="54" height="18" rx="9" class="svg-badge-amber-bg" />
-          <text x="61" y="60.5" text-anchor="middle" class="svg-mono svg-badge-amber-tx">STEP 1</text>
-          <text x="34" y="88" class="svg-node-title">{{ isKo ? '로컬 게이트 검증' : 'Local Quality Gates' }}</text>
-          <text x="34" y="108" class="svg-mono svg-muted-sm">pnpm check:release</text>
-          <text x="34" y="124" class="svg-mono svg-muted-sm">pnpm typecheck &amp;&amp; build</text>
-          <text x="34" y="140" class="svg-mono svg-muted-sm">pnpm test &amp;&amp; docs:build</text>
+            <!-- Shared checks in workflow order -->
+            <rect x="20" y="18" width="920" height="112" rx="12" class="svg-band-blue" />
+            <text x="36" y="40" class="svg-zone-label">{{ isKo ? 'ci.yml · main 푸시 또는 PR · Node 22' : 'ci.yml · PUSH TO MAIN OR PULL REQUEST · NODE 22' }}</text>
+            <text x="36" y="58" class="svg-node-sub">
+              {{ isKo ? '공통 도구 · pnpm 12 및 Java 25' : 'Both workflows use pnpm 12 and Java 25.' }}
+            </text>
+            <text x="36" y="74" class="svg-node-sub">
+              {{ isKo ? 'pnpm install --frozen-lockfile 후 아래 순서로 검증합니다.' : 'After pnpm install --frozen-lockfile, run these checks in order.' }}
+            </text>
 
-          <line x1="214" y1="98" x2="246" y2="98" class="svg-edge-amber" marker-end="url(#rp-amber)" />
+            <rect x="36" y="86" width="152" height="32" rx="8" class="svg-node" />
+            <text x="112" y="106" text-anchor="middle" class="svg-mono svg-node-sub">pnpm typecheck</text>
+            <line x1="188" y1="102" x2="203" y2="102" class="svg-edge-blue" marker-end="url(#rp-blue)" />
 
-          <!-- Step 2 -->
-          <rect x="250" y="34" width="194" height="128" rx="12" class="svg-node-amber" />
-          <rect x="264" y="48" width="54" height="18" rx="9" class="svg-badge-amber-bg" />
-          <text x="291" y="60.5" text-anchor="middle" class="svg-mono svg-badge-amber-tx">STEP 2</text>
-          <text x="264" y="88" class="svg-node-title">{{ isKo ? '버전 범프 & 태그' : 'Version Bump & Tag' }}</text>
-          <text x="264" y="108" class="svg-mono svg-amber-sm">package.json + CHANGELOG</text>
-          <text x="264" y="126" class="svg-mono svg-muted-sm">git tag vX.Y.Z</text>
-          <text x="264" y="144" class="svg-mono svg-muted-sm">git push --follow-tags</text>
+            <rect x="207" y="86" width="138" height="32" rx="8" class="svg-node" />
+            <text x="276" y="106" text-anchor="middle" class="svg-mono svg-node-sub">pnpm build</text>
+            <line x1="345" y1="102" x2="360" y2="102" class="svg-edge-blue" marker-end="url(#rp-blue)" />
 
-          <line x1="444" y1="98" x2="476" y2="98" class="svg-edge-blue" marker-end="url(#rp-blue)" />
+            <rect x="364" y="86" width="174" height="32" rx="8" class="svg-node" />
+            <text x="451" y="106" text-anchor="middle" class="svg-mono svg-node-sub">pnpm check:release</text>
+            <line x1="538" y1="102" x2="553" y2="102" class="svg-edge-blue" marker-end="url(#rp-blue)" />
 
-          <!-- Step 3 -->
-          <rect x="480" y="34" width="218" height="128" rx="12" class="svg-node-blue" />
-          <rect x="494" y="48" width="54" height="18" rx="9" class="svg-badge-blue-bg" />
-          <text x="521" y="60.5" text-anchor="middle" class="svg-mono svg-badge-blue-tx">STEP 3</text>
-          <text x="494" y="88" class="svg-blue-title">GitHub Actions OIDC</text>
-          <text x="494" y="108" class="svg-mono svg-blue-sub">id-token: write · Node 24</text>
-          <text x="494" y="126" class="svg-mono svg-muted-sm">npm install -g npm@latest</text>
-          <text x="494" y="144" class="svg-mono svg-muted-sm">npm publish --provenance</text>
+            <rect x="557" y="86" width="153" height="32" rx="8" class="svg-node" />
+            <text x="633.5" y="106" text-anchor="middle" class="svg-mono svg-node-sub">pnpm test</text>
+            <line x1="710" y1="102" x2="725" y2="102" class="svg-edge-blue" marker-end="url(#rp-blue)" />
 
-          <line x1="698" y1="98" x2="730" y2="98" class="svg-edge-emerald" marker-end="url(#rp-emerald)" />
+            <rect x="729" y="86" width="195" height="32" rx="8" class="svg-node" />
+            <text x="826.5" y="106" text-anchor="middle" class="svg-mono svg-node-sub">pnpm test:emulator:exec</text>
 
-          <!-- Step 4 -->
-          <rect x="734" y="34" width="206" height="128" rx="12" class="svg-node-emerald" />
-          <rect x="748" y="48" width="54" height="18" rx="9" class="svg-badge-emerald-bg" />
-          <text x="775" y="60.5" text-anchor="middle" class="svg-mono svg-badge-emerald-tx">STEP 4</text>
-          <text x="748" y="88" class="svg-node-title">{{ isKo ? 'npm & Docs 배포' : 'npm & Docs Live' }}</text>
-          <text x="748" y="108" class="svg-emerald-sub">npm Registry + Provenance</text>
-          <text x="748" y="126" class="svg-node-sub">GitHub Release Notes</text>
-          <text x="748" y="144" class="svg-node-sub">Deploy Docs → GitHub Pages</text>
+            <!-- Manual release -->
+            <rect x="20" y="146" width="920" height="150" rx="12" class="svg-band-amber" />
+            <text x="36" y="168" class="svg-zone-label">{{ isKo ? 'release.yml · main에서 수동 실행 · Node 24 · npm 환경' : 'release.yml · MANUAL DISPATCH ON MAIN · NODE 24 · npm ENVIRONMENT' }}</text>
 
-          <!-- Security strip -->
-          <rect x="20" y="190" width="920" height="66" rx="11" class="svg-dark-strip" />
-          <text x="480" y="216" text-anchor="middle" class="svg-mono svg-dark-strip-tx">
-            {{
-              isKo
-                ? '보안 원칙: 장기 NPM_TOKEN 미사용 · GitHub OIDC 단기 토큰 + Sigstore 출처 증명(--provenance) 강제'
-                : 'Security Invariant: Zero long-lived NPM_TOKEN · Short-lived GitHub OIDC + Sigstore --provenance attestation'
-            }}
-          </text>
-          <text x="480" y="238" text-anchor="middle" class="svg-mono svg-muted-sm">
-            {{
-              isKo
-                ? '한/영 문서 1:1 대칭 정책: 모든 기능·API 변경 시 .md와 .ko.md 동시 갱신 필수'
-                : 'Bilingual Parity Policy: Every API or behavior change updates both .md and .ko.md before release'
-            }}
-          </text>
-        </svg>
+            <rect x="36" y="181" width="170" height="99" rx="8" class="svg-node" />
+            <text x="48" y="204" class="svg-node-title">{{ isKo ? '게시 모드 선택' : 'Choose publish mode' }}</text>
+            <text x="48" y="223" class="svg-mono svg-node-sub">workflow_dispatch</text>
+            <text x="48" y="240" class="svg-node-sub">{{ isKo ? 'publish 기본값은 false' : 'publish defaults to false' }}</text>
+            <text x="48" y="257" class="svg-node-sub">{{ isKo ? 'npm을 최신 버전으로 갱신' : 'Upgrade npm to latest' }}</text>
+            <line x1="206" y1="230" x2="221" y2="230" class="svg-edge-blue" marker-end="url(#rp-blue)" />
+
+            <rect x="225" y="181" width="164" height="99" rx="8" class="svg-node" />
+            <text x="237" y="204" class="svg-node-title">{{ isKo ? '빌드 검증' : 'Verify the build' }}</text>
+            <text x="237" y="223" class="svg-node-sub">{{ isKo ? '위의 공통 검증 수행' : 'Run the checks above' }}</text>
+            <text x="237" y="240" class="svg-node-sub">{{ isKo ? '빌드된 ESM·CJS' : 'Smoke-test built' }}</text>
+            <text x="237" y="257" class="svg-node-sub">{{ isKo ? '엔트리포인트 스모크 테스트' : 'ESM and CJS entrypoints' }}</text>
+            <line x1="389" y1="230" x2="404" y2="230" class="svg-edge-blue" marker-end="url(#rp-blue)" />
+
+            <rect x="408" y="181" width="306" height="99" rx="8" class="svg-node-blue" />
+            <text x="420" y="204" class="svg-blue-title">npm OIDC Trusted Publishing</text>
+            <text x="420" y="223" class="svg-mono svg-node-sub" style="font-size: 9.8px">pnpm publish --access public --no-git-checks</text>
+            <text x="420" y="240" class="svg-mono svg-node-sub" style="font-size: 9.8px">false → --dry-run · true → --provenance</text>
+            <text x="420" y="257" class="svg-node-sub">{{ isKo ? '이미 npm에 게시된 버전은 재게시 생략' : 'Skip publishing if the version is already on npm' }}</text>
+            <line x1="714" y1="230" x2="729" y2="230" class="svg-edge-blue" marker-end="url(#rp-blue)" />
+
+            <rect x="733" y="181" width="191" height="99" rx="8" class="svg-node-emerald" />
+            <text x="745" y="204" class="svg-node-title">{{ isKo ? '태그와 GitHub Release' : 'Tag and GitHub release' }}</text>
+            <text x="745" y="223" class="svg-mono svg-node-sub">publish: true</text>
+            <text x="745" y="240" class="svg-node-sub">{{ isKo ? '태그 푸시 · 릴리스 노트 생성' : 'Push tag &amp; generate notes' }}</text>
+            <text x="745" y="257" class="svg-node-sub">{{ isKo ? '태그가 이미 있으면 생략' : 'Skip if the tag already exists' }}</text>
+
+            <rect x="20" y="312" width="920" height="72" rx="11" class="svg-dark-strip" />
+            <text x="480" y="334" text-anchor="middle" class="svg-dark-strip-tx">
+              {{ isKo ? 'id-token: write · GitHub OIDC로 npm 인증 · NPM_TOKEN 미사용' : 'id-token: write · GitHub OIDC authenticates to npm · No NPM_TOKEN' }}
+            </text>
+            <text x="480" y="352" text-anchor="middle" class="svg-dark-strip-sub">
+              {{ isKo ? 'check:release는 변경 이력과 패키지 버전의 일치를 확인합니다.' : 'check:release matches changelog versions to the package version.' }}
+            </text>
+            <text x="480" y="368" text-anchor="middle" class="svg-dark-strip-sub">
+              {{ isKo ? '한·영 문서 쌍과 빌드된 export 파일의 존재도 확인합니다.' : 'It also checks for EN/KO document pairs and built export files.' }}
+            </text>
+          </svg>
+        </div>
       </div>
     </template>
   </figure>
