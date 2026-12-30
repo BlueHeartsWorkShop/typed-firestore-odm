@@ -1,12 +1,13 @@
 import { SchemaValidationError } from '../schema/standard-schema';
 import { deepFreeze } from '../converters/migrations';
+import { validateVectorQuerySpec } from './vector-query';
 import type {
   AggregateResult, AggregateSpec, DocumentSnapshotLike, QueryConstraintSpec, QuerySnapshotListener,
-  SnapshotErrorHandler, Unsubscribe,
+  SnapshotErrorHandler, Unsubscribe, VectorQuerySpec,
 } from '../adapters/types';
 import type { FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue } from '../types/field-paths';
-import { isTimestampLike } from '../types/firestore';
-import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
+import { isTimestampLike, isVectorValueLike } from '../types/firestore';
+import type { OrderByDirection, VectorDistanceMeasure, VectorValueLike, WhereFilterOp } from '../types/firestore';
 import { getFieldByPath } from '../types/object-path';
 import { isPlainObject, setOwnProperty } from '../types/plain-object';
 import { readModelData, readRaw } from './conversion';
@@ -20,6 +21,10 @@ export type QuerySubscribeSource = (
   onNext: QuerySnapshotListener,
   onError?: SnapshotErrorHandler,
 ) => Unsubscribe;
+export type VectorSearchSource = (
+  vector: VectorQuerySpec,
+  constraints: readonly QueryConstraintSpec[],
+) => Promise<readonly DocumentSnapshotLike[]>;
 type AggregateSource = <TSpec extends AggregateSpec>(
   spec: TSpec,
   constraints: readonly QueryConstraintSpec[],
@@ -94,6 +99,13 @@ export interface PageResult<T> {
   readonly items: readonly T[];
   readonly nextCursor: readonly unknown[] | undefined;
   readonly hasMore: boolean;
+}
+
+export interface FindNearestOptions extends ReadOptions {
+  readonly limit: number;
+  readonly distanceMeasure: VectorDistanceMeasure;
+  readonly distanceResultField?: string | undefined;
+  readonly distanceThreshold?: number | undefined;
 }
 
 export type SoftDeleteMode = 'active' | 'include' | 'only';
@@ -306,6 +318,35 @@ function isOperatorMap(value: unknown): value is Record<string, unknown> {
   return keys.length > 0 && keys.every(key => OPERATORS.has(key));
 }
 
+/**
+ * Copies `raw`'s value at a dot-path into `data`, cloning only the nodes along the path.
+ * Returns `data` unchanged when there is nothing to restore or a parent is not a plain object.
+ */
+function restoreDotPath<T>(data: T, raw: Record<string, unknown>, field: string): T {
+  const value = getFieldByPath(raw, field);
+  if (value === undefined || typeof data !== 'object' || data === null ||
+    getFieldByPath(data as Record<string, unknown>, field) !== undefined) {
+    return data;
+  }
+  const keys = field.split('.');
+  const write = (node: Record<string, unknown>, depth: number, frozen: boolean): Record<string, unknown> | undefined => {
+    const key = keys[depth]!;
+    let next = value;
+    if (depth < keys.length - 1) {
+      const child = Object.hasOwn(node, key) ? node[key] : undefined;
+      if (child !== undefined && !isPlainObject(child)) return undefined;
+      // Parents created here inherit the frozen state of the node that holds them.
+      const written = write(child ?? {}, depth + 1, child === undefined ? frozen : Object.isFrozen(child));
+      if (written === undefined) return undefined;
+      next = written;
+    }
+    const copy = { ...node };
+    setOwnProperty(copy, key, next);
+    return frozen ? Object.freeze(copy) : copy;
+  };
+  return (write(data as Record<string, unknown>, 0, Object.isFrozen(data)) ?? data) as T;
+}
+
 /** A `QuerySpec` with its model-specific typing erased. */
 interface ErasedQuerySpec {
   readonly where?: object | undefined;
@@ -369,6 +410,7 @@ export class TypedQuery<
     private readonly softDeleteMode: SoftDeleteMode = 'active',
     private readonly archiveMode = false,
     private readonly subscribeSource?: QuerySubscribeSource,
+    private readonly vectorSource?: VectorSearchSource | undefined,
   ) {}
 
   private clone(
@@ -385,6 +427,7 @@ export class TypedQuery<
       softDeleteMode,
       this.archiveMode,
       this.subscribeSource,
+      this.vectorSource,
     );
   }
 
@@ -588,6 +631,50 @@ export class TypedQuery<
     for (const snapshot of await this.source(this.resolveConstraints(options))) {
       const data = this.readSnapshot(snapshot, readOptions);
       if (data !== undefined) items.push(data);
+    }
+    return items;
+  }
+
+  async findNearest(
+    field: FieldPath<TQuery> | string,
+    queryVector: readonly number[] | VectorValueLike,
+    options: FindNearestOptions,
+  ): Promise<readonly TResult[]> {
+    if (this.vectorSource === undefined) {
+      throw new UnsupportedOperationError('adapter does not support vector search', { operation: 'findNearest' });
+    }
+    const { limit, distanceMeasure, distanceResultField, distanceThreshold } = options;
+    const vectorSpec: VectorQuerySpec = {
+      vectorField: String(field),
+      // Non-arrays are passed through so that validation rejects them with QueryConstraintError.
+      queryVector: isVectorValueLike(queryVector) ? queryVector.toArray()
+        : Array.isArray(queryVector) ? [...queryVector] : queryVector as readonly number[],
+      limit,
+      distanceMeasure,
+      ...(distanceResultField !== undefined ? { distanceResultField } : {}),
+      ...(distanceThreshold !== undefined ? { distanceThreshold } : {}),
+    };
+    validateVectorQuerySpec(vectorSpec);
+
+    const readOptions = this.resolveReadOptions(options);
+    const items: TResult[] = [];
+    for (const snapshot of await this.vectorSource(vectorSpec, this.resolveConstraints(options))) {
+      const raw = snapshot.exists ? snapshot.data() : undefined;
+      const data = this.readSnapshotData(snapshot, raw, readOptions);
+      if (data === undefined) continue;
+      if (distanceResultField?.includes('.')) {
+        items.push(raw === undefined ? data : restoreDotPath(data, raw, distanceResultField));
+        continue;
+      }
+      if (distanceResultField === undefined || raw === undefined || !Object.hasOwn(raw, distanceResultField) ||
+        typeof data !== 'object' || data === null || Object.hasOwn(data, distanceResultField)) {
+        items.push(data);
+        continue;
+      }
+      // Validation may strip the computed distance, which is not part of the model schema.
+      const copy = { ...(data as Record<string, unknown>) };
+      setOwnProperty(copy, distanceResultField, raw[distanceResultField]);
+      items.push((Object.isFrozen(data) ? Object.freeze(copy) : copy) as TResult);
     }
     return items;
   }

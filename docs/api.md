@@ -2,7 +2,7 @@
 
 # API reference {#api-reference}
 
-This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v0.7.0. The nine import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
+This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v0.8.0. The nine import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
 
 <ReferenceDiagram variant="api-entrypoints" locale="en" />
 
@@ -344,6 +344,8 @@ Properties: `path` (normalized via `joinPath`), `parentId` (`string | undefined`
 | `aggregate<TSpec>(spec)` / `count()` / `sum(field)` / `average(field)` | Server aggregation promise | 1 aggregation RPC (`spec`: `TypedAggregateSpec<ModelGetData<M>>`; `sum`/`average` `field`: `NumericFieldPath<ModelGetData<M>>`) |
 | `paginate(options)` | `Promise<PageResult<ModelGetData<M>>>` | 1 query RPC with `limit(pageSize + 1)` |
 | `stream(options?)` | `AsyncGenerator<ModelGetData<M>, void, void>` | 1 `paginate` RPC per yielded page (default `pageSize = 100`) |
+| `onSnapshot(onNext, onError?, options?)` | `Unsubscribe` | Realtime listener over the active query; the initial result and each change are billed as reads on Firestore. See [Realtime subscriptions](#realtime) |
+| `findNearest(field, queryVector, options)` | `Promise<readonly ModelGetData<M>[]>` | 1 vector query RPC. See [Vector search](#vector-search) |
 | `bulkCreate(items, options?)` | `Promise<readonly Document<M>[]>` | `[]` → **0 RPCs**. `ceil(items.length / chunkSize)` batch commits (Web upgrades each chunk to a transaction) |
 | `bulkUpdate(items, options?)` | `Promise<void>` | `[]` → **0 RPCs**. `ceil(items.length / chunkSize)` batch commits |
 | `bulkDelete(ids, options?)` | `Promise<void>` | `[]` → **0 RPCs**. `ceil(ids.length / chunkSize)` batch commits |
@@ -454,6 +456,8 @@ const match = await users.findOne({ where: { name: 'Ada' } });
 | `average(field)` | `Promise<number \| null>` | `field: NumericFieldPath<TQuery>`; returns `null` on empty result set or no numeric values | 1 aggregation RPC |
 | `paginate(options)` | `Promise<PageResult<TResult>>` | Appends `__name__` ordering when needed | 1 query RPC with `limit(pageSize + 1)` |
 | `stream(options?)` | `AsyncGenerator<TResult, void, void>` | Iterates `paginate` with default `pageSize = 100` | 1 RPC per page; stops on `break` |
+| `onSnapshot(onNext, onError?, options?)` | `Unsubscribe` | `onNext(items, meta)` with converted `TResult` items. See [Realtime subscriptions](#realtime) | Realtime listener; reads are billed for the initial result and changes |
+| `findNearest(field, queryVector, options)` | `Promise<readonly TResult[]>` | Applies the query's filters, then ranks by vector distance. See [Vector search](#vector-search) | 1 vector query RPC |
 
 #### Parameter constraints & defaults {#parameter-constraints-defaults-2}
 
@@ -549,11 +553,96 @@ stopList();
 stopDoc();
 ```
 
+### Vector search (`findNearest`) {#vector-search}
+
+```ts
+type VectorDistanceMeasure = 'EUCLIDEAN' | 'COSINE' | 'DOT_PRODUCT';
+
+interface VectorValueLike {
+  toArray(): number[];
+  isEqual?(other: VectorValueLike): boolean;
+}
+
+interface FindNearestOptions extends ReadOptions {
+  readonly limit: number;
+  readonly distanceMeasure: VectorDistanceMeasure;
+  readonly distanceResultField?: string | undefined;
+  readonly distanceThreshold?: number | undefined;
+}
+
+// TypedQuery, Collection, CollectionGroup
+findNearest(
+  field: FieldPath<ModelGetData<M>> | string,
+  queryVector: readonly number[] | VectorValueLike,
+  options: FindNearestOptions,
+): Promise<readonly TResult[]>;
+```
+
+Store embeddings with `vectorValue(numbers)`, then search them with `findNearest`. `field` is the stored vector field, and `queryVector` is a number array or a vector value. `isVectorValueLike(value)` recognizes stored vectors (`MemoryVectorValue` or an SDK vector value).
+
+| Option | Constraint / Behavior |
+| --- | --- |
+| `limit` | Required integer from 1 to 1000 |
+| `distanceMeasure` | `EUCLIDEAN` and `COSINE` return smaller distances first; `DOT_PRODUCT` returns larger values first |
+| `distanceThreshold` | Finite number. An upper bound for `EUCLIDEAN` / `COSINE`, a lower bound for `DOT_PRODUCT` |
+| `distanceResultField` | Adds the computed distance to each result under this name, even when the schema does not declare it (the static result type does not include it) |
+| `validate`, `includeDeleted` | Same as other reads (`ReadOptions`) |
+
+- **Schema:** A vector field reads back as a vector value, not as `number[]`. Declare it with a schema that accepts `VectorValueLike`, such as `z.custom<VectorValueLike>(isVectorValueLike)`.
+- **Pre-filters:** Chain `where()` before `findNearest`: `posts.where('category', '==', 'news').findNearest(...)`. The soft-delete filter of an active query applies too.
+- **Support:** Admin and Memory adapters (`capabilities.supportsVectorSearch`). The Web adapter can write vector values, but its `findNearest` rejects with `UnsupportedOperationError`.
+- **Errors:** `vectorValue()` throws `RangeError` for an empty or non-finite array. `findNearest` rejects with `QueryConstraintError` for an invalid field, query vector, limit, measure, or threshold.
+- **Firestore requirements:** Real Firestore needs a vector index, and a composite vector index when filters are combined. The Memory adapter needs none. It computes exact distances, skips documents whose field is not a vector of the same dimension, and breaks ties by document path. `COSINE` with a zero vector yields a distance of `1` in Memory.
+
+### Reactive snapshot stores {#reactive-stores}
+
+```ts
+function createDocumentStore<M extends AnyModel>(
+  doc: Document<M>,
+  options?: ReadOptions,
+): ReactiveStore<DocumentStoreState<ModelGetData<M>>>;
+
+function createQueryStore(
+  query: TypedQuery<M, TResult>,
+  options?: ReadOptions,
+): ReactiveStore<QueryStoreState<TResult>>;
+
+interface ReactiveStore<TState> {
+  subscribe(listener: () => void): Unsubscribe;
+  getSnapshot(): TState;
+  getServerSnapshot(): TState;
+  dispose(): void;
+}
+
+interface DocumentStoreState<T> {
+  readonly data: T | undefined;
+  readonly loading: boolean;
+  readonly error: unknown;
+}
+
+interface QueryStoreState<T> {
+  readonly data: readonly T[];
+  readonly meta: QuerySnapshotMeta<T>;
+  readonly loading: boolean;
+  readonly error: unknown;
+}
+```
+
+Stores wrap `onSnapshot` in the shape expected by `useSyncExternalStore` and similar APIs, with no framework dependency. `createQueryStore` takes a `TypedQuery` (for a whole collection, `collection.query()`).
+
+- **Initial state:** `loading: true`, with `data: undefined` (document) or `[]` (query). `getServerSnapshot()` always returns this state.
+- **Ref-counting:** The first `subscribe` attaches one listener, shared by all subscribers. Removing the last one detaches it. A later `subscribe` attaches again and keeps the last state until new data arrives.
+- **Stable snapshots:** `getSnapshot()` returns the same frozen object until the next emission.
+- **Errors:** A listener error, including an adapter without realtime support, sets `error` and `loading: false` and keeps the previous data. The next successful emission clears `error`.
+- **`dispose()`:** Detaches the listener and removes all subscribers permanently. Later `subscribe` calls do nothing.
+
+See [Recipe 14](./recipes.md#reactive-stores) for React, Vue, and vanilla TypeScript usage.
+
 ### `CollectionGroup` {#collectiongroup}
 
 Properties: `collectionId` (equals `model.name`), `model`, `adapter`.
 
-Methods: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `includeDeleted()`, `onlyDeleted()`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`, [`onSnapshot(onNext, onError?, options?)`](#realtime).
+Methods: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `includeDeleted()`, `onlyDeleted()`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`, [`onSnapshot(onNext, onError?, options?)`](#realtime), [`findNearest(field, queryVector, options)`](#vector-search).
 
 Uses the same strict field-path typing (`QueryField`, `WhereValue`, `SelectResult`, `TypedAggregateSpec`, `NumericFieldPath`) as `Collection` and `TypedQuery`.
 
@@ -580,6 +669,7 @@ Properties include `id`, normalized `path`, `parentId`, `model`, `adapter`, and 
 | `getRaw()` | Stored data via `fromFirestoreRaw` or `undefined` | 1 read RPC |
 | `getOrThrow(options?)` | Converted data; throws `DocumentNotFoundError` if missing | 1 read RPC |
 | `exists(options?)` | Checks existence with the same soft-delete visibility as `get()`. Accepts `Pick<ReadOptions, 'includeDeleted'>`. | 1 read RPC (full document read billed in Firestore) |
+| `onSnapshot(onNext, onError?, options?)` | `onNext(data \| undefined)` on each change; returns `Unsubscribe`. See [Realtime subscriptions](#realtime) | Realtime listener |
 | `create(data)` | Validates with `create ?? set ?? base`, adds timestamps & `parentalId`; fails if document exists | Admin: 1 write · Web: 1 transaction (1 read + 1 write) |
 | `set(data)` | Overwrites entire document; validates with `set ?? base`; double-strips excluded fields; sets `updatedAt` | 1 write RPC |
 | `set(data, { merge: true })` | Partial merge; validated when `fieldSchemas` is configured; strips excluded fields; sets `updatedAt` | 1 write RPC |
@@ -851,10 +941,11 @@ interface ConverterPipelineOptions {
 | `arrayUnion(...elements)` | Appends elements not already present | Structural deep comparison in Memory |
 | `arrayRemove(...elements)` | Removes all matching elements | Structural deep comparison in Memory |
 | `deleteField()` | Removes field | Valid only in `update()` or merge `set()` (Firestore rejects it in `create()` / non-merge `set()`) |
+| `vectorValue(values)` | Stores an embedding vector for [vector search](#vector-search) | Throws `RangeError` for an empty or non-finite array. A schema expecting `number[]` rejects it |
 
-Helpers: `fieldValues` (object containing all five), `isFieldValueSentinel(value)`, `isTimestampLike(value)` (checks numeric `seconds`/`nanoseconds`, functions `toDate`/`toMillis`, and optional function `isEqual`).
+Helpers: `fieldValues` (object containing all six), `isFieldValueSentinel(value)`, `isTimestampLike(value)` (checks numeric `seconds`/`nanoseconds`, functions `toDate`/`toMillis`, and optional function `isEqual`), `isVectorValueLike(value)`.
 
-Types: `FieldValueSentinel`, `FieldValueKind`, `ServerTimestampSentinel`, `IncrementSentinel`, `ArrayUnionSentinel<T>`, `ArrayRemoveSentinel<T>`, `DeleteFieldSentinel`, `TimestampLike`, `DateLike`.
+Types: `FieldValueSentinel`, `FieldValueKind`, `ServerTimestampSentinel`, `IncrementSentinel`, `ArrayUnionSentinel<T>`, `ArrayRemoveSentinel<T>`, `DeleteFieldSentinel`, `VectorValueSentinel`, `TimestampLike`, `DateLike`, `VectorValueLike`, `VectorDistanceMeasure`.
 
 The factories return frozen objects branded with `Symbol.for('typed-firestore-odm.fieldValue')`, and `isFieldValueSentinel` requires that brand. A plain object or parsed JSON with a matching `__odmFieldValue` string is ordinary data.
 
@@ -918,12 +1009,13 @@ Other exported types: `AnyModel`, `ModelOptions`, `ModelShorthandOptions`, `Mode
 | Type | Contract |
 | --- | --- |
 | `FirestoreAdapter` / `Adapter` | Shared adapter interface and its alias. Includes document reads and writes, collection and group queries and aggregations, batches, transactions, value encoding, and timestamps. |
-| `AdapterCapabilities` | `supportsBatchCreate`, `supportsServerProjection`, `supportsBatchGet`, `maxBatchWrites`, and optional `maxBatchCreateWrites` and `supportsRealtime` (`true` on Admin, Web, and Memory). |
+| `AdapterCapabilities` | `supportsBatchCreate`, `supportsServerProjection`, `supportsBatchGet`, `maxBatchWrites`, and optional `maxBatchCreateWrites`, `supportsRealtime` (`true` on Admin, Web, and Memory), and `supportsVectorSearch` (`true` on Admin and Memory, `false` on Web). |
 | `DocumentSnapshotListener` / `QuerySnapshotListener` | `(snapshot: DocumentSnapshotLike) => void` / `(snapshots: readonly DocumentSnapshotLike[]) => void`. Used by the optional `FirestoreAdapter` methods `subscribeDocument`, `subscribeCollection`, and `subscribeCollectionGroup`. |
 | `Unsubscribe` / `SnapshotErrorHandler` | `() => void` / `(error: unknown) => void`. See [Realtime subscriptions](#realtime). |
 | `AdapterTransaction` / `AdapterBatch` | Transaction has `get` and queued writes. Batch exposes queued writes and `commit(): Promise<void>`. |
 | `DocumentSnapshotLike<T>` | `id`, `path`, `exists`, and `data(): T \| undefined`. |
 | `QueryConstraintSpec` | Discriminated union for `where`, `orderBy`, `limit`, `limitToLast`, four cursor constraints, and `select`. |
+| `VectorQuerySpec` | `vectorField`, `queryVector`, `limit`, `distanceMeasure`, and optional `distanceResultField`, `distanceThreshold`. Used by the optional `FirestoreAdapter` methods `findNearestCollection` and `findNearestCollectionGroup`. |
 | `AggregateFieldSpec` / `AggregateSpec` / `AggregateResult` | Count, sum, and average descriptors, keyed spec, and keyed results. Averages can be `null`. |
 | `SetOptions` | Optional `merge: boolean` and `mergeFields: readonly string[]`. |
 | `OdmObserver` | Optional `onOperation(event: OdmOperationEvent): void` and `onRetry(event: OdmRetryEvent): void` callbacks. Observer exceptions are ignored. |
@@ -970,7 +1062,7 @@ A direct create uses a transaction. A batch containing creates also uses a trans
 
 ### Memory adapter {#memory-adapter}
 
-The same five exports are available from the root entrypoint. `clear()` empties the store, and `dump()` returns a cloned snapshot keyed by document path.
+The same six exports are available from the root entrypoint. `clear()` empties the store, and `dump()` returns a cloned snapshot keyed by document path.
 
 ```ts
 function createMemoryAdapter(options?: MemoryAdapterOptions): MemoryAdapter;
@@ -987,6 +1079,12 @@ class MemoryTimestamp implements TimestampLike {
   toDate(): Date;
   toMillis(): number;
   isEqual(other: TimestampLike): boolean;
+}
+
+class MemoryVectorValue implements VectorValueLike {
+  constructor(values: readonly number[]);
+  toArray(): number[];
+  isEqual(other: VectorValueLike): boolean;
 }
 ```
 

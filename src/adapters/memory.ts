@@ -6,8 +6,8 @@ import {
   QueryConstraintError,
   TransactionConflictError,
 } from '../core/errors';
-import { isFieldValueSentinel, isTimestampLike } from '../types/firestore';
-import type { TimestampLike, WhereFilterOp } from '../types/firestore';
+import { isFieldValueSentinel, isTimestampLike, isVectorValueLike } from '../types/firestore';
+import type { TimestampLike, VectorDistanceMeasure, VectorValueLike, WhereFilterOp } from '../types/firestore';
 import { splitPath } from '../types/paths';
 import { isPlainObject } from '../types/plain-object';
 import {
@@ -20,6 +20,7 @@ import {
   queueWrites,
   safeNotify,
   UserCallbackError,
+  validateVectorQuerySpec,
 } from './shared';
 import type { Write } from './shared';
 import type {
@@ -34,6 +35,7 @@ import type {
   QuerySnapshotListener,
   SnapshotErrorHandler,
   Unsubscribe,
+  VectorQuerySpec,
 } from './types';
 
 type DocumentData = Record<string, unknown>;
@@ -45,6 +47,7 @@ const MEMORY_CAPABILITIES: AdapterCapabilities = Object.freeze({
   supportsBatchGet: true,
   maxBatchWrites: MAX_BATCH_WRITES,
   supportsRealtime: true,
+  supportsVectorSearch: true,
 });
 
 function hasExactKeys(value: object, k1: string, k2: string): boolean {
@@ -106,6 +109,25 @@ export class MemoryTimestamp implements TimestampLike {
   }
 }
 
+export class MemoryVectorValue implements VectorValueLike {
+  private readonly _values: readonly number[];
+
+  constructor(values: readonly number[]) {
+    this._values = Object.freeze([...values]);
+  }
+
+  toArray(): number[] {
+    return [...this._values];
+  }
+
+  isEqual(other: VectorValueLike): boolean {
+    if (!other || typeof other.toArray !== 'function') return false;
+    const a = this._values;
+    const b = other.toArray();
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+}
+
 function cloneValueInner(value: unknown, ancestors: WeakSet<object>): unknown {
   if (isFieldValueSentinel(value)) {
     if (value.__odmFieldValue === 'arrayUnion' || value.__odmFieldValue === 'arrayRemove') {
@@ -115,6 +137,7 @@ function cloneValueInner(value: unknown, ancestors: WeakSet<object>): unknown {
   }
   if (value instanceof Date) return new Date(value.getTime());
   if (isTimestampLike(value)) return new MemoryTimestamp(value.seconds, value.nanoseconds);
+  if (isVectorValueLike(value)) return new MemoryVectorValue(value.toArray());
   if (value instanceof Uint8Array) return new Uint8Array(value);
   if (value instanceof RegExp) return new RegExp(value.source, value.flags);
   if (value instanceof Map) {
@@ -176,6 +199,11 @@ function cloneData(data: DocumentData): DocumentData {
   return cloneDataInner(data, new WeakSet());
 }
 
+function encodeValue(value: unknown): unknown {
+  if (isFieldValueSentinel(value) && value.__odmFieldValue === 'vector') return new MemoryVectorValue(value.values);
+  return cloneValue(value);
+}
+
 function serializeForDiff(value: unknown, seen = new WeakSet<object>()): string {
   if (value === null) return 'null';
   if (typeof value === 'string') return JSON.stringify(value);
@@ -188,6 +216,7 @@ function serializeForDiff(value: unknown, seen = new WeakSet<object>()): string 
   }
   if (value instanceof Uint8Array) return `bytes:[${value.join(',')}]`;
   if (value instanceof RegExp) return `regexp:[${JSON.stringify(value.source)},${value.flags}]`;
+  if (isVectorValueLike(value)) return `vector:[${value.toArray().join(',')}]`;
   if (isDocRefLike(value)) return `ref:${JSON.stringify(value.path)}`;
   if (isGeoPointLike(value)) {
     return `geopoint:[${serializeForDiff(value.latitude)},${serializeForDiff(value.longitude)}]`;
@@ -318,6 +347,7 @@ function resolveValue(
       }
       case 'arrayRemove': return array.filter(element => !includesValue(value.elements, element)).map(cloneValue);
       case 'deleteField': return deleted;
+      case 'vector': return new MemoryVectorValue(value.values);
     }
   }
   if (!isMapObject(value)) return cloneValueInner(value, ancestors);
@@ -760,6 +790,65 @@ function runQuery(store: Store, constraints: readonly QueryConstraintSpec[], sco
   return rows.map(([path, data]) => snapshot(path, selectedFields === undefined ? data : projectFields(data, selectedFields)));
 }
 
+function vectorDistance(a: readonly number[], values: readonly number[], measure: VectorDistanceMeasure): number {
+  // A custom VectorValueLike may yield non-numbers; NaN makes the caller skip it instead of coercing.
+  if (!values.every(n => typeof n === 'number' && Number.isFinite(n))) return NaN;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  let squared = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = values[i]!;
+    dot += x * y;
+    normA += x * x;
+    normB += y * y;
+    squared += (x - y) ** 2;
+  }
+  switch (measure) {
+    case 'EUCLIDEAN': return Math.sqrt(squared);
+    case 'DOT_PRODUCT': return dot;
+    case 'COSINE': return normA === 0 || normB === 0 ? 1 : 1 - dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  }
+}
+
+function runVectorQuery(
+  store: Store,
+  vector: VectorQuerySpec,
+  constraints: readonly QueryConstraintSpec[],
+  scope: string,
+  group: boolean,
+): DocumentSnapshotLike[] {
+  validateVectorQuerySpec(vector);
+  const { vectorField, queryVector, limit, distanceMeasure, distanceResultField, distanceThreshold } = vector;
+  // DOT_PRODUCT is a similarity: higher is closer, and the threshold is a lower bound.
+  const descending = distanceMeasure === 'DOT_PRODUCT';
+  const selectedFields = constraints.filter(spec => spec.type === 'select').at(-1)?.fields;
+  // Project after ranking so that select() cannot hide the vector field.
+  const candidates = runQuery(store, constraints.filter(spec => spec.type !== 'select'), scope, group);
+  const matches: { path: string; data: DocumentData; distance: number }[] = [];
+  for (const candidate of candidates) {
+    const data = candidate.data() ?? {};
+    const value = getFieldByPath(data, vectorField);
+    if (!isVectorValueLike(value)) continue;
+    const values = value.toArray();
+    if (values.length !== queryVector.length) continue;
+    const distance = vectorDistance(queryVector, values, distanceMeasure);
+    if (!Number.isFinite(distance)) continue;
+    if (distanceThreshold !== undefined &&
+      (descending ? distance < distanceThreshold : distance > distanceThreshold)) continue;
+    matches.push({ path: candidate.path, data, distance });
+  }
+  matches.sort((left, right) =>
+    comparePrimitive(left.distance, right.distance) * (descending ? -1 : 1) ||
+    compareArrays(left.path.split('/'), right.path.split('/')));
+  return matches.slice(0, limit).map(({ path, data, distance }) => {
+    const output = selectedFields === undefined ? data : projectFields(data, selectedFields);
+    if (distanceResultField !== undefined) setField(output, distanceResultField, distance);
+    return snapshot(path, output);
+  });
+}
+
 function computeAggregate<TSpec extends AggregateSpec>(
   store: Store,
   spec: TSpec,
@@ -1048,6 +1137,23 @@ export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryA
       async () => computeAggregate(store, spec, constraints, id, true),
       { path: id },
     ),
+    findNearestCollection: (path, vector, constraints = []) => {
+      const normalized = normalizePath(path);
+      return observeOperation(
+        observer,
+        'memory',
+        'findNearestCollection',
+        async () => runVectorQuery(store, vector, constraints, normalized, false),
+        { path: normalized, docCount: snaps => snaps.length },
+      );
+    },
+    findNearestCollectionGroup: (id, vector, constraints = []) => observeOperation(
+      observer,
+      'memory',
+      'findNearestCollectionGroup',
+      async () => runVectorQuery(store, vector, constraints, id, true),
+      { path: id, docCount: snaps => snaps.length },
+    ),
     createBatch() {
       const writes: Write[] = [];
       let committed = false;
@@ -1135,7 +1241,7 @@ export function createMemoryAdapter(options: MemoryAdapterOptions = {}): MemoryA
       },
       { preserveUserErrors: true },
     ),
-    encodeValue: cloneValue,
+    encodeValue,
     nowTimestamp: MemoryTimestamp.now,
     clear: () => {
       store = new Map();

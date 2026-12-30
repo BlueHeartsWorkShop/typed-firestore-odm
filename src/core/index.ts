@@ -13,3 +13,5 @@ export * from './collection-group';
 export * from './transaction';
 export * from './database';
 export type { ReadOptions } from './conversion';
+export { createDocumentStore, createQueryStore } from './realtime-store';
+export type { DocumentStoreState, QueryStoreState, ReactiveStore } from './realtime-store';

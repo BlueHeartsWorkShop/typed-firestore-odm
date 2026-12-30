@@ -11,6 +11,13 @@
 
 **TypeScript를 위한 YAML 우선(YAML-First), Prisma 스타일 Firestore ODM입니다.** `models.yaml`에 모델을 한 번만 선언하면 `@blueheartsworkshop/typed-firestore-odm/yaml`로 코드 생성 없이 바로 실행할 수 있고(Zod·Valibot 불필요), 필요하면 정적 TypeScript, Zod/Valibot 스키마, `firestore.indexes.json`, `firestore.rules`, 테스트 픽스처도 생성할 수 있습니다. 코드를 선호한다면 TypeScript 우선 API에서 [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
+## v0.8.0 릴리즈 하이라이트 (2026-12-30)
+
+- **벡터 검색**: `vectorValue`로 임베딩을 저장하고 `findNearest`(`EUCLIDEAN`, `COSINE`, `DOT_PRODUCT`)로 사전 필터와 함께 검색합니다. Admin과 Memory 어댑터에서 지원하며, Web 어댑터는 벡터를 쓸 수 있지만 검색할 수 없습니다.
+- **리액티브 스냅샷 스토어**: `createDocumentStore` / `createQueryStore`는 `useSyncExternalStore`, Vue, 순수 TypeScript에서 쓸 수 있는 참조 카운팅 스토어이며 프레임워크 의존성이 없습니다.
+
+자세한 내용은 [벡터 검색](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.ko.md#vector-search)과 [리액티브 스냅샷 스토어](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.ko.md#reactive-stores)를 참고하세요.
+
 ## v0.7.0 릴리즈 하이라이트 (2026-12-30)
 
 - **실시간 `onSnapshot`**: Admin, Web, Memory 어댑터에서 문서, 컬렉션, 컬렉션 그룹, 쿼리를 구독하고, 변환된 데이터와 `added` / `modified` / `removed` 변경 내역을 받습니다.
@@ -39,7 +46,7 @@ unsubscribe();
 pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --fail-on-breaking --suggest-migrations
 ```
 
-자세한 내용은 [실시간 구독](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.ko.md)과 [Schema Diff](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.ko.md)를 참고하세요.
+자세한 내용은 [실시간 구독](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.ko.md#realtime)과 [Schema Diff](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.ko.md#schema-diff)를 참고하세요.
 
 ## v0.6.0 릴리즈 하이라이트 (2026-12-30)
 
@@ -80,7 +87,7 @@ pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --fail-on-brea
 | 선언형 API | `defineSchema`, `doc.sub`, `find` / `findOne`, scope, transform, hook |
 | 컨버터 파이프라인 | 6가지 모드(`raw`, `get`, `create`, `set`, `update`, `archive`)와 복원 변환 |
 | 어댑터 | Firebase Admin SDK, Firebase Web SDK, 인메모리 |
-| 필드 값 | SDK에 독립적인 `serverTimestamp`, `increment`, `arrayUnion`, `arrayRemove`, `deleteField`를 `WithFieldValue`로 타입 지원 |
+| 필드 값 | SDK에 독립적인 `serverTimestamp`, `increment`, `arrayUnion`, `arrayRemove`, `deleteField`, `vectorValue`를 `WithFieldValue`로 타입 지원 |
 | 중첩 데이터 | 타입 안전 서브컬렉션과 `CollectionGroup` 쿼리 |
 | 원자적 작업 | 트랜잭션 기반 `ArchiveCollection` 보관·복원, 타입 지원 트랜잭션과 배치 |
 

@@ -352,6 +352,9 @@ export function runCli(argv: readonly string[]): number {
 
     if (command === 'validate') {
       rejectGenerateFlags(values, 'validate');
+      for (const flag of ['dry-run', 'mode'] as const) {
+        if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by validate`);
+      }
       return validateCommand(target);
     }
     if (command === 'seed') {

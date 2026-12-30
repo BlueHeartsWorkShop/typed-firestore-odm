@@ -1,4 +1,9 @@
-import type { OrderByDirection, TimestampLike, WhereFilterOp } from '../types/firestore';
+import type {
+  OrderByDirection,
+  TimestampLike,
+  VectorDistanceMeasure,
+  WhereFilterOp,
+} from '../types/firestore';
 
 export interface DocumentSnapshotLike<T = Record<string, unknown>> {
   readonly id: string;
@@ -28,6 +33,15 @@ export type AggregateResult<TSpec extends AggregateSpec = AggregateSpec> = {
   readonly [K in keyof TSpec]: TSpec[K] extends { readonly type: 'average' } ? number | null : number;
 };
 
+export interface VectorQuerySpec {
+  readonly vectorField: string;
+  readonly queryVector: readonly number[];
+  readonly limit: number;
+  readonly distanceMeasure: VectorDistanceMeasure;
+  readonly distanceResultField?: string | undefined;
+  readonly distanceThreshold?: number | undefined;
+}
+
 export interface SetOptions {
   readonly merge?: boolean | undefined;
   readonly mergeFields?: readonly string[] | undefined;
@@ -54,6 +68,7 @@ export interface AdapterCapabilities {
   readonly maxBatchWrites: number;
   readonly maxBatchCreateWrites?: number | undefined;
   readonly supportsRealtime?: boolean | undefined;
+  readonly supportsVectorSearch?: boolean | undefined;
 }
 
 export interface OdmOperationEvent {
@@ -104,6 +119,16 @@ export interface FirestoreAdapter {
     spec: TSpec,
     constraints?: readonly QueryConstraintSpec[],
   ): Promise<AggregateResult<TSpec>>;
+  findNearestCollection?(
+    path: string,
+    vector: VectorQuerySpec,
+    constraints?: readonly QueryConstraintSpec[],
+  ): Promise<DocumentSnapshotLike[]>;
+  findNearestCollectionGroup?(
+    collectionId: string,
+    vector: VectorQuerySpec,
+    constraints?: readonly QueryConstraintSpec[],
+  ): Promise<DocumentSnapshotLike[]>;
   createBatch(): AdapterBatch;
   runTransaction<T>(callback: (transaction: AdapterTransaction) => T | Promise<T>): Promise<T>;
   subscribeDocument?(

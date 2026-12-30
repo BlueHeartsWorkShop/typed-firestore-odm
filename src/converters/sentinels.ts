@@ -148,8 +148,27 @@ export function placeholdersFor(sentinel: WriteTransform): readonly unknown[] {
       };
       return [timestamp, new Date(now)];
     }
+    case 'vector': {
+      if (!isValidVector(sentinel.values)) return [];
+      // Only a vector value is offered: a schema expecting a plain array must not accept a stored vector.
+      const values = [...sentinel.values];
+      return [{
+        toArray: () => [...values],
+        isEqual: (other: { toArray(): number[] }) => {
+          const next = other.toArray();
+          return next.length === values.length && values.every((value, index) => value === next[index]);
+        },
+      }];
+    }
   }
 }
+
+function isValidVector(values: readonly unknown[]): boolean {
+  // Array.from turns holes into undefined so that sparse vectors are rejected.
+  return values.length > 0 && Array.from(values).every(value => Number.isFinite(value));
+}
+
+const INVALID_VECTOR_MESSAGE = 'vectorValue() requires a non-empty array of finite numbers';
 
 /** Shallowly clone only the nodes along `path` to substitute a sentinel placeholder without re-cloning the document. */
 function replaceAtPath(root: unknown, path: SentinelPath, value: unknown): unknown {
@@ -305,6 +324,9 @@ function findInvalidSentinelIssue(
         return { message: 'increment() operand must be a finite number', path: [...path] };
       }
       return undefined;
+    }
+    if (value.__odmFieldValue === 'vector') {
+      return isValidVector(value.values) ? undefined : { message: INVALID_VECTOR_MESSAGE, path: [...path] };
     }
     if (value.__odmFieldValue === 'arrayUnion' || value.__odmFieldValue === 'arrayRemove') {
       for (let i = 0; i < value.elements.length; i++) {
@@ -1508,6 +1530,9 @@ export function sentinelIssues(schema: StandardSchemaV1, sentinel: FieldValueSen
       if (!Number.isFinite(sentinel.operand)) return [{ message: 'increment() operand must be a finite number' }];
       return acceptsAny(schema, placeholdersFor(sentinel));
     case 'serverTimestamp':
+      return acceptsAny(schema, placeholdersFor(sentinel));
+    case 'vector':
+      if (!isValidVector(sentinel.values)) return [{ message: INVALID_VECTOR_MESSAGE }];
       return acceptsAny(schema, placeholdersFor(sentinel));
     case 'arrayUnion':
     case 'arrayRemove':

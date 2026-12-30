@@ -1,6 +1,6 @@
 import type { AggregateResult, FirestoreAdapter, SnapshotErrorHandler, Unsubscribe } from '../adapters/types';
 import type { FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue } from '../types/field-paths';
-import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
+import type { OrderByDirection, VectorValueLike, WhereFilterOp } from '../types/firestore';
 import { assertCollectionPath, getParentDocumentId, joinPath } from '../types/paths';
 import { bulkCreate, bulkDelete, bulkUpdate } from './bulk';
 import type { BulkCreateItem, BulkUpdateItem, BulkWriteOptions } from './bulk';
@@ -9,7 +9,7 @@ import type { ReadOptions } from './conversion';
 import type { AnyModel, BoundScopes, ModelCreateInput, ModelGetData } from './model-types';
 import { TypedQuery } from './query';
 import type {
-  PageResult, PaginateOptions, QuerySnapshotMeta, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions,
+  FindNearestOptions, PageResult, PaginateOptions, QuerySnapshotMeta, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions,
   TypedAggregateSpec,
 } from './query';
 import { ArchiveCollection } from './archive-collection';
@@ -99,6 +99,7 @@ export class Collection<in out TModel extends AnyModel> {
       'active',
       false,
       this.adapter.subscribeCollection?.bind(this.adapter, this.path),
+      this.adapter.findNearestCollection?.bind(this.adapter, this.path),
     );
     return spec === undefined ? query : query.apply(spec);
   }
@@ -145,6 +146,14 @@ export class Collection<in out TModel extends AnyModel> {
 
   limit(count: number): TypedQuery<TModel> {
     return this.query().limit(count);
+  }
+
+  findNearest(
+    field: FieldPath<ModelGetData<TModel>> | string,
+    queryVector: readonly number[] | VectorValueLike,
+    options: FindNearestOptions,
+  ): Promise<readonly ModelGetData<TModel>[]> {
+    return this.query().findNearest(field, queryVector, options);
   }
 
   aggregate<TSpec extends TypedAggregateSpec<ModelGetData<TModel>>>(spec: TSpec): Promise<AggregateResult<TSpec>> {

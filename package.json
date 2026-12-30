@@ -1,6 +1,6 @@
 {
   "name": "@blueheartsworkshop/typed-firestore-odm",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Type-safe, YAML-First Firestore ODM for TypeScript with zero-codegen static typing (--types-only, Register), browser/edge runtime, Vite plugin, Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, and Admin/Web/Memory adapters.",
   "type": "module",
   "license": "MIT",

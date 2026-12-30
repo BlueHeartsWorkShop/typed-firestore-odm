@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+### 추가
+
+- 벡터 검색: `vectorValue` sentinel(`fieldValues`에도 포함), `isVectorValueLike`, `VectorValueLike`·`VectorDistanceMeasure`·`VectorQuerySpec`·`FindNearestOptions` 타입, 그리고 `TypedQuery`, `Collection`, `CollectionGroup`의 `findNearest`를 추가했습니다. `EUCLIDEAN`, `COSINE`, `DOT_PRODUCT` 척도, 사전 필터, `distanceThreshold`, `distanceResultField`를 지원합니다.
+- Admin과 Memory 어댑터에 벡터 검색을 추가했습니다(`MemoryVectorValue`, `AdapterCapabilities.supportsVectorSearch`, 선택적 `findNearestCollection` / `findNearestCollectionGroup`). Web 어댑터는 벡터 값을 쓸 수 있으며, `findNearest`는 `UnsupportedOperationError`로 거부됩니다.
+- 리액티브 스냅샷 스토어 `createDocumentStore`, `createQueryStore`(`ReactiveStore`, `DocumentStoreState`, `QueryStoreState`)를 추가했습니다. 참조 카운팅 리스너, `getServerSnapshot`, `dispose`를 제공합니다.
+- Admin, Web 어댑터의 실시간 구독에 대한 Firestore Emulator 통합 테스트를 추가했습니다.
+
+### 수정
+
+- `typed-firestore-odm validate`가 `--dry-run`, `--mode` 옵션을 무시하지 않고 거부합니다.
+- YAML Playground: 다운로드 시 클릭 처리 후에 객체 URL을 해제하고, 샌드박스 모델이 없으면 샌드박스 버튼을 비활성화합니다.
+- v0.7.0 문서: API 표에 빠진 `onSnapshot` 행을 추가하고, README의 실시간 구독·Schema Diff 링크를 해당 절로 연결했습니다.
+
 ## [0.7.0] - 2026-12-30
 
 ### 추가
@@ -161,7 +176,8 @@
 - Zod 헬퍼(`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM·CommonJS 빌드. `firebase-admin`, `firebase`, `zod`는 선택적 peer dependency.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.2...v0.5.0

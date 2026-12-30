@@ -2,7 +2,7 @@
 
 # API 레퍼런스 {#api-레퍼런스}
 
-이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.7.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
+이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.8.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
 
 <ReferenceDiagram variant="api-entrypoints" locale="ko" />
 
@@ -344,6 +344,8 @@ await db.transaction(async tx => {
 | `aggregate<TSpec>(spec)` / `count()` / `sum(field)` / `average(field)` | 서버 집계 Promise | 집계 RPC 1회(`spec`: `TypedAggregateSpec<ModelGetData<M>>`, `sum`/`average` `field`: `NumericFieldPath<ModelGetData<M>>`) |
 | `paginate(options)` | `Promise<PageResult<ModelGetData<M>>>` | `limit(pageSize + 1)` 쿼리 RPC 1회 |
 | `stream(options?)` | `AsyncGenerator<ModelGetData<M>, void, void>` | 페이지당 `paginate` RPC 1회(기본 `pageSize = 100`) |
+| `onSnapshot(onNext, onError?, options?)` | `Unsubscribe` | 활성 쿼리의 실시간 리스너. Firestore에서는 최초 결과와 이후 변경이 읽기로 과금됩니다. [실시간 구독](#realtime) 참고 |
+| `findNearest(field, queryVector, options)` | `Promise<readonly ModelGetData<M>[]>` | 벡터 쿼리 RPC 1회. [벡터 검색](#vector-search) 참고 |
 | `bulkCreate(items, options?)` | `Promise<readonly Document<M>[]>` | `[]` → **RPC 0회**. `ceil(items.length / chunkSize)`회 배치 커밋(Web은 청크마다 트랜잭션으로 승격) |
 | `bulkUpdate(items, options?)` | `Promise<void>` | `[]` → **RPC 0회**. `ceil(items.length / chunkSize)`회 배치 커밋 |
 | `bulkDelete(ids, options?)` | `Promise<void>` | `[]` → **RPC 0회**. `ceil(ids.length / chunkSize)`회 배치 커밋 |
@@ -454,6 +456,8 @@ const match = await users.findOne({ where: { name: 'Ada' } });
 | `average(field)` | `Promise<number \| null>` | `field: NumericFieldPath<TQuery>`. 빈 결과셋 또는 숫자 필드 없음 시 `null` 반환 | 집계 RPC 1회 |
 | `paginate(options)` | `Promise<PageResult<TResult>>` | 마지막 정렬 필드가 `__name__`이 아니면 추가 | `limit(pageSize + 1)` 쿼리 RPC 1회 |
 | `stream(options?)` | `AsyncGenerator<TResult, void, void>` | 기본 `pageSize = 100`으로 `paginate` 반복 | 페이지당 RPC 1회. `break` 시 즉시 중단 |
+| `onSnapshot(onNext, onError?, options?)` | `Unsubscribe` | 변환된 `TResult` 항목으로 `onNext(items, meta)` 호출. [실시간 구독](#realtime) 참고 | 실시간 리스너. 최초 결과와 변경분이 읽기로 과금 |
+| `findNearest(field, queryVector, options)` | `Promise<readonly TResult[]>` | 쿼리의 필터를 적용한 뒤 벡터 거리로 순위를 매김. [벡터 검색](#vector-search) 참고 | 벡터 쿼리 RPC 1회 |
 
 #### 파라미터 제약 및 기본값 {#파라미터-제약-및-기본값-2}
 
@@ -549,11 +553,96 @@ stopList();
 stopDoc();
 ```
 
+### 벡터 검색 (`findNearest`) {#vector-search}
+
+```ts
+type VectorDistanceMeasure = 'EUCLIDEAN' | 'COSINE' | 'DOT_PRODUCT';
+
+interface VectorValueLike {
+  toArray(): number[];
+  isEqual?(other: VectorValueLike): boolean;
+}
+
+interface FindNearestOptions extends ReadOptions {
+  readonly limit: number;
+  readonly distanceMeasure: VectorDistanceMeasure;
+  readonly distanceResultField?: string | undefined;
+  readonly distanceThreshold?: number | undefined;
+}
+
+// TypedQuery, Collection, CollectionGroup
+findNearest(
+  field: FieldPath<ModelGetData<M>> | string,
+  queryVector: readonly number[] | VectorValueLike,
+  options: FindNearestOptions,
+): Promise<readonly TResult[]>;
+```
+
+`vectorValue(numbers)`로 임베딩을 저장하고 `findNearest`로 검색합니다. `field`는 벡터를 저장한 필드이며, `queryVector`는 숫자 배열 또는 벡터 값입니다. `isVectorValueLike(value)`는 저장된 벡터(`MemoryVectorValue` 또는 SDK 벡터 값)를 판별합니다.
+
+| 옵션 | 제약 / 동작 |
+| --- | --- |
+| `limit` | 필수. 1 이상 1000 이하의 정수 |
+| `distanceMeasure` | `EUCLIDEAN`과 `COSINE`은 거리가 작은 순, `DOT_PRODUCT`는 값이 큰 순으로 반환 |
+| `distanceThreshold` | 유한한 수. `EUCLIDEAN` / `COSINE`에서는 상한, `DOT_PRODUCT`에서는 하한 |
+| `distanceResultField` | 계산한 거리를 이 이름으로 각 결과에 추가. 스키마에 선언하지 않아도 유지(정적 결과 타입에는 포함되지 않음) |
+| `validate`, `includeDeleted` | 다른 읽기와 동일(`ReadOptions`) |
+
+- **스키마:** 벡터 필드는 `number[]`가 아니라 벡터 값으로 읽힙니다. `z.custom<VectorValueLike>(isVectorValueLike)`처럼 `VectorValueLike`를 받는 스키마로 선언하세요.
+- **사전 필터:** `findNearest` 앞에 `where()`를 연결합니다: `posts.where('category', '==', 'news').findNearest(...)`. 활성 쿼리의 소프트 삭제 필터도 적용됩니다.
+- **지원 여부:** Admin과 Memory 어댑터(`capabilities.supportsVectorSearch`). Web 어댑터는 벡터 값을 쓸 수 있지만 `findNearest`는 `UnsupportedOperationError`로 거부됩니다.
+- **오류:** `vectorValue()`는 빈 배열이나 유한하지 않은 값이 있으면 `RangeError`를 던집니다. `findNearest`는 잘못된 필드, 쿼리 벡터, `limit`, 거리 척도, 임계값에 대해 `QueryConstraintError`로 거부됩니다.
+- **Firestore 요구 사항:** 실제 Firestore에는 벡터 색인이 필요하며, 필터를 함께 쓰면 복합 벡터 색인이 필요합니다. Memory 어댑터는 색인이 필요 없습니다. 정확한 거리를 계산하고, 필드가 같은 차원의 벡터가 아닌 문서는 건너뛰며, 동률은 문서 경로로 정렬합니다. Memory에서 영벡터의 `COSINE` 거리는 `1`입니다.
+
+### 리액티브 스냅샷 스토어 {#reactive-stores}
+
+```ts
+function createDocumentStore<M extends AnyModel>(
+  doc: Document<M>,
+  options?: ReadOptions,
+): ReactiveStore<DocumentStoreState<ModelGetData<M>>>;
+
+function createQueryStore(
+  query: TypedQuery<M, TResult>,
+  options?: ReadOptions,
+): ReactiveStore<QueryStoreState<TResult>>;
+
+interface ReactiveStore<TState> {
+  subscribe(listener: () => void): Unsubscribe;
+  getSnapshot(): TState;
+  getServerSnapshot(): TState;
+  dispose(): void;
+}
+
+interface DocumentStoreState<T> {
+  readonly data: T | undefined;
+  readonly loading: boolean;
+  readonly error: unknown;
+}
+
+interface QueryStoreState<T> {
+  readonly data: readonly T[];
+  readonly meta: QuerySnapshotMeta<T>;
+  readonly loading: boolean;
+  readonly error: unknown;
+}
+```
+
+스토어는 `onSnapshot`을 `useSyncExternalStore` 같은 API가 기대하는 형태로 감싸며, 프레임워크 의존성이 없습니다. `createQueryStore`에는 `TypedQuery`를 전달하세요(컬렉션 전체는 `collection.query()`).
+
+- **초기 상태:** `loading: true`이며 `data`는 `undefined`(문서) 또는 `[]`(쿼리)입니다. `getServerSnapshot()`은 항상 이 상태를 반환합니다.
+- **참조 카운팅:** 첫 `subscribe`가 리스너 하나를 연결하고 모든 구독자가 공유합니다. 마지막 구독자가 해제되면 리스너를 분리합니다. 다시 `subscribe`하면 재연결하며, 새 데이터가 올 때까지 마지막 상태를 유지합니다.
+- **안정적인 스냅샷:** 다음 결과가 오기 전까지 `getSnapshot()`은 같은 동결 객체를 반환합니다.
+- **오류:** 실시간을 지원하지 않는 어댑터를 포함해 리스너 오류가 나면 `error`를 설정하고 `loading: false`로 바꾸며 이전 데이터는 유지합니다. 다음 결과가 정상 도착하면 `error`가 지워집니다.
+- **`dispose()`:** 리스너를 분리하고 모든 구독자를 영구히 제거합니다. 이후의 `subscribe` 호출은 아무 동작도 하지 않습니다.
+
+React, Vue, 바닐라 TypeScript 사용법은 [레시피 14](./recipes.ko.md#reactive-stores)를 참고하세요.
+
 ### `CollectionGroup` {#collectiongroup}
 
 속성: `collectionId`(`model.name`과 같음), `model`, `adapter`.
 
-메서드: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `includeDeleted()`, `onlyDeleted()`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`, [`onSnapshot(onNext, onError?, options?)`](#realtime).
+메서드: `query(spec?)`, `find(spec?, options?)`, `findOne(spec?, options?)`, `includeDeleted()`, `onlyDeleted()`, `scopes`, `where<P, Op>(field, op, value)`, `orderBy(field, direction?)`, `select<const Fields>(...fields)`, `limit(count)`, `getAll(options?)`, `aggregate<TSpec>(spec)`, `count()`, `sum(field)`, `average(field)`, `paginate(options)`, `stream(options?)`, [`onSnapshot(onNext, onError?, options?)`](#realtime), [`findNearest(field, queryVector, options)`](#vector-search).
 
 `Collection` 및 `TypedQuery`와 동일한 엄격한 필드 경로 타이핑(`QueryField`, `WhereValue`, `SelectResult`, `TypedAggregateSpec`, `NumericFieldPath`)을 사용한다.
 
@@ -580,6 +669,7 @@ stopDoc();
 | `getRaw()` | `fromFirestoreRaw`를 거친 저장 데이터 또는 `undefined` | 읽기 RPC 1회 |
 | `getOrThrow(options?)` | 변환된 데이터. 없으면 `DocumentNotFoundError` | 읽기 RPC 1회 |
 | `exists(options?)` | `get()`와 동일한 소프트 삭제 표시 정책으로 존재 여부를 확인합니다. `Pick<ReadOptions, 'includeDeleted'>`를 받습니다. | 읽기 RPC 1회(Firestore에서 전체 문서 읽기 과금) |
+| `onSnapshot(onNext, onError?, options?)` | 변경마다 `onNext(data \| undefined)` 호출, `Unsubscribe` 반환. [실시간 구독](#realtime) 참고 | 실시간 리스너 |
 | `create(data)` | `create ?? set ?? base` 검증, 타임스탬프·`parentalId` 추가. 있으면 실패 | Admin: 쓰기 1회 · Web: 트랜잭션 1회(읽기 1 + 쓰기 1) |
 | `set(data)` | 문서 전체 덮어쓰기. `set ?? base` 검증, 제외 필드 이중 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
 | `set(data, { merge: true })` | 부분 병합. `fieldSchemas` 설정 시 변경 경로 검증, 제외 필드 제거, `updatedAt` 설정 | 쓰기 RPC 1회 |
@@ -851,10 +941,11 @@ interface ConverterPipelineOptions {
 | `arrayUnion(...elements)` | 없는 원소만 추가 | Memory에서는 구조적 깊은 비교 수행 |
 | `arrayRemove(...elements)` | 일치하는 원소 모두 제거 | Memory에서는 구조적 깊은 비교 수행 |
 | `deleteField()` | 필드 삭제 | `update()`·merge `set()` 전용(Firestore는 `create()`·비-merge `set()`에서 거부) |
+| `vectorValue(values)` | [벡터 검색](#vector-search)용 임베딩 벡터 저장 | 빈 배열이나 유한하지 않은 값이 있으면 `RangeError`. `number[]`를 기대하는 스키마는 거부 |
 
-헬퍼: `fieldValues`(다섯 함수를 묶은 객체), `isFieldValueSentinel(value)`, `isTimestampLike(value)`(숫자 `seconds`/`nanoseconds`, 함수 `toDate`/`toMillis`, 선택적 함수 `isEqual` 검사).
+헬퍼: `fieldValues`(여섯 함수를 묶은 객체), `isFieldValueSentinel(value)`, `isTimestampLike(value)`(숫자 `seconds`/`nanoseconds`, 함수 `toDate`/`toMillis`, 선택적 함수 `isEqual` 검사), `isVectorValueLike(value)`.
 
-타입: `FieldValueSentinel`, `FieldValueKind`, `ServerTimestampSentinel`, `IncrementSentinel`, `ArrayUnionSentinel<T>`, `ArrayRemoveSentinel<T>`, `DeleteFieldSentinel`, `TimestampLike`, `DateLike`.
+타입: `FieldValueSentinel`, `FieldValueKind`, `ServerTimestampSentinel`, `IncrementSentinel`, `ArrayUnionSentinel<T>`, `ArrayRemoveSentinel<T>`, `DeleteFieldSentinel`, `VectorValueSentinel`, `TimestampLike`, `DateLike`, `VectorValueLike`, `VectorDistanceMeasure`.
 
 팩터리는 `Symbol.for('typed-firestore-odm.fieldValue')`로 브랜딩한 동결 객체를 반환하며, `isFieldValueSentinel`은 이 브랜드를 요구한다. `__odmFieldValue` 문자열만 일치하는 일반 객체나 파싱한 JSON은 일반 데이터다.
 
@@ -918,12 +1009,13 @@ interface ConverterPipelineOptions {
 | 타입 | 계약 |
 | --- | --- |
 | `FirestoreAdapter` / `Adapter` | 공통 어댑터 인터페이스와 별칭입니다. 문서 읽기와 쓰기, 컬렉션 및 그룹 쿼리와 집계, 배치, 트랜잭션, 값 인코딩, 타임스탬프를 제공합니다. |
-| `AdapterCapabilities` | `supportsBatchCreate`, `supportsServerProjection`, `supportsBatchGet`, `maxBatchWrites`, 선택적 `maxBatchCreateWrites`와 `supportsRealtime`(Admin, Web, Memory는 `true`). |
+| `AdapterCapabilities` | `supportsBatchCreate`, `supportsServerProjection`, `supportsBatchGet`, `maxBatchWrites`, 선택적 `maxBatchCreateWrites`, `supportsRealtime`(Admin, Web, Memory는 `true`), `supportsVectorSearch`(Admin, Memory는 `true`, Web은 `false`). |
 | `DocumentSnapshotListener` / `QuerySnapshotListener` | `(snapshot: DocumentSnapshotLike) => void` / `(snapshots: readonly DocumentSnapshotLike[]) => void`. `FirestoreAdapter`의 선택적 메서드 `subscribeDocument`, `subscribeCollection`, `subscribeCollectionGroup`이 사용합니다. |
 | `Unsubscribe` / `SnapshotErrorHandler` | `() => void` / `(error: unknown) => void`. [실시간 구독](#realtime)을 참고하세요. |
 | `AdapterTransaction` / `AdapterBatch` | 트랜잭션은 `get`과 쓰기 예약을, 배치는 쓰기 예약과 `commit(): Promise<void>`를 제공합니다. |
 | `DocumentSnapshotLike<T>` | `id`, `path`, `exists`, `data(): T \| undefined`. |
 | `QueryConstraintSpec` | `where`, `orderBy`, `limit`, `limitToLast`, 네 가지 커서 제약, `select`의 판별 유니언입니다. |
+| `VectorQuerySpec` | `vectorField`, `queryVector`, `limit`, `distanceMeasure`와 선택적 `distanceResultField`, `distanceThreshold`. `FirestoreAdapter`의 선택적 메서드 `findNearestCollection`, `findNearestCollectionGroup`이 사용합니다. |
 | `AggregateFieldSpec` / `AggregateSpec` / `AggregateResult` | 카운트·합계·평균의 필드 기술자, 키별 요청과 결과입니다. 평균은 `null`일 수 있습니다. |
 | `SetOptions` | 선택적 `merge: boolean`, `mergeFields: readonly string[]`. |
 | `OdmObserver` | 선택적 콜백 `onOperation(event: OdmOperationEvent): void`, `onRetry(event: OdmRetryEvent): void`. 관측 콜백이 던진 예외는 무시합니다. |
@@ -970,7 +1062,7 @@ interface WebAdapterOptions {
 
 ### Memory adapter {#memory-adapter}
 
-루트 엔트리포인트에서도 동일한 다섯 export를 사용할 수 있습니다. `clear()`는 저장소를 비우고 `dump()`는 문서 경로를 키로 하는 복제된 스냅샷을 반환합니다.
+루트 엔트리포인트에서도 동일한 여섯 export를 사용할 수 있습니다. `clear()`는 저장소를 비우고 `dump()`는 문서 경로를 키로 하는 복제된 스냅샷을 반환합니다.
 
 ```ts
 function createMemoryAdapter(options?: MemoryAdapterOptions): MemoryAdapter;
@@ -987,6 +1079,12 @@ class MemoryTimestamp implements TimestampLike {
   toDate(): Date;
   toMillis(): number;
   isEqual(other: TimestampLike): boolean;
+}
+
+class MemoryVectorValue implements VectorValueLike {
+  constructor(values: readonly number[]);
+  toArray(): number[];
+  isEqual(other: VectorValueLike): boolean;
 }
 ```
 

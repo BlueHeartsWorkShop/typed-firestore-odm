@@ -13,6 +13,7 @@ import { isFieldValueSentinel } from '../types/firestore';
 import { isPlainObject } from '../types/plain-object';
 import type { AdapterBatch, OdmObserver, QueryConstraintSpec, SetOptions } from './types';
 
+export { validateVectorQuerySpec } from '../core/vector-query';
 export { getFieldByPath, projectFields } from '../types/object-path';
 
 export function planLimits(constraints: readonly QueryConstraintSpec[]): { readonly empty: boolean; readonly kept: readonly QueryConstraintSpec[] } {
@@ -389,6 +390,7 @@ interface FieldTransforms {
   arrayUnion(...elements: unknown[]): unknown;
   arrayRemove(...elements: unknown[]): unknown;
   deleteField(): unknown;
+  vector?: (values: readonly number[]) => unknown;
 }
 
 export function createEncoder(transforms: FieldTransforms) {
@@ -400,6 +402,7 @@ export function createEncoder(transforms: FieldTransforms) {
         case 'arrayUnion': return transforms.arrayUnion(...value.elements.map(element => encodeValueInner(element, ancestors)));
         case 'arrayRemove': return transforms.arrayRemove(...value.elements.map(element => encodeValueInner(element, ancestors)));
         case 'deleteField': return transforms.deleteField();
+        case 'vector': return transforms.vector ? transforms.vector(value.values) : value;
       }
     }
     if (Array.isArray(value)) {

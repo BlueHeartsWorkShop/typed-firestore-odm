@@ -741,8 +741,8 @@ function downloadCode(): void {
   anchor.download = meta.id === 'sandbox' ? `${meta.filename}.json` : meta.filename;
   document.body.appendChild(anchor);
   anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
   anchor.remove();
-  URL.revokeObjectURL(url);
 }
 </script>
 
@@ -937,7 +937,7 @@ function downloadCode(): void {
               <select
                 v-model="sandboxModel"
                 class="text-input"
-                :disabled="!sandboxReady"
+                :disabled="!sandboxReady || sandboxModels.length === 0"
                 @change="sandboxError = null; subscribeModel()"
               >
                 <option v-for="name in sandboxModels" :key="name" :value="name">{{ name }}</option>
@@ -946,18 +946,18 @@ function downloadCode(): void {
             <button
               type="button"
               class="action-button"
-              :disabled="!sandboxReady || sandboxBusy || seedEntries.length === 0"
+              :disabled="!sandboxReady || sandboxBusy || seedEntries.length === 0 || !sandboxModel"
               @click="loadSeeds"
             >
               {{ labels.loadSeeds }}
             </button>
-            <button type="button" class="action-button" :disabled="!sandboxReady || sandboxBusy" @click="createSampleDoc">
+            <button type="button" class="action-button" :disabled="!sandboxReady || sandboxBusy || !sandboxModel" @click="createSampleDoc">
               {{ labels.createDoc }}
             </button>
             <button
               type="button"
               class="action-button"
-              :disabled="!sandboxReady || sandboxBusy || sandboxDocs.length === 0"
+              :disabled="!sandboxReady || sandboxBusy || sandboxDocs.length === 0 || !sandboxModel"
               @click="updateFirstDoc"
             >
               {{ labels.updateDoc }}
@@ -965,12 +965,12 @@ function downloadCode(): void {
             <button
               type="button"
               class="action-button"
-              :disabled="!sandboxReady || sandboxBusy || sandboxDocs.length === 0"
+              :disabled="!sandboxReady || sandboxBusy || sandboxDocs.length === 0 || !sandboxModel"
               @click="deleteFirstDoc"
             >
               {{ labels.deleteDoc }}
             </button>
-            <button type="button" class="action-button" :disabled="!sandboxReady || sandboxBusy" @click="resetDatabase">
+            <button type="button" class="action-button" :disabled="!sandboxReady || sandboxBusy || !sandboxModel" @click="resetDatabase">
               {{ labels.resetDb }}
             </button>
           </div>

@@ -1,6 +1,6 @@
 # @blueheartsworkshop/typed-firestore-odm
 
-> Type-safe, YAML-First Firestore ODM for TypeScript (v0.7.0) with realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
+> Type-safe, YAML-First Firestore ODM for TypeScript (v0.8.0) with vector search, reactive snapshot stores, realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
 
 - Package: `@blueheartsworkshop/typed-firestore-odm` (ESM & CJS, Node.js >= 20, Browser)
 - Repository: https://github.com/BlueHeartsWorkShop/typed-firestore-odm
@@ -33,6 +33,17 @@
 - `formatSchemaDiff(report, { format: 'text' | 'markdown' })`.
 - CLI: `typed-firestore-odm diff <before> <after> [--json | --markdown] [--fail-on-breaking] [--suggest-migrations]`.
 - Not compared: bounds and string constraints, defaults, collection `name`, `timestamps`. Review suggested migrations: a field rename appears as drop plus add.
+
+## Vector search (v0.8.0)
+
+- `vectorValue(numbers)` writes an embedding; `isVectorValueLike(value)` detects stored vectors. Declare the field with a schema accepting `VectorValueLike`, not `number[]`.
+- `TypedQuery` / `Collection` / `CollectionGroup` `.findNearest(field, queryVector, { limit, distanceMeasure, distanceThreshold?, distanceResultField? })`; measures `EUCLIDEAN`, `COSINE`, `DOT_PRODUCT` (higher is closer); `limit` 1–1000; chain `where()` to pre-filter.
+- Admin and Memory adapters only (`capabilities.supportsVectorSearch`); Web rejects with `UnsupportedOperationError`. Real Firestore needs a vector index.
+
+## Reactive snapshot stores (v0.8.0)
+
+- `createDocumentStore(doc, options?)` and `createQueryStore(typedQuery, options?)` return a `ReactiveStore` (`subscribe`, `getSnapshot`, `getServerSnapshot`, `dispose`).
+- State: `{ data, loading, error }`, plus `meta` for queries. One ref-counted listener per store; `dispose()` is permanent.
 
 ## CLI
 

@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="en" />
 
-Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.7.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
+Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.8.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
 
 Related: [Architecture](./architecture.md) · [Converters](./converters.md) · [Adapters](./adapters.md) · [Transactions & Errors](./transactions-and-errors.md) · [API Reference](./api.md)
 
@@ -176,7 +176,7 @@ For straightforward single-document archiving, `await user.archive()` is also av
 
 ## 6. Raw Firebase SDK alongside the ODM
 
-Use the ODM for typed writes and queries while retaining raw SDK features that it does not provide, such as offline persistence or Vector Search. For converted realtime listeners, use the ODM's [`onSnapshot`](#_12-realtime-lists-with-soft-delete); use the SDK listener when you need SDK snapshot metadata.
+Use the ODM for typed writes and queries while retaining raw SDK features that it does not provide, such as offline persistence. For converted realtime listeners, use the ODM's [`onSnapshot`](#_12-realtime-lists-with-soft-delete); use the SDK listener when you need SDK snapshot metadata. For Vector Search on Admin and Memory adapters, see [Recipe 13](#_13-vector-similarity-search).
 
 ```ts
 import { collection, getFirestore, onSnapshot } from 'firebase/firestore';
@@ -197,7 +197,7 @@ await webDb.collections.users.doc('ada').update({ score: increment(1) });
 ```
 
 ::: warning Raw SDK Bypass
-Configure Web SDK offline persistence on the same Firestore instance when needed. Raw SDK calls bypass ODM conversion, write filters, and validation. Use the raw SDK's Vector Search query APIs where supported by your Firestore environment; this package does not expose Vector Search methods.
+Configure Web SDK offline persistence on the same Firestore instance when needed. Raw SDK calls bypass ODM conversion, write filters, and validation. The Web adapter sets `supportsVectorSearch: false` because the Firebase Web SDK does not expose `findNearest`; use [Recipe 13](#_13-vector-similarity-search) with Admin or Memory adapters for `findNearest`.
 :::
 
 ---
@@ -419,3 +419,130 @@ unsubscribe(); // call when the view unmounts
 - Active queries filter `deletedAt == null`, so documents without that field are not matched. On real Firestore, combining this filter with ordering can require a composite index.
 - With the Web SDK, a listener can fire for a pending local write where server timestamps still read as `null`. Allow `null` in read schemas that declare them.
 - For collection groups, IDs can repeat across parents. Key such a view by a value that is unique across parents, not by `change.id` alone.
+
+---
+
+## 13. Vector similarity search {#vector-search}
+
+Store embeddings with `vectorValue` and rank documents with `findNearest`. See the [API reference](./api.md#vector-search) for constraints.
+
+```ts
+import { z } from 'zod';
+import {
+  createMemoryAdapter,
+  defineModel,
+  isVectorValueLike,
+  vectorValue,
+  type VectorValueLike,
+} from '@blueheartsworkshop/typed-firestore-odm';
+
+const Article = defineModel({
+  name: 'articles',
+  schema: z.object({
+    title: z.string(),
+    category: z.string(),
+    embedding: z.custom<VectorValueLike>(isVectorValueLike),
+  }),
+});
+const articles = Article.collection(createMemoryAdapter()); // Admin also supports findNearest; Web does not
+
+await articles.create({ title: 'Alpha', category: 'news', embedding: vectorValue([1, 0, 0]) }, 'a');
+await articles.create({ title: 'Beta', category: 'news', embedding: vectorValue([0.8, 0.6, 0]) }, 'b');
+await articles.create({ title: 'Gamma', category: 'blog', embedding: vectorValue([0, 1, 0]) }, 'c');
+
+const query = [1, 0, 0];
+
+// Nearest first: smaller distance (EUCLIDEAN, COSINE), larger value (DOT_PRODUCT)
+await articles.findNearest('embedding', query, { limit: 2, distanceMeasure: 'EUCLIDEAN' }); // Alpha, Beta
+await articles.findNearest('embedding', query, { limit: 2, distanceMeasure: 'DOT_PRODUCT' }); // Alpha, Beta
+
+// Pre-filter, cut off by cosine distance, and return the distance
+const matches = await articles
+  .where('category', '==', 'news')
+  .findNearest('embedding', query, {
+    limit: 5,
+    distanceMeasure: 'COSINE',
+    distanceThreshold: 0.5,
+    distanceResultField: 'distance',
+  });
+
+for (const match of matches) {
+  const { distance } = match as typeof match & { distance: number };
+  console.log(match.title, distance.toFixed(2)); // Alpha 0.00, Beta 0.20
+}
+```
+
+- On real Firestore, create a vector index for `embedding` first; combining it with `category` needs a composite vector index.
+- `distanceThreshold` is a maximum for `EUCLIDEAN` and `COSINE`, and a minimum for `DOT_PRODUCT`.
+
+---
+
+## 14. Framework-agnostic reactive stores {#reactive-stores}
+
+`createQueryStore` and `createDocumentStore` share one listener among all subscribers and release it when the last one leaves. Create a store once (module scope, or `useMemo` for dynamic arguments) rather than on every render.
+
+```ts
+// stores.ts
+import { z } from 'zod';
+import {
+  createDocumentStore,
+  createMemoryAdapter,
+  createQueryStore,
+  defineModel,
+} from '@blueheartsworkshop/typed-firestore-odm';
+
+const Task = defineModel({ name: 'tasks', schema: z.object({ title: z.string(), priority: z.number() }) });
+export const tasks = Task.collection(createMemoryAdapter());
+
+export const taskList = createQueryStore(tasks.orderBy('priority', 'desc'));
+export const shipTask = createDocumentStore(tasks.doc('ship'));
+```
+
+### React
+
+```tsx
+import { useSyncExternalStore } from 'react';
+import { taskList } from './stores';
+
+export function TaskList() {
+  const { data, loading, error } = useSyncExternalStore(
+    taskList.subscribe,
+    taskList.getSnapshot,
+    taskList.getServerSnapshot,
+  );
+  if (error) return <p>Failed to load</p>;
+  if (loading) return <p>Loading…</p>;
+  return <ul>{data.map(task => <li key={task.id}>{task.title}</li>)}</ul>;
+}
+```
+
+### Vue
+
+```ts
+import { onScopeDispose, shallowRef } from 'vue';
+import type { ReactiveStore } from '@blueheartsworkshop/typed-firestore-odm';
+
+export function useStore<T>(store: ReactiveStore<T>) {
+  const state = shallowRef(store.getSnapshot());
+  const unsubscribe = store.subscribe(() => { state.value = store.getSnapshot(); });
+  state.value = store.getSnapshot(); // catch an emission delivered during subscribe
+  onScopeDispose(unsubscribe);
+  return state;
+}
+```
+
+### Vanilla TypeScript
+
+```ts
+import { shipTask, tasks } from './stores';
+
+const unsubscribe = shipTask.subscribe(() => {
+  const { data, loading } = shipTask.getSnapshot();
+  if (!loading) console.log(data?.title ?? '(missing)');
+});
+
+await tasks.create({ title: 'Ship', priority: 2 }, 'ship');
+unsubscribe(); // the last unsubscribe detaches the listener
+```
+
+- Unsubscribing is enough for cleanup. `dispose()` is permanent, so call it only when the store will never be used again, not in a React effect cleanup.

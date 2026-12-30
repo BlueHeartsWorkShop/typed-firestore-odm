@@ -74,6 +74,7 @@ export class ArchiveCollection<TModel extends AnyModel> {
       'include',
       true,
       this.adapter.subscribeCollection?.bind(this.adapter, this.path),
+      this.adapter.findNearestCollection?.bind(this.adapter, this.path),
     );
   }
 

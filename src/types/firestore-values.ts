@@ -8,12 +8,20 @@ export interface TimestampLike {
 
 export type DateLike = Date | TimestampLike;
 
+export type VectorDistanceMeasure = 'EUCLIDEAN' | 'COSINE' | 'DOT_PRODUCT';
+
+export interface VectorValueLike {
+  toArray(): number[];
+  isEqual?(other: VectorValueLike): boolean;
+}
+
 export type FieldValueKind =
   | 'serverTimestamp'
   | 'increment'
   | 'arrayUnion'
   | 'arrayRemove'
-  | 'deleteField';
+  | 'deleteField'
+  | 'vector';
 
 const FIELD_VALUE_BRAND = Symbol.for("typed-firestore-odm.fieldValue");
 
@@ -44,12 +52,18 @@ export interface DeleteFieldSentinel extends BrandedFieldValue {
   readonly __odmFieldValue: 'deleteField';
 }
 
+export interface VectorValueSentinel extends BrandedFieldValue {
+  readonly __odmFieldValue: 'vector';
+  readonly values: readonly number[];
+}
+
 export type FieldValueSentinel =
   | ServerTimestampSentinel
   | IncrementSentinel
   | ArrayUnionSentinel
   | ArrayRemoveSentinel
-  | DeleteFieldSentinel;
+  | DeleteFieldSentinel
+  | VectorValueSentinel;
 
 export function serverTimestamp(): ServerTimestampSentinel {
   return Object.freeze({ __odmFieldValue: 'serverTimestamp', [FIELD_VALUE_BRAND]: true } as const);
@@ -71,12 +85,22 @@ export function deleteField(): DeleteFieldSentinel {
   return Object.freeze({ __odmFieldValue: 'deleteField', [FIELD_VALUE_BRAND]: true } as const);
 }
 
+export function vectorValue(values: readonly number[]): VectorValueSentinel {
+  // Copy first so that array holes become undefined and fail the element check.
+  const copy = Array.isArray(values) ? [...values] : [];
+  if (copy.length === 0 || !copy.every(n => typeof n === 'number' && Number.isFinite(n))) {
+    throw new RangeError('vectorValue requires a non-empty array of finite numbers');
+  }
+  return Object.freeze({ __odmFieldValue: 'vector', [FIELD_VALUE_BRAND]: true, values: Object.freeze(copy) } as const);
+}
+
 export const fieldValues = {
   serverTimestamp,
   increment,
   arrayUnion,
   arrayRemove,
   deleteField,
+  vectorValue,
 } as const;
 
 export function isFieldValueSentinel(value: unknown): value is FieldValueSentinel {
@@ -96,6 +120,8 @@ export function isFieldValueSentinel(value: unknown): value is FieldValueSentine
     case 'arrayUnion':
     case 'arrayRemove':
       return 'elements' in value && Array.isArray(value.elements);
+    case 'vector':
+      return 'values' in value && Array.isArray(value.values);
     default:
       return false;
   }
@@ -109,6 +135,18 @@ export function isTimestampLike(value: unknown): value is TimestampLike {
     'nanoseconds' in value && typeof value.nanoseconds === 'number' &&
     'toDate' in value && typeof value.toDate === 'function' &&
     'toMillis' in value && typeof value.toMillis === 'function' &&
+    (!('isEqual' in value) || typeof value.isEqual === 'function')
+  );
+}
+
+export function isVectorValueLike(value: unknown): value is VectorValueLike {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Date) &&
+    !isTimestampLike(value) &&
+    'toArray' in value && typeof value.toArray === 'function' &&
     (!('isEqual' in value) || typeof value.isEqual === 'function')
   );
 }

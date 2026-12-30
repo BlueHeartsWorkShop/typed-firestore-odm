@@ -2,7 +2,7 @@ import {
   arrayRemove, arrayUnion, average, collection, collectionGroup, count, deleteDoc, deleteField, doc,
   documentId, endAt, endBefore, getAggregateFromServer, getDoc, getDocs, increment, limit, limitToLast,
   onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, startAfter, startAt, sum,
-  Timestamp, updateDoc, where, writeBatch,
+  Timestamp, updateDoc, vector, where, writeBatch,
 } from 'firebase/firestore';
 import type {
   AggregateField, DocumentReference, DocumentSnapshot, Firestore, Query, QueryConstraint, SetOptions, Transaction,
@@ -47,7 +47,14 @@ export interface WebAdapterOptions {
   readonly observer?: OdmObserver | undefined;
 }
 
-const { encodeValue, encodeData } = createEncoder({ serverTimestamp, increment, arrayUnion, arrayRemove, deleteField });
+const { encodeValue, encodeData } = createEncoder({
+  serverTimestamp,
+  increment,
+  arrayUnion,
+  arrayRemove,
+  deleteField,
+  vector: values => vector([...values]),
+});
 const MAX_WEB_GET_CONCURRENCY = 20;
 const DEFAULT_MAX_BATCH_CREATE_WRITES = 20;
 
@@ -172,6 +179,7 @@ export function createWebAdapter(db: Firestore, options: WebAdapterOptions = {})
     supportsServerProjection: false,
     supportsBatchGet: strategy === 'inQuery',
     supportsRealtime: true,
+    supportsVectorSearch: false,
     maxBatchWrites: MAX_BATCH_WRITES,
     maxBatchCreateWrites,
   });

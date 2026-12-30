@@ -2,10 +2,10 @@ import type { AggregateResult, FirestoreAdapter, SnapshotErrorHandler, Unsubscri
 import type {
   FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue,
 } from '../types/field-paths';
-import type { OrderByDirection, WhereFilterOp } from '../types/firestore';
+import type { OrderByDirection, VectorValueLike, WhereFilterOp } from '../types/firestore';
 import { TypedQuery } from './query';
 import type {
-  PageResult, PaginateOptions, QuerySnapshotMeta, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions,
+  FindNearestOptions, PageResult, PaginateOptions, QuerySnapshotMeta, QuerySpec, QuerySpecRaw, QuerySpecResult, StreamOptions,
   TypedAggregateSpec,
 } from './query';
 import { bindScopes } from './conversion';
@@ -44,6 +44,7 @@ export class CollectionGroup<TModel extends AnyModel> {
       'active',
       false,
       this.adapter.subscribeCollectionGroup?.bind(this.adapter, this.collectionId),
+      this.adapter.findNearestCollectionGroup?.bind(this.adapter, this.collectionId),
     );
     return spec === undefined ? query : query.apply(spec);
   }
@@ -102,6 +103,14 @@ export class CollectionGroup<TModel extends AnyModel> {
     options?: ReadOptions,
   ): Unsubscribe {
     return this.query().onSnapshot(onNext, onError, options);
+  }
+
+  findNearest(
+    field: FieldPath<ModelGetData<TModel>> | string,
+    queryVector: readonly number[] | VectorValueLike,
+    options: FindNearestOptions,
+  ): Promise<readonly ModelGetData<TModel>[]> {
+    return this.query().findNearest(field, queryVector, options);
   }
 
   aggregate<TSpec extends TypedAggregateSpec<ModelGetData<TModel>>>(spec: TSpec): Promise<AggregateResult<TSpec>> {

@@ -6,6 +6,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+### Added
+- Vector search: the `vectorValue` sentinel (also in `fieldValues`), `isVectorValueLike`, the `VectorValueLike`, `VectorDistanceMeasure`, `VectorQuerySpec`, and `FindNearestOptions` types, and `findNearest` on `TypedQuery`, `Collection`, and `CollectionGroup` with `EUCLIDEAN`, `COSINE`, and `DOT_PRODUCT` measures, pre-filters, `distanceThreshold`, and `distanceResultField`.
+- Vector search on the Admin and Memory adapters (`MemoryVectorValue`, `AdapterCapabilities.supportsVectorSearch`, optional `findNearestCollection` / `findNearestCollectionGroup`). The Web adapter writes vector values; `findNearest` rejects with `UnsupportedOperationError`.
+- Reactive snapshot stores `createDocumentStore` and `createQueryStore` (`ReactiveStore`, `DocumentStoreState`, `QueryStoreState`) with ref-counted listeners, `getServerSnapshot`, and `dispose`.
+- Firestore Emulator integration tests for realtime subscriptions on the Admin and Web adapters.
+
+### Fixed
+- `typed-firestore-odm validate` now rejects the `--dry-run` and `--mode` options instead of ignoring them.
+- YAML Playground: the download object URL is revoked after the click is handled, and sandbox buttons are disabled when there is no sandbox model.
+- v0.7.0 documentation: added the missing `onSnapshot` rows to the API tables and deep links for realtime and schema diff in the README.
+
 ## [0.7.0] - 2026-12-30
 
 ### Added
@@ -154,7 +167,8 @@ Initial clean-room release.
 - Zod helpers (`@blueheartsworkshop/typed-firestore-odm/zod`).
 - ESM and CommonJS builds; `firebase-admin`, `firebase`, and `zod` as optional peer dependencies.
 
-[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/BlueHeartsWorkShop/typed-firestore-odm/compare/v0.4.2...v0.5.0

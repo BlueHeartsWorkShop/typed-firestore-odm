@@ -134,13 +134,37 @@ describe('diffModelsConfig', () => {
     expect(report.changes[0]).toMatchObject({ before: 'users', after: 'teams' });
   });
 
-  it('uses dotted paths for nested object migrations', () => {
-    const report = diffField(
-      { kind: 'object', fields: { old: { kind: 'string' } } },
-      { kind: 'object', fields: {} },
+  it('detects union discriminator changes and variant add/remove', () => {
+    const unionBefore: FieldSpec = {
+      kind: 'union',
+      discriminator: 'type',
+      variants: { a: { name: { kind: 'string' } } },
+    };
+    const unionAfter: FieldSpec = {
+      kind: 'union',
+      discriminator: 'kind',
+      variants: { b: { age: { kind: 'int' } } },
+    };
+    const report = diffField(unionBefore, unionAfter);
+    expect(summary(report)).toEqual([
+      change('field_type_changed', 'breaking', 'users.value'),
+      change('field_removed', 'breaking', 'users.value.a'),
+      change('field_added', 'non-breaking', 'users.value.b'),
+    ]);
+  });
+
+  it('detects recursive array item and record value field diffs', () => {
+    const arrayReport = diffField(
+      { kind: 'array', item: { kind: 'string' } },
+      { kind: 'array', item: { kind: 'int' } },
     );
-    expect(summary(report)).toEqual([change('field_removed', 'breaking', 'users.value.old')]);
-    expect(ops(report)).toEqual([{ op: 'drop', field: 'value.old' }]);
+    expect(summary(arrayReport)).toEqual([change('field_type_changed', 'breaking', 'users.value[]')]);
+
+    const recordReport = diffField(
+      { kind: 'record', value: { kind: 'string' } },
+      { kind: 'record', value: { kind: 'int' } },
+    );
+    expect(summary(recordReport)).toEqual([change('field_type_changed', 'breaking', 'users.value.*')]);
   });
 
   it('classifies immutable field changes by whether they tighten', () => {
@@ -261,6 +285,58 @@ describe('diffModelsYaml and formatSchemaDiff', () => {
 });
 
 const CLI = fileURLToPath(new URL('../../dist/cli.mjs', import.meta.url));
+
+describe.skipIf(!existsSync(CLI))('CLI error handling', () => {
+  // Use before/after.yaml if possible, otherwise dummy args
+  const CLI_PATH = CLI;
+  const execNode = (...args: string[]) => execFileSync(process.execPath, args, { encoding: 'utf8', stdio: 'pipe' });
+
+  it('errors if <after> argument is missing', () => {
+    try {
+      execNode(CLI_PATH, 'diff', 'foo.yaml');
+      throw new Error('Expected failure');
+    } catch (e: any) {
+      expect(e.stderr).toMatch(/diff requires <before> and <after>/);
+    }
+  });
+  it('errors on extra positional argument', () => {
+    try {
+      execNode(CLI_PATH, 'diff', 'a.yaml', 'b.yaml', 'extra');
+      throw new Error('Expected failure');
+    } catch (e: any) {
+      expect(e.stderr).toMatch(/unexpected argument "extra"/);
+    }
+  });
+  it('errors if --json and --markdown both set', () => {
+    try {
+      execNode(CLI_PATH, 'diff', 'a.yaml', 'b.yaml', '--json', '--markdown');
+      throw new Error('Expected failure');
+    } catch (e: any) {
+      expect(e.stderr).toMatch(/cannot be used together|cannot be combined/);
+    }
+  });
+  it('rejects generate-related flags for diff', () => {
+    for (const flag of ['--out=foo', '--dry-run', '--mode=set']) {
+      try {
+        execNode(CLI_PATH, 'diff', 'a.yaml', 'b.yaml', flag);
+        throw new Error('Expected failure');
+      } catch (e: any) {
+        expect(e.stderr).toMatch(/not supported by diff/);
+      }
+    }
+  });
+
+  it('rejects --dry-run and --mode for validate', () => {
+    for (const flag of ['--dry-run', '--mode=set']) {
+      try {
+        execNode(CLI_PATH, 'validate', 'a.yaml', flag);
+        throw new Error('Expected failure');
+      } catch (e: any) {
+        expect(e.stderr).toMatch(/not supported by validate/);
+      }
+    }
+  });
+});
 
 // Requires `pnpm build`; skipped when the CLI has not been built.
 describe.skipIf(!existsSync(CLI))('CLI diff command', () => {

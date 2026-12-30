@@ -11,6 +11,7 @@ import {
   planLimits,
   projectFields,
   UserCallbackError,
+  validateVectorQuerySpec,
 } from './shared';
 import type {
   AdapterCapabilities,
@@ -25,6 +26,7 @@ import type {
   QuerySnapshotListener,
   SnapshotErrorHandler,
   Unsubscribe,
+  VectorQuerySpec,
 } from './types';
 
 export interface AdminAdapterOptions {
@@ -36,6 +38,7 @@ const ADMIN_CAPABILITIES: AdapterCapabilities = Object.freeze({
   supportsServerProjection: true,
   supportsBatchGet: true,
   supportsRealtime: true,
+  supportsVectorSearch: true,
   maxBatchWrites: MAX_BATCH_WRITES,
 });
 
@@ -45,6 +48,7 @@ const { encodeValue, encodeData } = createEncoder({
   arrayUnion: (...elements) => FieldValue.arrayUnion(...elements),
   arrayRemove: (...elements) => FieldValue.arrayRemove(...elements),
   deleteField: () => FieldValue.delete(),
+  vector: values => FieldValue.vector([...values]),
 });
 
 function snapshotOf(snapshot: DocumentSnapshot): DocumentSnapshotLike {
@@ -94,6 +98,36 @@ async function getQuery(base: Query, constraints: readonly QueryConstraintSpec[]
   const { query, selectedFields } = buildAdminQuery(base, plan.kept);
   const readQuery = selectedFields === undefined ? query : query.select(...selectedFields);
   return (await readQuery.get()).docs.map(snapshotOf);
+}
+
+async function findNearestQuery(
+  base: Query,
+  vector: VectorQuerySpec,
+  constraints: readonly QueryConstraintSpec[],
+) {
+  validateVectorQuerySpec(vector);
+  const plan = planLimits(constraints);
+  if (plan.empty) return [];
+  const { query, selectedFields } = buildAdminQuery(base, plan.kept);
+  const { vectorField, queryVector, limit, distanceMeasure, distanceResultField, distanceThreshold } = vector;
+  const result = await query.findNearest({
+    vectorField,
+    queryVector: FieldValue.vector([...queryVector]),
+    limit,
+    distanceMeasure,
+    ...(distanceResultField !== undefined ? { distanceResultField } : {}),
+    ...(distanceThreshold !== undefined ? { distanceThreshold } : {}),
+  }).get();
+  const snapshots = result.docs.map(snapshotOf);
+  if (selectedFields === undefined) return snapshots;
+  const fields = distanceResultField === undefined ? selectedFields : [...selectedFields, distanceResultField];
+  return snapshots.map(snapshot => ({
+    ...snapshot,
+    data: () => {
+      const raw = snapshot.data();
+      return raw === undefined ? undefined : projectFields(raw, fields);
+    },
+  }));
 }
 
 function subscribeQuery(
@@ -292,6 +326,20 @@ export function createAdminAdapter(db: Firestore, options: AdminAdapterOptions =
       'aggregateCollectionGroup',
       () => aggregateQuery(db.collectionGroup(id), spec, constraints),
       { path: id },
+    ),
+    findNearestCollection: (path, vector, constraints = []) => observeOperation(
+      observer,
+      'admin',
+      'findNearestCollection',
+      () => findNearestQuery(db.collection(path), vector, constraints),
+      { path, docCount: snaps => snaps.length },
+    ),
+    findNearestCollectionGroup: (id, vector, constraints = []) => observeOperation(
+      observer,
+      'admin',
+      'findNearestCollectionGroup',
+      () => findNearestQuery(db.collectionGroup(id), vector, constraints),
+      { path: id, docCount: snaps => snaps.length },
     ),
     createBatch() {
       const batch = db.batch();

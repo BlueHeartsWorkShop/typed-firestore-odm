@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="ko" />
 
-`typed-firestore-odm` v0.7.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
+`typed-firestore-odm` v0.8.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
 
 관련 문서 · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [트랜잭션과 오류](./transactions-and-errors.ko.md) · [API 레퍼런스](./api.ko.md)
 
@@ -176,7 +176,7 @@ const restored = await users.archiveCollection().restore('ada', users);
 
 ## 6. Firebase SDK와 ODM 함께 사용하기
 
-타입이 지정된 쓰기와 쿼리에는 ODM을 사용합니다. 오프라인 영속성, Vector Search처럼 ODM이 제공하지 않는 기능은 SDK를 직접 사용합니다. 변환을 거친 실시간 리스너는 ODM의 [`onSnapshot`](#_12-소프트-삭제를-반영하는-실시간-목록)을 사용하고, SDK 스냅샷 메타데이터가 필요할 때 SDK 리스너를 사용하세요.
+타입이 지정된 쓰기와 쿼리에는 ODM을 사용합니다. 오프라인 영속성처럼 ODM이 제공하지 않는 기능은 SDK를 직접 사용합니다. 변환을 거친 실시간 리스너는 ODM의 [`onSnapshot`](#_12-소프트-삭제를-반영하는-실시간-목록)을 사용하고, SDK 스냅샷 메타데이터가 필요할 때 SDK 리스너를 사용하세요. Admin·Memory 어댑터의 Vector Search는 [레시피 13](#_13-벡터-유사도-검색)을 참고하세요.
 
 ```ts
 import { collection, getFirestore, onSnapshot } from 'firebase/firestore';
@@ -197,7 +197,7 @@ await webDb.collections.users.doc('ada').update({ score: increment(1) });
 ```
 
 ::: warning SDK를 직접 호출할 때 우회되는 처리
-필요에 따라 같은 Firestore 인스턴스에서 Web SDK의 오프라인 영속성을 설정하세요. SDK를 직접 호출하면 ODM의 변환, 쓰기 필터, 검증을 거치지 않습니다. 이 패키지는 Vector Search 메서드를 제공하지 않으므로, Firestore 환경에서 지원하는 경우 SDK의 Vector Search 쿼리 API를 직접 사용하세요.
+필요에 따라 같은 Firestore 인스턴스에서 Web SDK의 오프라인 영속성을 설정하세요. SDK를 직접 호출하면 ODM의 변환, 쓰기 필터, 검증을 거치지 않습니다. Firebase Web SDK가 `findNearest`를 제공하지 않으므로 Web 어댑터는 `supportsVectorSearch: false`로 설정되어 있으며, `findNearest`는 Admin 또는 Memory 어댑터에서 [레시피 13](#_13-벡터-유사도-검색)과 같이 사용하세요.
 :::
 
 ---
@@ -419,3 +419,130 @@ unsubscribe(); // 뷰가 사라질 때 호출
 - 활성 쿼리는 `deletedAt == null`로 필터링하므로 이 필드가 없는 문서는 일치하지 않습니다. 실제 Firestore에서 정렬과 함께 쓰면 복합 색인이 필요할 수 있습니다.
 - Web SDK에서는 반영 대기 중인 로컬 쓰기에도 리스너가 호출될 수 있으며, 이때 서버 타임스탬프는 `null`로 읽힙니다. 해당 필드를 선언한 읽기 스키마는 `null`을 허용하세요.
 - 컬렉션 그룹에서는 부모가 다르면 ID가 겹칠 수 있습니다. 이런 뷰는 `change.id`만이 아니라 부모 간에도 고유한 값을 키로 사용하세요.
+
+---
+
+## 13. 벡터 유사도 검색 {#vector-search}
+
+`vectorValue`로 임베딩을 저장하고 `findNearest`로 문서의 순위를 매깁니다. 제약 조건은 [API 레퍼런스](./api.ko.md#vector-search)를 참고하세요.
+
+```ts
+import { z } from 'zod';
+import {
+  createMemoryAdapter,
+  defineModel,
+  isVectorValueLike,
+  vectorValue,
+  type VectorValueLike,
+} from '@blueheartsworkshop/typed-firestore-odm';
+
+const Article = defineModel({
+  name: 'articles',
+  schema: z.object({
+    title: z.string(),
+    category: z.string(),
+    embedding: z.custom<VectorValueLike>(isVectorValueLike),
+  }),
+});
+const articles = Article.collection(createMemoryAdapter()); // Admin도 findNearest를 지원하며, Web은 지원하지 않음
+
+await articles.create({ title: 'Alpha', category: 'news', embedding: vectorValue([1, 0, 0]) }, 'a');
+await articles.create({ title: 'Beta', category: 'news', embedding: vectorValue([0.8, 0.6, 0]) }, 'b');
+await articles.create({ title: 'Gamma', category: 'blog', embedding: vectorValue([0, 1, 0]) }, 'c');
+
+const query = [1, 0, 0];
+
+// 가까운 순: 거리가 작은 순(EUCLIDEAN, COSINE), 값이 큰 순(DOT_PRODUCT)
+await articles.findNearest('embedding', query, { limit: 2, distanceMeasure: 'EUCLIDEAN' }); // Alpha, Beta
+await articles.findNearest('embedding', query, { limit: 2, distanceMeasure: 'DOT_PRODUCT' }); // Alpha, Beta
+
+// 사전 필터를 걸고, 코사인 거리로 자른 뒤, 거리를 함께 반환
+const matches = await articles
+  .where('category', '==', 'news')
+  .findNearest('embedding', query, {
+    limit: 5,
+    distanceMeasure: 'COSINE',
+    distanceThreshold: 0.5,
+    distanceResultField: 'distance',
+  });
+
+for (const match of matches) {
+  const { distance } = match as typeof match & { distance: number };
+  console.log(match.title, distance.toFixed(2)); // Alpha 0.00, Beta 0.20
+}
+```
+
+- 실제 Firestore에서는 먼저 `embedding`의 벡터 색인을 만들어야 합니다. `category`와 함께 쓰려면 복합 벡터 색인이 필요합니다.
+- `distanceThreshold`는 `EUCLIDEAN`과 `COSINE`에서는 최댓값, `DOT_PRODUCT`에서는 최솟값입니다.
+
+---
+
+## 14. 프레임워크에 독립적인 리액티브 스토어 {#reactive-stores}
+
+`createQueryStore`와 `createDocumentStore`는 리스너 하나를 모든 구독자가 공유하고, 마지막 구독자가 해제되면 분리합니다. 스토어는 렌더링마다 만들지 말고 한 번만 만드세요(모듈 스코프, 동적 인수라면 `useMemo`).
+
+```ts
+// stores.ts
+import { z } from 'zod';
+import {
+  createDocumentStore,
+  createMemoryAdapter,
+  createQueryStore,
+  defineModel,
+} from '@blueheartsworkshop/typed-firestore-odm';
+
+const Task = defineModel({ name: 'tasks', schema: z.object({ title: z.string(), priority: z.number() }) });
+export const tasks = Task.collection(createMemoryAdapter());
+
+export const taskList = createQueryStore(tasks.orderBy('priority', 'desc'));
+export const shipTask = createDocumentStore(tasks.doc('ship'));
+```
+
+### React
+
+```tsx
+import { useSyncExternalStore } from 'react';
+import { taskList } from './stores';
+
+export function TaskList() {
+  const { data, loading, error } = useSyncExternalStore(
+    taskList.subscribe,
+    taskList.getSnapshot,
+    taskList.getServerSnapshot,
+  );
+  if (error) return <p>불러오지 못했습니다</p>;
+  if (loading) return <p>불러오는 중…</p>;
+  return <ul>{data.map(task => <li key={task.id}>{task.title}</li>)}</ul>;
+}
+```
+
+### Vue
+
+```ts
+import { onScopeDispose, shallowRef } from 'vue';
+import type { ReactiveStore } from '@blueheartsworkshop/typed-firestore-odm';
+
+export function useStore<T>(store: ReactiveStore<T>) {
+  const state = shallowRef(store.getSnapshot());
+  const unsubscribe = store.subscribe(() => { state.value = store.getSnapshot(); });
+  state.value = store.getSnapshot(); // subscribe 도중에 전달된 결과를 반영
+  onScopeDispose(unsubscribe);
+  return state;
+}
+```
+
+### 바닐라 TypeScript
+
+```ts
+import { shipTask, tasks } from './stores';
+
+const unsubscribe = shipTask.subscribe(() => {
+  const { data, loading } = shipTask.getSnapshot();
+  if (!loading) console.log(data?.title ?? '(missing)');
+});
+
+await tasks.create({ title: 'Ship', priority: 2 }, 'ship');
+unsubscribe(); // 마지막 구독 해제 시 리스너 분리
+```
+
+- 정리할 때는 구독 해제로 충분합니다. `dispose()`는 되돌릴 수 없으므로 스토어를 다시 쓰지 않을 때만 호출하고, React effect cleanup에서는 호출하지 마세요.

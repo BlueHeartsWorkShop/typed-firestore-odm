@@ -11,6 +11,13 @@
 
 **YAML-First, Prisma-style Firestore ODM for TypeScript.** Declare your models once in `models.yaml` and run them immediately with zero codegen via `@blueheartsworkshop/typed-firestore-odm/yaml` (no Zod or Valibot required), or optionally generate static TypeScript, Zod/Valibot schemas, `firestore.indexes.json`, `firestore.rules`, and test fixtures. Prefer code? The TypeScript-first API validates with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more). Every model runs on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
+## v0.8.0 Release Highlights (2026-12-30)
+
+- **Vector Search**: Store embeddings with `vectorValue` and query them with `findNearest` (`EUCLIDEAN`, `COSINE`, `DOT_PRODUCT`), with pre-filters. Supported on the Admin and Memory adapters; the Web adapter writes vectors but cannot search them.
+- **Reactive Snapshot Stores**: `createDocumentStore` / `createQueryStore` give ref-counted stores for `useSyncExternalStore`, Vue, or plain TypeScript, with no framework dependency.
+
+See [Vector search](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md#vector-search) and [Reactive snapshot stores](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md#reactive-stores).
+
 ## v0.7.0 Release Highlights (2026-12-30)
 
 - **Realtime `onSnapshot`**: Subscribe to documents, collections, collection groups, and queries on the Admin, Web, and Memory adapters, with converted data and `added` / `modified` / `removed` diffs.
@@ -39,7 +46,7 @@ unsubscribe();
 pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --fail-on-breaking --suggest-migrations
 ```
 
-See [Realtime subscriptions](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md) and [Schema Diff](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md).
+See [Realtime subscriptions](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md#realtime) and [Schema Diff](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md#schema-diff).
 
 ## v0.6.0 Release Highlights (2026-12-30)
 
@@ -80,7 +87,7 @@ The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, 
 | Declarative API | `defineSchema`, `doc.sub`, `find` / `findOne`, scopes, transforms, and hooks |
 | Converter pipeline | Six modes (`raw`, `get`, `create`, `set`, `update`, `archive`) plus a restore conversion |
 | Adapters | Firebase Admin SDK, Firebase Web SDK, and in-memory |
-| Field values | SDK-independent `serverTimestamp`, `increment`, `arrayUnion`, `arrayRemove`, `deleteField`, typed with `WithFieldValue` |
+| Field values | SDK-independent `serverTimestamp`, `increment`, `arrayUnion`, `arrayRemove`, `deleteField`, `vectorValue`, typed with `WithFieldValue` |
 | Nested data | Type-safe subcollections and `CollectionGroup` queries |
 | Atomic operations | Transactional `ArchiveCollection` archive/restore, typed transactions and batches |
 
