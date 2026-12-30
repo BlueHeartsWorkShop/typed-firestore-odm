@@ -2,7 +2,7 @@
 
 # API 레퍼런스 {#api-레퍼런스}
 
-이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.9.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
+이 문서는 `@blueheartsworkshop/typed-firestore-odm` v1.0.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
 
 <ReferenceDiagram variant="api-entrypoints" locale="ko" />
 

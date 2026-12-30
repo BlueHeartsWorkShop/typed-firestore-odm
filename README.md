@@ -11,8 +11,10 @@
 
 **YAML-First, Prisma-style Firestore ODM for TypeScript.** Declare your models once in `models.yaml` and run them immediately with zero codegen via `@blueheartsworkshop/typed-firestore-odm/yaml` (no Zod or Valibot required), or optionally generate static TypeScript, Zod/Valibot schemas, `firestore.indexes.json`, `firestore.rules`, and test fixtures. Prefer code? The TypeScript-first API validates with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more). Every model runs on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
-## v0.9.0 Release Highlights (2026-12-31)
+## v1.0.0 GA Release Highlights (2026-12-31)
 
+- **General Availability (`v1.0.0`)**: Stable SemVer-guaranteed API across all 9 entrypoints (`core`, `admin`, `web`, `memory`, `zod`, `yaml`, `yaml/runtime`, `vite`, `codegen`).
+- **Stryker mutation-tested declarative suite**: All 6 declarative modules exceed 82% mutation score (`optimistic-lock.ts` 91.67%, `rules-test.ts` 91.23%, `derive.ts` 90.97%, `introspect.ts` 88.79%, `json-schema.ts` 86.91%, `include.ts` 82.48%), with `Document.get({ include })` dot-path relations and `none` read policy edge cases fixed.
 - **Vector YAML, `QuerySpec.nearest`, and `--auto-indexes`**: Declare `vector(N)` or `{ type: vector, dimension, distanceMeasure? }`, use `nearest` inside `QuerySpec` and parameterized YAML `scopes`, emit `vectorConfig` in `firestore.indexes.json`, and auto-infer composite/vector indexes with `--auto-indexes`.
 - **Runtime relations & declarative `include`**: Auto-wire YAML `ref(target)` / `ref(target)[]` relations (or declare `ModelOptions.relations`) and batch-load them via `Document.get({ include })` / `Collection.find({ ...spec, include })` backed by `getMany`, including subcollection queries and field projection.
 - **Declarative `roles` + `access` & `--rules-test`**: Compile top-level `roles:` and model `access:` policies (`public`, `none`, `authenticated`, `owner(field)`, `role(...)`) into `firestore.rules` (verified against Firestore Emulator Rules compiler) and scaffold `@firebase/rules-unit-testing` Vitest suites with `--rules-test`.

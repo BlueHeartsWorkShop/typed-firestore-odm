@@ -243,4 +243,149 @@ models:
     expect(yaml).toContain('optional: true');
     expect(yaml).not.toContain('__proto__');
   });
+
+  it('infers ISO_DATE_RE, UUID_RE, URL_RE, array branches, vector boundaries, undefined, reserved keys, PROTO_KEYS, and object nullability', () => {
+    const protoCollection = Object.create(null) as Record<string, readonly Readonly<Record<string, unknown>>[]>;
+    const protoDoc = Object.create(null) as Record<string, unknown>;
+    const ctorKey = 'constructor';
+    const protoKey = 'prototype';
+    protoDoc[ctorKey] = 'bad';
+    protoDoc[protoKey] = 'bad';
+    protoDoc.ok = 'good';
+    protoCollection[ctorKey] = [protoDoc];
+    protoCollection[protoKey] = [protoDoc];
+    protoCollection.valid = [protoDoc];
+
+    const protoYaml = introspectDocuments(protoCollection);
+    expect(protoYaml).not.toContain('constructor:');
+    expect(protoYaml).not.toContain('prototype:');
+    expect(protoYaml).toContain('  valid:\n    fields:\n      ok: string');
+
+    const yaml = introspectDocuments({
+      cases: [
+        {
+          dateOnly: '2026-12-31',
+          spaceSeparated: '2026-12-31 10:20:30',
+          fractionalPlus: '2026-12-31T10:20:30.123+09:00',
+          fractionalMinus: '2026-12-31T10:20:30-0500',
+          upperUuid: '123E4567-E89B-42D3-A456-426614174000',
+          invalidVersionUuid: '12345678-1234-9234-8234-123456789012',
+          upperUrl: 'HTTPS://EXAMPLE.COM',
+          ftpUrl: 'ftp://example.com',
+          emptyArr: [],
+          oneNaN: [1, Number.NaN],
+          oneInf: [1, Number.POSITIVE_INFINITY],
+          objInArr: [{ a: 1 }],
+          arrOfArr: [['a']],
+          numArr2D: [[1, 2], [3, 4]],
+          alphaNull: ['a', null],
+          vec2048: Array.from({ length: 2048 }, (_, i) => i),
+          mismatchedVec: [1, 2, 3, 4, 5, 6, 7, 8],
+          badSecs: { seconds: 'bad', nanoseconds: 0 },
+          alwaysUndef: undefined,
+          TRUE: 'v',
+          False: 'v',
+          NULL: 'v',
+          yes: 'v',
+          no: 'v',
+          on: 'v',
+          off: 'v',
+          '1abc': 'v',
+          'my_field-1': 'v',
+          reqNullableObj: { a: 1 },
+          optNullableObj: { b: 2 },
+        },
+        {
+          dateOnly: '2026-01-01',
+          spaceSeparated: '2026-01-01 00:00:00',
+          fractionalPlus: '2026-01-01T00:00:00.5+00:00',
+          fractionalMinus: '2026-01-01T00:00:00-0400',
+          upperUuid: 'ABCDEF12-3456-4789-ABCD-EF1234567890',
+          invalidVersionUuid: '12345678-1234-9234-8234-123456789013',
+          upperUrl: 'HTTP://EXAMPLE.ORG',
+          ftpUrl: 'ftp://example.org',
+          emptyArr: [],
+          oneNaN: [2, Number.NaN],
+          oneInf: [2, Number.NEGATIVE_INFINITY],
+          objInArr: [{ a: 2 }],
+          arrOfArr: [['b']],
+          numArr2D: [[5, 6]],
+          alphaNull: ['b'],
+          vec2048: Array.from({ length: 2048 }, (_, i) => i + 1),
+          mismatchedVec: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+          badSecs: { seconds: 'still-bad', nanoseconds: 1 },
+          alwaysUndef: undefined,
+          TRUE: 'v2',
+          False: 'v2',
+          NULL: 'v2',
+          yes: 'v2',
+          no: 'v2',
+          on: 'v2',
+          off: 'v2',
+          '1abc': 'v2',
+          'my_field-1': 'v2',
+          reqNullableObj: null,
+        },
+        {
+          dateOnly: '2026-01-02',
+          spaceSeparated: '2026-01-02 00:00:00',
+          fractionalPlus: '2026-01-02T00:00:00.5+00:00',
+          fractionalMinus: '2026-01-02T00:00:00-0400',
+          upperUuid: 'ABCDEF12-3456-4789-ABCD-EF1234567891',
+          invalidVersionUuid: '12345678-1234-9234-8234-123456789014',
+          upperUrl: 'HTTP://EXAMPLE.NET',
+          ftpUrl: 'ftp://example.net',
+          emptyArr: [],
+          oneNaN: [3, Number.NaN],
+          oneInf: [3, Number.POSITIVE_INFINITY],
+          objInArr: [{ a: 3 }],
+          arrOfArr: [['c']],
+          numArr2D: [[7, 8]],
+          alphaNull: ['c'],
+          vec2048: Array.from({ length: 2048 }, (_, i) => i + 2),
+          mismatchedVec: [1, 2, 3, 4, 5, 6, 7, 8],
+          badSecs: { seconds: 'nope', nanoseconds: 2 },
+          alwaysUndef: undefined,
+          TRUE: 'v3',
+          False: 'v3',
+          NULL: 'v3',
+          yes: 'v3',
+          no: 'v3',
+          on: 'v3',
+          off: 'v3',
+          '1abc': 'v3',
+          'my_field-1': 'v3',
+          reqNullableObj: { a: 3 },
+          optNullableObj: null,
+        },
+      ],
+    });
+
+    expect(yaml).toContain('dateOnly: timestamp');
+    expect(yaml).toContain('spaceSeparated: timestamp');
+    expect(yaml).toContain('fractionalPlus: timestamp');
+    expect(yaml).toContain('fractionalMinus: timestamp');
+    expect(yaml).toContain('upperUuid: string(uuid)');
+    expect(yaml).toContain('invalidVersionUuid: string');
+    expect(yaml).toContain('upperUrl: string(url)');
+    expect(yaml).toContain('ftpUrl: string');
+    expect(yaml).toContain('emptyArr: unknown[]');
+    expect(yaml).toContain('oneNaN: unknown[]');
+    expect(yaml).toContain('oneInf: unknown[]');
+    expect(yaml).toContain('objInArr: unknown[]');
+    expect(yaml).toContain('arrOfArr: unknown[]');
+    expect(yaml).toContain('numArr2D: number[][]');
+    expect(yaml).toContain('alphaNull: string[]');
+    expect(yaml).toContain('vec2048: vector(2048)');
+    expect(yaml).toContain('mismatchedVec: number[]');
+    expect(yaml).toContain('badSecs:\n        seconds: string\n        nanoseconds: int');
+    expect(yaml).toContain('alwaysUndef: unknown?');
+    for (const key of ['TRUE', 'False', 'NULL', 'yes', 'no', 'on', 'off', '1abc']) {
+      expect(yaml).toContain(`      "${key}": string`);
+    }
+    expect(yaml).toContain('      my_field-1: string');
+    expect(yaml).not.toContain('"my_field-1"');
+    expect(yaml).toContain('      reqNullableObj:\n        type: object\n        nullable: true\n        fields:\n          a: int');
+    expect(yaml).toContain('      optNullableObj:\n        type: object\n        optional: true\n        nullable: true\n        fields:\n          b: int');
+  });
 });

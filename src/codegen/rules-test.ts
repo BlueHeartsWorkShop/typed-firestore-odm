@@ -58,7 +58,7 @@ function collectModelTests(models: Readonly<Record<string, ModelSpec>>, pathPref
           `      await assertSucceeds(db.doc(${quote(docPath)}).get());`,
           `    });`,
         );
-      } else if (hasProtectedAccess(access?.read) || access?.read === 'none' || rules?.read !== undefined) {
+      } else if (hasProtectedAccess(access?.read) || hasNonePolicy(access?.read) || rules?.read !== undefined) {
         out.push(
           `    it('denies unauthenticated read', async () => {`,
           `      const db = testEnv.unauthenticatedContext().firestore();`,

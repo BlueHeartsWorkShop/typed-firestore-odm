@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="ko" />
 
-`typed-firestore-odm` v0.9.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
+`typed-firestore-odm` v1.0.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
 
 관련 문서 · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [트랜잭션과 오류](./transactions-and-errors.ko.md) · [API 레퍼런스](./api.ko.md)
 

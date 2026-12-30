@@ -4,6 +4,16 @@
 
 이 프로젝트의 주요 변경 사항을 기록합니다. 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따르며, 버전은 [Semantic Versioning](https://semver.org/lang/ko/spec/v2.0.0.html)을 준수합니다.
 
+## [1.0.0] - 2026-12-31
+
+### 변경
+- **정식 릴리즈 (`v1.0.0` GA)**: 9개 공개 import 엔트리포인트(`core`, `admin`, `web`, `memory`, `zod`, `yaml`, `yaml/runtime`, `vite`, `codegen`) 전반에 대해 공개 API 안정화 및 SemVer 보장을 선언합니다.
+- **변이 테스트 기반 품질 보강**: 선언형 모듈 6종 전체의 Stryker 변이 점수가 82%를 상회하도록 단위 테스트 스위트를 보강했습니다(`optimistic-lock.ts` 91.67%, `rules-test.ts` 91.23%, `derive.ts` 90.97%, `introspect.ts` 88.79%, `json-schema.ts` 86.91%, `include.ts` 82.48%).
+
+### 수정
+- `resolveDocumentIncludes()`가 `Document.get({ include })`에서도 dot-path 관계 필드(예: `meta.authorId`, `meta.reviewerIds`)를 해석하도록 수정해 `Collection.find({ include })`와 동작을 일치시켰습니다.
+- `generateRulesTests()`가 `hasNonePolicy()`를 통해 배열·공백 포함 `none` 읽기 정책(예: `read: ['none']`, `read: ' none '`)도 인식하도록 수정했습니다.
+
 ## [0.9.0] - 2026-12-31
 
 ### 추가

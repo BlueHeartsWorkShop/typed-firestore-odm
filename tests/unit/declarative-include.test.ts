@@ -135,4 +135,177 @@ models:
     const post = await db.collections.posts!.doc('p1').get({ include: { author: true } });
     expect((post as any)?.author).toMatchObject({ id: 'u1', name: 'Linus' });
   });
+
+  it('supports dot-path scalar and multiple relations in Document.get and Collection.find', async () => {
+    const adapter = createMemoryAdapter();
+    const User = defineModel({
+      name: 'users',
+      schema: z.object({ name: z.string(), email: z.string() }),
+    });
+    const Note = defineModel({
+      name: 'notes',
+      schema: z.object({
+        meta: z.object({
+          authorId: z.string(),
+          reviewerIds: z.array(z.string()).optional(),
+        }),
+      }),
+      relations: {
+        author: { field: 'meta.authorId', target: () => User },
+        reviewers: { field: 'meta.reviewerIds', target: () => User, multiple: true },
+      },
+    });
+    const db = createDatabase(adapter, { users: User, notes: Note });
+    await db.collections.users.create({ name: 'Ada', email: 'ada@example.com' }, 'u1');
+    await db.collections.users.create({ name: 'Grace', email: 'grace@example.com' }, 'u2');
+    await db.collections.notes.create({ meta: { authorId: 'u1', reviewerIds: ['u2', 'missing'] } }, 'n1');
+    await db.collections.notes.create({ meta: { authorId: 'u1' } }, 'n2');
+
+    const doc = await db.collections.notes.doc('n1').get({
+      include: { author: { select: ['name'] }, reviewers: { select: ['email'] } },
+    });
+    expect(doc?.author).toEqual({ id: 'u1', name: 'Ada' });
+    expect(doc?.reviewers).toEqual([{ id: 'u2', email: 'grace@example.com' }, null]);
+
+    const found = await db.collections.notes.find({
+      include: { reviewers: true },
+    });
+    expect(found.find(n => n.id === 'n1')?.reviewers).toMatchObject([
+      { id: 'u2', name: 'Grace' },
+      null,
+    ]);
+    expect(found.find(n => n.id === 'n2')?.reviewers).toEqual([]);
+  });
+
+  it('covers fetchTargetsById, resolveCollectionIncludes, and resolveDocumentIncludes edge cases', async () => {
+    const adapter = createMemoryAdapter();
+    const getDocsSpy = vi.spyOn(adapter, 'getDocuments');
+
+    const Profile = defineModel({
+      name: 'profiles',
+      injectId: false,
+      schema: z.object({ name: z.string(), age: z.number() }),
+    });
+    const Comment = defineModel({
+      name: 'comments',
+      schema: z.object({ body: z.string() }),
+    });
+    const Article = defineModel({
+      name: 'articles',
+      injectId: false,
+      schema: z.object({
+        title: z.string(),
+        authorId: z.unknown(),
+        reviewerIds: z.unknown().optional(),
+      }),
+      subcollections: { comments: Comment },
+      relations: {
+        author: { field: 'authorId', target: () => Profile },
+        reviewers: { field: 'reviewerIds', target: () => Profile, multiple: true },
+      },
+    });
+    const db = createDatabase(adapter, { profiles: Profile, articles: Article });
+
+    // Only empty / non-string IDs -> getDocuments must NOT be called
+    await db.collections.articles.create({ title: 'A1', authorId: '', reviewerIds: ['', 123] }, 'a1');
+    getDocsSpy.mockClear();
+    const a1 = await db.collections.articles.doc('a1').get({ include: { author: true, reviewers: true } });
+    expect(a1?.author).toBeNull();
+    expect(a1?.reviewers).toEqual([null, null]);
+    expect(getDocsSpy).toHaveBeenCalledTimes(0);
+
+    // Non-array multiple ref and undefined include entry on Document.get
+    await db.collections.articles.create({ title: 'A2', authorId: 123 }, 'a2');
+    const a2 = await db.collections.articles.doc('a2').get({ include: { author: undefined, reviewers: true } });
+    expect('author' in a2!).toBe(false);
+    expect(a2?.reviewers).toEqual([]);
+
+    // Collection find with injectId: false parent -> subcollection include returns []
+    const articles = await db.collections.articles.find({ include: { comments: true } });
+    expect(articles.every(a => Array.isArray(a.comments) && a.comments.length === 0)).toBe(true);
+
+    // Collection find with include: undefined and all-false/undefined entries returns docs unchanged
+    expect(await db.collections.articles.find({})).toHaveLength(2);
+    expect(await db.collections.articles.find({ include: { author: false, reviewers: undefined } })).toHaveLength(2);
+
+    // Corrupted target document: validate: false passes, validate: true throws
+    await adapter.setDocument('profiles/bad', { name: 'Bad', age: 'not-a-number' });
+    await db.collections.articles.create({ title: 'A3', authorId: 'bad', reviewerIds: [123, '', 'bad'] }, 'a3');
+    const a3NoVal = await db.collections.articles.doc('a3').get({
+      include: {
+        author: { select: ['name', 'missingField' as any, 'toString' as any], validate: false },
+        reviewers: { select: ['name'], validate: false },
+      },
+    });
+    expect(a3NoVal?.author).toEqual({ name: 'Bad' });
+    expect(Object.hasOwn(a3NoVal?.author as object, 'id')).toBe(false);
+    expect(Object.hasOwn(a3NoVal?.author as object, 'missingField')).toBe(false);
+    expect(Object.hasOwn(a3NoVal?.author as object, 'toString')).toBe(false);
+    expect(a3NoVal?.reviewers).toEqual([null, null, { name: 'Bad' }]);
+
+    await expect(
+      db.collections.articles.doc('a3').get({ include: { author: { validate: true } } }),
+    ).rejects.toThrow();
+
+    // readOptions forwarded to subcollection find in resolveCollectionIncludes
+    const CommentParent = defineModel({
+      name: 'parents',
+      schema: z.object({ title: z.string() }),
+      subcollections: { comments: Comment },
+    });
+    const db2 = createDatabase(adapter, { parents: CommentParent });
+    await db2.collections.parents.create({ title: 'P1' }, 'p1');
+    await adapter.setDocument('parents/p1/comments/cbad', { body: 999 });
+    const parentsUnvalidated = await db2.collections.parents.find(
+      { include: { comments: true } },
+      { validate: false },
+    );
+    expect(parentsUnvalidated[0]?.comments).toEqual([{ id: 'cbad', body: 999 }]);
+
+    // Collection find where every doc has empty/non-string IDs -> 0 getDocuments calls
+    getDocsSpy.mockClear();
+    const emptyIdResults = await db.collections.articles.find({
+      where: { title: 'A1' },
+      include: { author: true, reviewers: true },
+    });
+    expect(emptyIdResults[0]?.author).toBeNull();
+    expect(emptyIdResults[0]?.reviewers).toEqual([null, null]);
+    expect(getDocsSpy).toHaveBeenCalledTimes(0);
+
+    // Collection find with subcollection on doc with empty string id (direct call)
+    getDocsSpy.mockClear();
+    const docNoRef = await db.collections.articles.doc('a2').get({ include: { author: true, reviewers: true } });
+    expect(docNoRef?.author).toBeNull();
+    expect(docNoRef?.reviewers).toEqual([]);
+    expect(getDocsSpy).toHaveBeenCalledTimes(0);
+
+    // Direct resolveCollectionIncludes / resolveDocumentIncludes calls for strict reference & guard branches
+    const { resolveCollectionIncludes, resolveDocumentIncludes } = await import('../../src/core/include');
+    const getManyMock = vi.fn(async () => []);
+    const findMock = vi.fn(async () => []);
+    const factory = () => ({ getMany: getManyMock, find: findMock });
+
+    const origDocs = [{ id: '', authorId: 'u1' }];
+    expect(await resolveCollectionIncludes(factory, Article, 'articles', origDocs, undefined)).toBe(origDocs);
+    expect(await resolveCollectionIncludes(factory, Article, 'articles', origDocs, { author: false })).toBe(origDocs);
+    expect(await resolveCollectionIncludes(factory, Article, 'articles', origDocs, { comments: true })).toEqual([
+      { id: '', authorId: 'u1', comments: [] },
+    ]);
+    expect(findMock).toHaveBeenCalledTimes(0);
+
+    const origDoc = { id: 'x', authorId: '' };
+    expect(await resolveDocumentIncludes(factory, Article, 'articles/x', origDoc, undefined)).toBe(origDoc);
+    expect(await resolveDocumentIncludes(factory, Article, 'articles/x', origDoc, { author: false })).toBe(origDoc);
+    expect(await resolveDocumentIncludes(factory, Article, 'articles/x', { id: 'x', authorId: 99 }, { author: true })).toEqual({
+      id: 'x',
+      authorId: 99,
+      author: null,
+    });
+    expect(await resolveDocumentIncludes(factory, Article, 'articles/x', { id: 'x', authorId: '' }, { author: true })).toEqual({
+      id: 'x',
+      authorId: '',
+      author: null,
+    });
+    expect(getManyMock).toHaveBeenCalledTimes(0);
+  });
 });

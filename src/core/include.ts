@@ -216,7 +216,7 @@ export async function resolveDocumentIncludes<TBase extends object>(
     if (Object.hasOwn(relations, key)) {
       const rel = relations[key]!;
       const targetModel = rel.target();
-      const rawVal = copy[rel.field];
+      const rawVal = rel.field.includes('.') ? getFieldByPath(copy, rel.field) : copy[rel.field];
       if (rel.multiple) {
         const ids = Array.isArray(rawVal) ? rawVal.filter((v): v is string => typeof v === 'string') : [];
         const byId = await fetchTargetsById(createCollection, targetModel, ids, option);

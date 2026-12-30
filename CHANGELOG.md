@@ -4,6 +4,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-31
+
+### Changed
+- **General Availability (`v1.0.0`)**: Declares public API stability and SemVer guarantees across all 9 import entrypoints (`core`, `admin`, `web`, `memory`, `zod`, `yaml`, `yaml/runtime`, `vite`, and `codegen`).
+- **Mutation-testing hardening**: Expanded declarative unit test suites so all 6 declarative modules exceed 82% Stryker mutation score (`optimistic-lock.ts` 91.67%, `rules-test.ts` 91.23%, `derive.ts` 90.97%, `introspect.ts` 88.79%, `json-schema.ts` 86.91%, `include.ts` 82.48%).
+
+### Fixed
+- `resolveDocumentIncludes()` now resolves dot-path relation fields (for example `meta.authorId`, `meta.reviewerIds`) in `Document.get({ include })`, matching `Collection.find({ include })`.
+- `generateRulesTests()` now recognizes array and whitespace-padded `none` read policies (for example `read: ['none']`, `read: ' none '`) via `hasNonePolicy()`, matching `create`/`update`/`delete`.
+
 ## [0.9.0] - 2026-12-31
 
 ### Added

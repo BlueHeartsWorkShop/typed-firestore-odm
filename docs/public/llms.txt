@@ -1,6 +1,6 @@
 # @blueheartsworkshop/typed-firestore-odm
 
-> Type-safe, YAML-First Firestore ODM for TypeScript (v0.9.0) with declarative relations/include, roles/access rules & rules tests, state transitions, optimistic locking, derive/computed/composite keys, vector YAML & `--auto-indexes`, JSON Schema/OpenAPI/introspect, reactive snapshot stores, realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
+> Type-safe, YAML-First Firestore ODM for TypeScript (v1.0.0) with declarative relations/include, roles/access rules & rules tests, state transitions, optimistic locking, derive/computed/composite keys, vector YAML & `--auto-indexes`, JSON Schema/OpenAPI/introspect, reactive snapshot stores, realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
 
 - Package: `@blueheartsworkshop/typed-firestore-odm` (ESM & CJS, Node.js >= 20, Browser)
 - Repository: https://github.com/BlueHeartsWorkShop/typed-firestore-odm

@@ -11,8 +11,10 @@
 
 **TypeScript를 위한 YAML 우선(YAML-First), Prisma 스타일 Firestore ODM입니다.** `models.yaml`에 모델을 한 번만 선언하면 `@blueheartsworkshop/typed-firestore-odm/yaml`로 코드 생성 없이 바로 실행할 수 있고(Zod·Valibot 불필요), 필요하면 정적 TypeScript, Zod/Valibot 스키마, `firestore.indexes.json`, `firestore.rules`, 테스트 픽스처도 생성할 수 있습니다. 코드를 선호한다면 TypeScript 우선 API에서 [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
-## v0.9.0 릴리즈 하이라이트 (2026-12-31)
+## v1.0.0 GA 릴리즈 하이라이트 (2026-12-31)
 
+- **정식 릴리즈 (`v1.0.0` GA)**: 9개 엔트리포인트(`core`, `admin`, `web`, `memory`, `zod`, `yaml`, `yaml/runtime`, `vite`, `codegen`) 전반의 공개 API 안정화 및 SemVer 보장.
+- **Stryker 변이 테스트 보강 완료**: 선언형 모듈 6종 전체가 82% 이상 변이 점수를 달성했으며(`optimistic-lock.ts` 91.67%, `rules-test.ts` 91.23%, `derive.ts` 90.97%, `introspect.ts` 88.79%, `json-schema.ts` 86.91%, `include.ts` 82.48%), `Document.get({ include })` dot-path 관계 및 `none` 읽기 정책 엣지케이스를 수정했습니다.
 - **벡터 YAML · `QuerySpec.nearest` · `--auto-indexes`**: `vector(N)` 또는 `{ type: vector, dimension, distanceMeasure? }` 선언, `QuerySpec` 및 파라미터화된 YAML `scopes`의 `nearest`, `firestore.indexes.json` `vectorConfig` 출력, `--auto-indexes` 복합/벡터 인덱스 자동 추론을 지원합니다.
 - **런타임 관계 및 선언형 `include`**: YAML `ref(target)` / `ref(target)[]` 자동 연결(또는 `ModelOptions.relations`)과 `getMany` 배치 조회 기반 `Document.get({ include })` / `Collection.find({ ...spec, include })`(서브컬렉션 쿼리 및 필드 프로젝션 포함)를 제공합니다.
 - **선언형 `roles` + `access` & `--rules-test`**: 루트 `roles:`와 모델별 `access:` 정책(`public`, `none`, `authenticated`, `owner(field)`, `role(...)`)을 `firestore.rules`로 컴파일(Firestore Emulator Rules 컴파일러 검증 완료)하고, `--rules-test`로 `@firebase/rules-unit-testing` Vitest 스캐폴드를 생성합니다.

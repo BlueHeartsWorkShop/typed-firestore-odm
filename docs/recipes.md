@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="en" />
 
-Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.9.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
+Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v1.0.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
 
 Related: [Architecture](./architecture.md) · [Converters](./converters.md) · [Adapters](./adapters.md) · [Transactions & Errors](./transactions-and-errors.md) · [API Reference](./api.md)
 
