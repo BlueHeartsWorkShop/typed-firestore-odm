@@ -2,8 +2,26 @@ import type { FieldTransform } from '../converters/pipeline';
 import type { SoftDeleteConfig } from '../converters/soft-delete';
 import type { AnyStandardSchema, SchemaSet } from '../types/schema';
 import { defineModel } from './model';
-import type { Model, ModelOptions } from './model';
-import type { AnyModel, ModelScopes } from './model-types';
+import type { ModelFieldTransforms, Model, ModelOptions } from './model';
+import type { AnyModel, ModelScopes, ScopeDefinitions } from './model-types';
+
+type NodeBaseSchemas<TNode> =
+  TNode extends { readonly schema: infer TBase extends AnyStandardSchema }
+    ? { readonly base: TBase }
+    : TNode extends { readonly schemas: infer TSchemas extends SchemaSet }
+      ? TSchemas
+      : SchemaSet;
+
+type ContextualizedNode<TNode> =
+  TNode extends AnyModel
+    ? TNode
+    : Omit<TNode, 'transforms' | 'scopes'> & {
+        readonly transforms?: ModelFieldTransforms<NodeBaseSchemas<TNode>> | undefined;
+        readonly scopes?: ScopeDefinitions<
+          NodeBaseSchemas<TNode>,
+          TNode extends { readonly injectId: infer TInjectId extends boolean } ? TInjectId : true
+        > & ModelScopes;
+      };
 
 interface SchemaNodeBaseConfig extends Omit<
   ModelOptions<string, SchemaSet>,
@@ -80,6 +98,8 @@ function buildModels(tree: SchemaTree): Record<string, AnyModel> {
  * Declares a collection hierarchy top-down. Every node becomes a model, and
  * `subcollections` are built before their parent.
  */
-export function defineSchema<const TTree extends SchemaTree>(tree: TTree): SchemaModels<TTree> {
+export function defineSchema<const TTree extends SchemaTree>(
+  tree: TTree & { readonly [K in keyof TTree]: ContextualizedNode<TTree[K]> },
+): SchemaModels<TTree> {
   return buildModels(tree) as unknown as SchemaModels<TTree>;
 }

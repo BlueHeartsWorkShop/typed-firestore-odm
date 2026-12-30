@@ -113,6 +113,9 @@ function scopeFunction(spec: YamlScopeSpec): string {
     if ((key === 'limit' || key === 'limitToLast') && typeof value === 'string') {
       return `${key}: Number(params.${paramName(value)})`;
     }
+    if (key === 'nearest') {
+      return `${key}: ${paramLiteral(value)}`;
+    }
     return `${key}: ${key === 'where' ? paramLiteral(value) : literal(value)}`;
   });
   const type = params.length === 0 ? '{}' : `{ ${params.map(name => `readonly ${name}: unknown`).join('; ')} }`;
@@ -140,6 +143,8 @@ function zodBase(spec: FieldSpec, indent: string, timestampHelper: string): stri
     case 'timestamp': return `${timestampHelper}()`;
     case 'unknown': return 'z.unknown()';
     case 'ref': return 'z.string().min(1)';
+    case 'vector':
+      return `z.custom<import(${quote(DEFAULT_PACKAGE)}).VectorValueLike | readonly number[]>(value => { const arr = typeof value === 'object' && value !== null && typeof (value as { toArray?: unknown }).toArray === 'function' ? (value as { toArray: () => number[] }).toArray() : Array.isArray(value) ? value : undefined; return Array.isArray(arr) && arr.length === ${spec.dimension} && arr.every(n => typeof n === 'number' && Number.isFinite(n)); }, 'Expected vector of ${spec.dimension} finite numbers')`;
     case 'enum': return `z.enum([${spec.values.map(quote).join(', ')}])`;
     case 'array': return `z.array(${zodField(spec.item, indent, timestampHelper)})${bounds(spec.min, spec.max)}`;
     case 'record': return `z.record(z.string(), ${zodField(spec.value, indent, timestampHelper)})`;
@@ -180,6 +185,8 @@ function valibotBase(spec: FieldSpec, indent: string, timestampHelper: string): 
     case 'timestamp': return `${timestampHelper}()`;
     case 'unknown': return 'v.unknown()';
     case 'ref': return 'v.pipe(v.string(), v.minLength(1))';
+    case 'vector':
+      return `v.custom<import(${quote(DEFAULT_PACKAGE)}).VectorValueLike | readonly number[]>(value => { const arr = typeof value === 'object' && value !== null && typeof (value as { toArray?: unknown }).toArray === 'function' ? (value as { toArray: () => number[] }).toArray() : Array.isArray(value) ? value : undefined; return Array.isArray(arr) && arr.length === ${spec.dimension} && arr.every(n => typeof n === 'number' && Number.isFinite(n)); }, 'Expected vector of ${spec.dimension} finite numbers')`;
     case 'enum': return `v.picklist([${spec.values.map(quote).join(', ')}])`;
     case 'array':
       return pipe(`v.array(${valibotField(spec.item, indent, timestampHelper)})`,
@@ -288,6 +295,7 @@ function emitModel(
   path: readonly string[],
   library: SchemaLibrary,
   timestampHelper: string,
+  topLevelModels: Readonly<Record<string, ModelSpec>>,
 ): string {
   const type = pascalName(path);
   const id = camelName(type);
@@ -333,6 +341,18 @@ function emitModel(
   for (const key of MODEL_OPTIONS) {
     if (model[key] !== undefined) options.push(`${key}: ${literal(model[key])}`);
   }
+  if (model.optimisticLock !== undefined) options.push(`optimisticLock: ${literal(model.optimisticLock)}`);
+  if (model.transitions !== undefined && Object.keys(model.transitions).length > 0) {
+    options.push(`transitions: ${literal(model.transitions)}`);
+  }
+  if (model.derive !== undefined && Object.keys(model.derive).length > 0) {
+    options.push(`derive: ${literal(model.derive)}`);
+  }
+  if (model.key !== undefined) options.push(`key: ${literal(model.key)}`);
+  if (model.computed !== undefined && Object.keys(model.computed).length > 0) {
+    const entries = Object.entries(model.computed).map(([k, tpl]) => `${propertyKey(k)}: compileTemplate(${quote(tpl)})`);
+    options.push(`computed: ${block(entries, '  ')}`);
+  }
   // The library enables timestamps unless told otherwise, so `false` must be emitted.
   if (model.timestamps !== undefined) {
     const timestamps = typeof model.timestamps === 'boolean' ? { enabled: model.timestamps } : model.timestamps;
@@ -341,6 +361,37 @@ function emitModel(
   const scopes = Object.entries(model.scopes ?? {})
     .map(([name, spec]) => `${propertyKey(name)}: ${scopeFunction(spec)}`);
   if (scopes.length > 0) options.push(`scopes: ${block(scopes, '  ')}`);
+  const relations: string[] = [];
+  const usedRelNames = new Set<string>(Object.keys(model.subcollections ?? {}));
+  for (const [fieldName, fieldSpec] of Object.entries(model.fields ?? {})) {
+    let target: string | undefined;
+    let multiple = false;
+    if (fieldSpec.kind === 'ref') {
+      target = fieldSpec.target;
+    } else if (fieldSpec.kind === 'array' && fieldSpec.item.kind === 'ref') {
+      target = fieldSpec.item.target;
+      multiple = true;
+    }
+    if (target === undefined || target.includes('.')) continue;
+    const targetKey = Object.hasOwn(topLevelModels, target)
+      ? target
+      : Object.entries(topLevelModels).find(([, spec]) => spec.name === target)?.[0];
+    if (targetKey === undefined) continue;
+    const candidate = multiple && fieldName.endsWith('Ids') && fieldName.length > 3
+      ? `${fieldName.slice(0, -3)}s`
+      : !multiple && fieldName.endsWith('Id') && fieldName.length > 2
+        ? fieldName.slice(0, -2)
+        : fieldName;
+    const relName = candidate !== fieldName && !usedRelNames.has(candidate) && !Object.hasOwn(model.fields, candidate)
+      ? candidate
+      : fieldName;
+    usedRelNames.add(relName);
+    const targetIdent = `${camelName(pascalName([targetKey]))}Model`;
+    relations.push(
+      `${propertyKey(relName)}: { field: ${quote(fieldName)}, target: () => ${targetIdent}${multiple ? ', multiple: true' : ''} }`,
+    );
+  }
+  if (relations.length > 0) options.push(`relations: ${block(relations, '  ')}`);
   const children = Object.keys(model.subcollections ?? {})
     .map(key => `${propertyKey(key)}: ${camelName(pascalName([...path, key]))}Model`);
   if (children.length > 0) options.push(`subcollections: ${block(children, '  ')}`);
@@ -455,6 +506,7 @@ export function generateTypeScript(config: ModelsConfig, options: GenerateOption
   while (allIdentifiers.has(timestampHelper)) timestampHelper = `_${timestampHelper}`;
   const blocks: string[] = [];
   let timestamps = false;
+  let usesComputed = false;
 
   // Post-order: subcollection models must be declared before their parents reference them.
   const visit = (model: ModelSpec, path: readonly string[]): void => {
@@ -462,11 +514,12 @@ export function generateTypeScript(config: ModelsConfig, options: GenerateOption
     const type = pascalName(path);
     assertModelIdentifiers(type, path, names);
     timestamps ||= Object.values(model.fields).some(usesTimestamp);
-    blocks.push(emitModel(model, path, library, timestampHelper));
+    usesComputed ||= model.computed !== undefined && Object.keys(model.computed).length > 0;
+    blocks.push(emitModel(model, path, library, timestampHelper, config.models));
   };
   for (const [key, model] of Object.entries(config.models)) visit(model, [key]);
 
-  const core = ['createDatabase', 'defineModel'];
+  const core = ['createDatabase', 'defineModel', ...(usesComputed ? ['compileTemplate'] : [])];
   const types = ['FirestoreAdapter', 'ModelCreateInput', 'ModelGetData', 'ModelUpdateInput'];
   const imports: string[] = [];
   let helper = '';
@@ -508,11 +561,41 @@ export function generateFromYaml(yamlText: string, options?: GenerateOptions): s
   return generateTypeScript(parseModelsYaml(yamlText), options);
 }
 
-export function generateFirestoreIndexes(config: ModelsConfig): FirestoreIndexesConfig {
+export interface GenerateIndexesOptions {
+  readonly autoIndexes?: boolean;
+}
+
+function findVectorSpec(fields: Fields, fieldPath: string): Extract<FieldSpec, { kind: 'vector' }> | undefined {
+  const segments = fieldPath.split('.');
+  let current: Fields = fields;
+  for (let i = 0; i < segments.length; i++) {
+    const key = segments[i]!;
+    if (!Object.hasOwn(current, key)) return undefined;
+    const spec = current[key]!;
+    if (i === segments.length - 1) return spec.kind === 'vector' ? spec : undefined;
+    if (spec.kind === 'object') {
+      current = spec.fields;
+      continue;
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+export function generateFirestoreIndexes(config: ModelsConfig, options?: GenerateIndexesOptions): FirestoreIndexesConfig {
+  const autoIndexes = options?.autoIndexes ?? config.autoIndexes ?? false;
   // Keyed by content: same-named subcollections share a collection group, and Firebase rejects duplicates.
   const indexes = new Map<string, FirestoreIndex>();
   // Track COLLECTION_GROUP fields per collectionGroup so overrides preserve COLLECTION_GROUP scope.
   const collectionGroupFields = new Map<string, Set<string>>();
+  const addIndexObject = (index: FirestoreIndex): void => {
+    indexes.set(JSON.stringify(index), index);
+    if (index.queryScope === 'COLLECTION_GROUP') {
+      if (!collectionGroupFields.has(index.collectionGroup)) collectionGroupFields.set(index.collectionGroup, new Set());
+      const groupSet = collectionGroupFields.get(index.collectionGroup)!;
+      for (const f of index.fields) groupSet.add(f.fieldPath);
+    }
+  };
   const add = (collectionGroup: string, spec: IndexSpec, path: string): void => {
     const { fields, queryScope = 'COLLECTION' }: Extract<IndexSpec, { fields: unknown }> =
       'fields' in spec ? spec : { fields: spec };
@@ -522,12 +605,7 @@ export function generateFirestoreIndexes(config: ModelsConfig): FirestoreIndexes
       queryScope,
       fields: parsedFields,
     };
-    indexes.set(JSON.stringify(index), index);
-    if (queryScope === 'COLLECTION_GROUP') {
-      if (!collectionGroupFields.has(collectionGroup)) collectionGroupFields.set(collectionGroup, new Set());
-      const groupSet = collectionGroupFields.get(collectionGroup)!;
-      for (const f of parsedFields) groupSet.add(f.fieldPath);
-    }
+    addIndexObject(index);
   };
   const overrides = new Map<string, FirestoreFieldOverride>();
   const defaultIndexesFor = (collectionGroup: string, fieldPath: string): FirestoreFieldOverride['indexes'] => {
@@ -586,6 +664,13 @@ export function generateFirestoreIndexes(config: ModelsConfig): FirestoreIndexes
           ...(spec.ttl !== undefined ? { ttl: spec.ttl } : {}),
         }, errPath);
       }
+      if (spec.kind === 'vector') {
+        addIndexObject({
+          collectionGroup,
+          queryScope: 'COLLECTION',
+          fields: [{ fieldPath, vectorConfig: { dimension: spec.dimension, flat: {} } }],
+        });
+      }
       if (spec.ttl === true || spec.index === false) {
         const overrideKey = JSON.stringify([collectionGroup, fieldPath]);
         const previous = overrides.get(overrideKey);
@@ -632,14 +717,93 @@ export function generateFirestoreIndexes(config: ModelsConfig): FirestoreIndexes
       visitOverrides(child, `${path}.subcollections.${key}`);
     }
   };
+  const deriveScopeIndexes = (model: ModelSpec): void => {
+    if (!autoIndexes || model.scopes === undefined) return;
+    for (const scope of Object.values(model.scopes)) {
+      const equality: FirestoreIndex['fields'][number][] = [];
+      const arrays: FirestoreIndex['fields'][number][] = [];
+      const inequalities: string[] = [];
+      const seen = new Map<string, number>();
+      const pushUnique = (target: FirestoreIndex['fields'][number][], entry: FirestoreIndex['fields'][number]): void => {
+        if (seen.has(entry.fieldPath)) return;
+        seen.set(entry.fieldPath, target.length);
+        target.push(entry);
+      };
+      for (const [field, condition] of Object.entries(scope.where ?? {})) {
+        if (condition === undefined) continue;
+        if (typeof condition === 'object' && condition !== null && !Array.isArray(condition)) {
+          const ops = Object.keys(condition);
+          const isArrayOp = ops.some(op => op === 'arrayContains' || op === 'arrayContainsAny' || op === 'array-contains' || op === 'array-contains-any');
+          const isEqOp = ops.some(op => op === 'eq' || op === '==' || op === 'in');
+          const isIneqOp = ops.some(op => op === 'lt' || op === 'lte' || op === 'gt' || op === 'gte' || op === 'ne' || op === 'notIn' || op === '<' || op === '<=' || op === '>' || op === '>=' || op === '!=' || op === 'not-in');
+          if (isArrayOp) pushUnique(arrays, { fieldPath: field, arrayConfig: 'CONTAINS' });
+          else if (isIneqOp) inequalities.push(field);
+          else if (isEqOp) pushUnique(equality, { fieldPath: field, order: 'ASCENDING' });
+        } else {
+          pushUnique(equality, { fieldPath: field, order: 'ASCENDING' });
+        }
+      }
+      const orderFields: FirestoreIndex['fields'][number][] = [];
+      if (Array.isArray(scope.orderBy)) {
+        for (const item of scope.orderBy) {
+          pushUnique(orderFields, {
+            fieldPath: item.field,
+            order: item.direction === 'desc' ? 'DESCENDING' : 'ASCENDING',
+          });
+        }
+      } else if (scope.orderBy !== undefined) {
+        for (const [field, direction] of Object.entries(scope.orderBy)) {
+          if (direction === undefined) continue;
+          pushUnique(orderFields, {
+            fieldPath: field,
+            order: direction === 'desc' ? 'DESCENDING' : 'ASCENDING',
+          });
+        }
+      }
+      const orderedSet = new Set(orderFields.map(f => f.fieldPath));
+      for (const field of inequalities) {
+        if (!orderedSet.has(field)) {
+          pushUnique(orderFields, { fieldPath: field, order: 'ASCENDING' });
+          orderedSet.add(field);
+        }
+      }
+      if (scope.nearest !== undefined) {
+        const vectorSpec = findVectorSpec(model.fields, scope.nearest.field);
+        if (vectorSpec !== undefined) {
+          const vectorFields = [
+            ...equality,
+            ...arrays,
+            { fieldPath: scope.nearest.field, vectorConfig: { dimension: vectorSpec.dimension, flat: {} } },
+          ];
+          addIndexObject({
+            collectionGroup: model.name,
+            queryScope: 'COLLECTION',
+            fields: vectorFields,
+          });
+        }
+      }
+      const composite = [...equality, ...arrays, ...orderFields];
+      if (composite.length >= 2) {
+        addIndexObject({
+          collectionGroup: model.name,
+          queryScope: 'COLLECTION',
+          fields: composite,
+        });
+      }
+    }
+    for (const child of Object.values(model.subcollections ?? {})) {
+      deriveScopeIndexes(child);
+    }
+  };
   // Collect all indexes first so collectionGroupFields is populated before building overrides.
   for (const [key, model] of Object.entries(config.models)) visitIndexes(model, key);
+  for (const [key, model] of Object.entries(config.models)) deriveScopeIndexes(model);
   for (const [key, model] of Object.entries(config.models)) visitOverrides(model, key);
   return overrides.size === 0
     ? { indexes: [...indexes.values()] }
     : { indexes: [...indexes.values()], fieldOverrides: [...overrides.values()] };
 }
 
-export function generateIndexesFromYaml(yamlText: string): string {
-  return `${JSON.stringify(generateFirestoreIndexes(parseModelsYaml(yamlText)), null, 2)}\n`;
+export function generateIndexesFromYaml(yamlText: string, options?: GenerateIndexesOptions): string {
+  return `${JSON.stringify(generateFirestoreIndexes(parseModelsYaml(yamlText), options), null, 2)}\n`;
 }

@@ -972,3 +972,23 @@ try {
 `GenerateOptions` 필드: `schema`(`'zod' | 'valibot'`), `packageName`(import 경로, 기본값 `@blueheartsworkshop/typed-firestore-odm`), `sourceFile`(헤더 주석에 기록됨). 명시적 옵션은 YAML 파일의 값보다 우선합니다. `ModelsConfig`, `ModelSpec`, `FieldSpec`, `TimestampsSpec`, `SchemaLibrary`, `StringFormat`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, `FirestoreIndexesConfig` 타입도 함께 내보냅니다.
 
 규칙과 픽스처 생성 옵션은 모두 `sourceFile`을 받습니다. `GenerateFixturesOptions.modelsImportPath`로 픽스처의 타입 import 경로를 바꿀 수 있습니다(기본값 `./models`).
+
+## 선언형 스위트 (v0.9.0) {#declarative-suite-v090}
+
+v0.9.0은 인덱스·보안 규칙·상태 머신·파생 데이터·외부 API 산출물 전반으로 YAML-First 모델링을 확장합니다:
+
+- **벡터 필드 및 `--auto-indexes`**: `vector(N)` 또는 `{ type: vector, dimension: N, distanceMeasure?: 'COSINE' | 'EUCLIDEAN' | 'DOT_PRODUCT' }`를 선언하고, `scopes`에 `nearest`를 정의한 뒤 `--auto-indexes`를 넘기면 복합 인덱스와 `vectorConfig` 항목이 `firestore.indexes.json`에 자동 생성됩니다.
+- **역할·접근 제어(`--rules-test`)**: 루트 `roles:` CEL 표현식과 모델별 `access:` 정책(`public`, `none`, `authenticated`, `owner`, `owner(field)`, `role(name)` 또는 배열)을 선언하고 `--rules-test rules.test.ts`로 Vitest 테스트 스캐폴드를 생성합니다.
+- **상태 `transitions` 및 `optimisticLock`**: `enum` 필드의 `transitions:`와 `optimisticLock: true`(또는 `{ field: 'ver' }`)를 선언하면 런타임(`doc.transition()`, `update`/`set`/`merge`의 `expectedVersion`)과 생성된 `firestore.rules`가 함께 강제합니다.
+- **파생/계산 필드 및 복합 `key`**: `derive:`, `computed:` 템플릿(`"${name} (@${handle})"`), `key:` 템플릿(`"${orgId}:${slug}"`)을 선언할 수 있습니다.
+- **JSON Schema, OpenAPI 및 `introspect`**:
+
+```sh
+typed-firestore-odm generate models.yaml \
+  --auto-indexes --indexes firestore.indexes.json \
+  --rules firestore.rules --rules-test rules.test.ts \
+  --json-schema schema.json --openapi openapi.json \
+  -o models.gen.ts
+
+typed-firestore-odm introspect sample.json -o models.yaml
+```

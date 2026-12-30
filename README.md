@@ -11,6 +11,46 @@
 
 **YAML-First, Prisma-style Firestore ODM for TypeScript.** Declare your models once in `models.yaml` and run them immediately with zero codegen via `@blueheartsworkshop/typed-firestore-odm/yaml` (no Zod or Valibot required), or optionally generate static TypeScript, Zod/Valibot schemas, `firestore.indexes.json`, `firestore.rules`, and test fixtures. Prefer code? The TypeScript-first API validates with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more). Every model runs on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
+## v0.9.0 Release Highlights (2026-12-31)
+
+- **Vector YAML, `QuerySpec.nearest`, and `--auto-indexes`**: Declare `vector(N)` or `{ type: vector, dimension, distanceMeasure? }`, use `nearest` inside `QuerySpec` and parameterized YAML `scopes`, emit `vectorConfig` in `firestore.indexes.json`, and auto-infer composite/vector indexes with `--auto-indexes`.
+- **Runtime relations & declarative `include`**: Auto-wire YAML `ref(target)` / `ref(target)[]` relations (or declare `ModelOptions.relations`) and batch-load them via `Document.get({ include })` / `Collection.find({ ...spec, include })` backed by `getMany`, including subcollection queries and field projection.
+- **Declarative `roles` + `access` & `--rules-test`**: Compile top-level `roles:` and model `access:` policies (`public`, `none`, `authenticated`, `owner(field)`, `role(...)`) into `firestore.rules` (verified against Firestore Emulator Rules compiler) and scaffold `@firebase/rules-unit-testing` Vitest suites with `--rules-test`.
+- **State machine (`transitions`) & optimistic locking (`optimisticLock`)**: Atomic `doc.transition(field, nextValue, extraPatch?)`, `InvalidTransitionError` / `VersionConflictError`, and `{ expectedVersion }` checks on `update`, `set`, and `merge` with automatic `_rev` stamping and matching `firestore.rules` guards.
+- **Derived/computed fields & composite keys (`key`)**: Write-time `derive` (`lowercase`, `uppercase`, `trim`, `slug`, `tokens`, `prefixes`, `concat`, with chaining support), read-time virtual `computed` (`compileTemplate`), and deterministic `key` IDs via `collection.docByKey(parts)`.
+- **DX & artifacts**: Contextual `defineSchema` typing, `.store()` shorthand on `Document` / `Collection` / `TypedQuery` / `CollectionGroup`, `--json-schema` (Draft 2020-12), `--openapi` (3.1.0), and `typed-firestore-odm introspect <json-file>`.
+
+```yaml
+roles:
+  admin: "request.auth != null && request.auth.token.role == 'admin'"
+models:
+  orders:
+    optimisticLock: true
+    key: "${orgId}:${slug}"
+    derive:
+      slug: { from: title, op: slug }
+    access:
+      read: authenticated
+      create: [authenticated, owner(ownerId)]
+      update: [owner(ownerId), role(admin)]
+      delete: role(admin)
+    fields:
+      orgId: string
+      ownerId: string
+      title: string
+      slug: string
+      embedding: vector(4)
+      status:
+        type: enum
+        values: [pending, paid, shipped]
+        transitions:
+          pending: [paid]
+          paid: [shipped]
+          shipped: []
+```
+
+See [Declarative Suite API](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.md#declarative-suite-v090) and [YAML Declarative Features](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.md#declarative-suite-v090).
+
 ## v0.8.0 Release Highlights (2026-12-30)
 
 - **Vector Search**: Store embeddings with `vectorValue` and query them with `findNearest` (`EUCLIDEAN`, `COSINE`, `DOT_PRODUCT`), with pre-filters. Supported on the Admin and Memory adapters; the Web adapter writes vectors but cannot search them.

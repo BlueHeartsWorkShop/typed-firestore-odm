@@ -2,6 +2,8 @@ import type { AggregateResult, FirestoreAdapter, SnapshotErrorHandler, Unsubscri
 import type { FieldPath, NumericFieldPath, PathValue, QueryField, SelectResult, WhereValue } from '../types/field-paths';
 import type { OrderByDirection, VectorValueLike, WhereFilterOp } from '../types/firestore';
 import { assertCollectionPath, getParentDocumentId, joinPath } from '../types/paths';
+import { getFieldByPath } from '../types/object-path';
+import { applyDerive } from '../converters/derive';
 import { bulkCreate, bulkDelete, bulkUpdate } from './bulk';
 import type { BulkCreateItem, BulkUpdateItem, BulkWriteOptions } from './bulk';
 import { assertPathSegment, bindScopes, readModelData, siblingCollectionPath } from './conversion';
@@ -14,6 +16,9 @@ import type {
 } from './query';
 import { ArchiveCollection } from './archive-collection';
 import { Document } from './document';
+import { resolveCollectionIncludes } from './include';
+import type { IncludedResult, IncludeSpec } from './include';
+import type { QueryStoreState, ReactiveStore } from './realtime-store';
 
 // Firestore semantics: documents missing `deletedAtField` are active in point reads/`getMany()`,
 // whereas `where(deletedAtField, '==', null)` queries only match documents where the field is explicitly `null`.
@@ -41,8 +46,63 @@ export class Collection<in out TModel extends AnyModel> {
     return new Document(this.model, this.adapter, joinPath(this.path, id));
   }
 
+  private computeKey(parts: Readonly<Record<string, unknown>>): string {
+    const keySpec = this.model.key;
+    if (keySpec === undefined) {
+      throw new Error(`Model "${this.model.name}" does not declare a composite key`);
+    }
+    let id: string;
+    if (Array.isArray(keySpec)) {
+      if (keySpec.length === 0) {
+        throw new RangeError(`Composite key for model "${this.model.name}" must specify at least one field`);
+      }
+      const values = keySpec.map(field => {
+        const value = getFieldByPath(parts, field);
+        if (typeof value !== 'string' && typeof value !== 'number') {
+          throw new TypeError(`Composite key field "${field}" must be a non-empty string or finite number for model "${this.model.name}"`);
+        }
+        if (typeof value === 'number' && !Number.isFinite(value)) {
+          throw new TypeError(`Composite key field "${field}" must be finite for model "${this.model.name}"`);
+        }
+        const text = String(value);
+        if (text === '') {
+          throw new TypeError(`Missing composite key field "${field}" for model "${this.model.name}"`);
+        }
+        if (keySpec.length > 1 && text.includes(':')) {
+          throw new TypeError(`Composite key field "${field}" must not contain ":" delimiter`);
+        }
+        return text;
+      });
+      id = values.join(':');
+    } else {
+      id = String(keySpec).replace(/\$\{([A-Za-z_][A-Za-z0-9_.]*)\}/g, (_, field: string) => {
+        const value = getFieldByPath(parts, field);
+        if (typeof value !== 'string' && typeof value !== 'number') {
+          throw new TypeError(`Composite key field "${field}" must be a non-empty string or finite number for model "${this.model.name}"`);
+        }
+        if (typeof value === 'number' && !Number.isFinite(value)) {
+          throw new TypeError(`Composite key field "${field}" must be finite for model "${this.model.name}"`);
+        }
+        const text = String(value);
+        if (text === '') {
+          throw new TypeError(`Missing composite key field "${field}" for model "${this.model.name}"`);
+        }
+        return text;
+      });
+    }
+    assertPathSegment(id, 'Document ID');
+    return id;
+  }
+
+  docByKey(parts: Readonly<Record<string, string | number>>): Document<TModel> {
+    return this.doc(this.computeKey(parts));
+  }
+
   async create(data: ModelCreateInput<TModel>, id?: string): Promise<Document<TModel>> {
-    const document = this.doc(id);
+    const resolvedId = id ?? (this.model.key !== undefined
+      ? this.computeKey(applyDerive(data as Record<string, unknown>, this.model.pipeline.deriveMap, false))
+      : undefined);
+    const document = this.doc(resolvedId);
     await document.create(data);
     return document;
   }
@@ -72,6 +132,10 @@ export class Collection<in out TModel extends AnyModel> {
     options?: ReadOptions,
   ): Unsubscribe {
     return this.query().onSnapshot(onNext, onError, options);
+  }
+
+  store(options?: ReadOptions): ReactiveStore<QueryStoreState<ModelGetData<TModel>>> {
+    return this.query().store(options);
   }
 
   /** The model's named scopes, each starting from a fresh query on this collection. */
@@ -112,11 +176,36 @@ export class Collection<in out TModel extends AnyModel> {
     return this.query().onlyDeleted();
   }
 
+  find<
+    const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined,
+    const TInclude extends IncludeSpec<TModel> = IncludeSpec<TModel>,
+  >(
+    spec: QuerySpec<ModelGetData<TModel>, TSelect> & { readonly include: TInclude },
+    options?: ReadOptions,
+  ): Promise<readonly IncludedResult<
+    QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect, TModel['injectId']>,
+    TModel,
+    TInclude
+  >[]>;
   find<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(
     spec?: QuerySpec<ModelGetData<TModel>, TSelect>,
     options?: ReadOptions,
-  ): Promise<readonly QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect, TModel['injectId']>[]> {
-    return this.query().apply<TSelect>(spec ?? {}).get(options);
+  ): Promise<readonly QuerySpecResult<ModelGetData<TModel>, ModelGetData<TModel>, TSelect, TModel['injectId']>[]>;
+  async find(
+    spec?: QuerySpec<ModelGetData<TModel>, any> & { readonly include?: IncludeSpec<TModel> | undefined },
+    options?: ReadOptions,
+  ): Promise<readonly any[]> {
+    const { include, ...querySpec } = spec ?? {};
+    const docs = await this.query().apply(querySpec).get(options);
+    if (include === undefined) return docs;
+    return resolveCollectionIncludes(
+      (targetModel, path) => new Collection(targetModel, this.adapter, path),
+      this.model,
+      this.path,
+      docs as readonly object[],
+      include as Record<string, unknown>,
+      options,
+    );
   }
 
   findOne<const TSelect extends readonly FieldPath<ModelGetData<TModel>>[] | undefined = undefined>(

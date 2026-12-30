@@ -9,7 +9,7 @@ import type { ModelsConfig, SchemaLibrary } from './types';
 
 const MAX_INCLUDE_DEPTH = 16;
 const MAX_FILES = 128;
-const WRAPPER_KEYS = ['schema', 'packageName', 'types', 'models', 'seeds', 'include'];
+const WRAPPER_KEYS = ['schema', 'packageName', 'types', 'roles', 'models', 'seeds', 'include', 'autoIndexes'];
 const CONFIG_NAMES = ['odm.config.yaml', 'odm.config.yml'];
 
 export interface LoadedModels {
@@ -26,18 +26,25 @@ export interface OdmConfig {
   readonly typesOut?: string;
   readonly schemaLibrary?: SchemaLibrary;
   readonly indexes?: string;
+  readonly autoIndexes?: boolean;
   readonly rules?: string;
+  readonly rulesTest?: string;
+  readonly jsonSchema?: string;
+  readonly openapi?: string;
   readonly fixtures?: string;
   readonly importExtension?: '' | '.js' | '.ts';
 }
 
 interface Accumulator {
   types: Record<string, unknown>;
+  roles: Record<string, unknown>;
   models: Record<string, unknown>;
   seeds: Record<string, unknown>;
   schema?: unknown;
   packageName?: unknown;
+  autoIndexes?: unknown;
   typeOrigin: Map<string, string>;
+  roleOrigin: Map<string, string>;
   modelOrigin: Map<string, string>;
   seedOrigin: Map<string, string>;
   files: string[];
@@ -45,7 +52,7 @@ interface Accumulator {
 }
 
 const newAccumulator = (): Accumulator => ({
-  types: {}, models: {}, seeds: {}, typeOrigin: new Map(), modelOrigin: new Map(), seedOrigin: new Map(), files: [], seen: new Set(),
+  types: {}, roles: {}, models: {}, seeds: {}, typeOrigin: new Map(), roleOrigin: new Map(), modelOrigin: new Map(), seedOrigin: new Map(), files: [], seen: new Set(),
 });
 
 function readYaml(file: string): unknown {
@@ -88,7 +95,7 @@ function mergeEntries(
   }
 }
 
-function setMeta(acc: Accumulator, key: 'schema' | 'packageName', value: unknown, file: string): void {
+function setMeta(acc: Accumulator, key: 'schema' | 'packageName' | 'autoIndexes', value: unknown, file: string): void {
   if (value === undefined) return;
   if (acc[key] !== undefined && acc[key] !== value) {
     throw new YamlModelError(`conflicting "${key}" across files`, `${file}: ${key}`);
@@ -132,7 +139,9 @@ function loadInto(acc: Accumulator, file: string, stack: readonly string[]): voi
   }
   setMeta(acc, 'schema', root.schema, real);
   setMeta(acc, 'packageName', root.packageName, real);
+  setMeta(acc, 'autoIndexes', root.autoIndexes, real);
   mergeEntries(acc.types, acc.typeOrigin, root.types, 'types', real);
+  mergeEntries(acc.roles, acc.roleOrigin, root.roles, 'roles', real);
   mergeEntries(acc.models, acc.modelOrigin, root.models, 'models', real);
   mergeEntries(acc.seeds, acc.seedOrigin, root.seeds, 'seeds', real);
 }
@@ -141,7 +150,9 @@ function finish(acc: Accumulator): LoadedModels {
   const envelope: YamlMap = { models: acc.models };
   if (acc.schema !== undefined) envelope.schema = acc.schema;
   if (acc.packageName !== undefined) envelope.packageName = acc.packageName;
+  if (acc.autoIndexes !== undefined) envelope.autoIndexes = acc.autoIndexes;
   if (Object.keys(acc.types).length > 0) envelope.types = acc.types;
+  if (Object.keys(acc.roles).length > 0) envelope.roles = acc.roles;
   if (Object.keys(acc.seeds).length > 0) envelope.seeds = acc.seeds;
   return { config: parseModelsObject(envelope, true), files: acc.files };
 }
@@ -193,7 +204,7 @@ export function loadModels(pathOrDir: string): LoadedModels {
   return stat.isDirectory() ? loadModelsFromDir(pathOrDir) : loadModelsFromFile(pathOrDir);
 }
 
-const CONFIG_KEYS = ['schema', 'out', 'typesOnly', 'typesOut', 'schemaLibrary', 'indexes', 'rules', 'fixtures', 'importExtension'];
+const CONFIG_KEYS = ['schema', 'out', 'typesOnly', 'typesOut', 'schemaLibrary', 'indexes', 'autoIndexes', 'rules', 'rulesTest', 'jsonSchema', 'openapi', 'fixtures', 'importExtension'];
 
 /** Loads `odm.config.yaml|yml` from a file path, a directory, or the current directory. */
 export function loadOdmConfig(configPathOrDir?: string): { config: OdmConfig; configPath: string } | undefined {
@@ -241,6 +252,10 @@ export function loadOdmConfig(configPathOrDir?: string): { config: OdmConfig; co
   if (typesOnly !== undefined && typeof typesOnly !== 'boolean') {
     throw new YamlModelError('expected a boolean', `${configPath}: typesOnly`);
   }
+  const autoIndexes = map.autoIndexes;
+  if (autoIndexes !== undefined && typeof autoIndexes !== 'boolean') {
+    throw new YamlModelError('expected a boolean', `${configPath}: autoIndexes`);
+  }
   const library = map.schemaLibrary;
   if (library !== undefined && !isOneOf(['zod', 'valibot'] as const, library)) {
     throw new YamlModelError('expected "zod" or "valibot"', `${configPath}: schemaLibrary`);
@@ -260,7 +275,11 @@ export function loadOdmConfig(configPathOrDir?: string): { config: OdmConfig; co
     ...(map.typesOut === undefined ? {} : { typesOut: optionalPath('typesOut')! }),
     ...(library === undefined ? {} : { schemaLibrary: library }),
     ...(map.indexes === undefined ? {} : { indexes: optionalPath('indexes')! }),
+    ...(autoIndexes === undefined ? {} : { autoIndexes }),
     ...(map.rules === undefined ? {} : { rules: optionalPath('rules')! }),
+    ...(map.rulesTest === undefined ? {} : { rulesTest: optionalPath('rulesTest')! }),
+    ...(map.jsonSchema === undefined ? {} : { jsonSchema: optionalPath('jsonSchema')! }),
+    ...(map.openapi === undefined ? {} : { openapi: optionalPath('openapi')! }),
     ...(map.fixtures === undefined ? {} : { fixtures: optionalPath('fixtures')! }),
     ...(ext === undefined ? {} : { importExtension: ext }),
   };

@@ -1,10 +1,11 @@
+import { optimisticLockField } from '../converters/optimistic-lock';
 import { softDeleteField } from '../converters/soft-delete';
 import { collectFieldSchemas, explicitIgnoreAttributesAtUpdateOf, explicitImmutableFieldsOf, flaggedPathSegments, omittedAt, stageFields } from '../codegen/model-fields';
 import type { Stage } from '../codegen/model-fields';
 import { hasUnsafeQuantifiers, normalizeDefaultValue } from '../codegen/shorthand';
 import { YamlModelError } from '../codegen/types';
 import type { FieldSpec, ModelSpec } from '../codegen/types';
-import { isFieldValueSentinel } from '../types/firestore';
+import { isFieldValueSentinel, isVectorValueLike } from '../types/firestore';
 import { isPlainObject, setOwnProperty } from '../types/plain-object';
 import type { StandardSchemaV1 } from '../types/schema';
 
@@ -122,6 +123,17 @@ function compileBase(spec: FieldSpec): Node {
     case 'ref':
       return (value, path, issues) =>
         typeof value === 'string' && value.length > 0 ? value : fail(issues, path, 'Expected non-empty reference');
+    case 'vector': {
+      const { dimension } = spec;
+      return (value, path, issues) => {
+        const items = isVectorValueLike(value) ? value.toArray() : Array.isArray(value) ? value : undefined;
+        if (items === undefined || items.length !== dimension ||
+          !items.every(item => typeof item === 'number' && Number.isFinite(item))) {
+          return fail(issues, path, `Expected vector of ${dimension} finite numbers`);
+        }
+        return value;
+      };
+    }
     case 'array': {
       const item = compileNode(spec.item);
       const { min, max } = spec;
@@ -275,6 +287,7 @@ function injectedGetFields(model: ModelSpec): Fields {
     add(tsOptions?.archivedAtField ?? 'archivedAt', { kind: 'timestamp', optional: true });
   }
   add(softDeleteField(model.softDelete), { kind: 'timestamp', optional: true, nullable: true });
+  add(optimisticLockField(model.optimisticLock), { kind: 'int', optional: true });
   if (model.schemaVersion !== undefined) add(model.versionField ?? 'schemaVersion', { kind: 'int', optional: true });
   if (typeof model.parentalIdField === 'string') add(model.parentalIdField, { kind: 'string', optional: true });
   return extra;

@@ -1,10 +1,11 @@
+import { optimisticLockField } from '../converters/optimistic-lock';
 import { softDeleteField } from '../converters/soft-delete';
 import { setOwnProperty } from '../types/plain-object';
 import { pascalName, quote } from './generator';
 import { explicitImmutableFieldsOf, flaggedPathSegments, parseModelsYaml } from './parser';
 import { validateRuleExpr } from './yaml-validator';
 import { YamlModelError } from './types';
-import type { FieldSpec, ModelSpec, ModelsConfig, StringFormat } from './types';
+import type { AccessPolicy, FieldSpec, ModelSpec, ModelsConfig, StringFormat } from './types';
 
 export { validateRuleExpr };
 
@@ -326,6 +327,7 @@ function baseChecks(value: string, spec: FieldSpec, stage: RuleStage, path: stri
     case 'timestamp': return [`${value} is timestamp`];
     case 'unknown': return [];
     case 'ref': return [`${value} is string`, `${value}.size() > 0`];
+    case 'vector': return [`${value} is vector`, `${value}.size() == ${spec.dimension}`];
     case 'enum': return [`${value} in ${list(spec.values)}`];
     case 'array': return [`${value} is list`, ...bounds(`${value}.size()`, spec)];
     case 'record': return [`${value} is map`];
@@ -363,6 +365,10 @@ function storedFields(model: ModelSpec, depth: number): Fields {
   const deletedAt = softDeleteField(model.softDelete);
   if (deletedAt !== undefined && !Object.hasOwn(fields, deletedAt)) {
     setOwnProperty(fields, deletedAt, { kind: 'timestamp', optional: true, nullable: true });
+  }
+  const lockField = optimisticLockField(model.optimisticLock);
+  if (lockField !== undefined && !Object.hasOwn(fields, lockField)) {
+    setOwnProperty(fields, lockField, { kind: 'int', optional: true });
   }
   const parent = model.parentalIdField ?? 'parentalId';
   if (parent !== false && (depth > 1 || model.parentalIdField !== undefined) && !Object.hasOwn(fields, parent)) {
@@ -459,6 +465,56 @@ export function generateFirestoreRules(config: ModelsConfig, options: GenerateRu
     '  match /databases/{database}/documents {',
   ];
   const validators: string[] = [];
+  const roleHelpers: string[] = [];
+  const definedRoles = config.roles ?? {};
+  for (const [roleName, expr] of Object.entries(definedRoles)) {
+    roleHelpers.push(
+      `    function isRole_${roleName}() {`,
+      `      return (${wrapUserExpr(expr, `roles.${roleName}`)});`,
+      '    }',
+      '',
+    );
+  }
+  const compileAccessToken = (token: string, op: 'read' | 'create' | 'update' | 'delete', docIdVar: string): string => {
+    const trimmed = token.trim();
+    if (trimmed === 'public') return 'true';
+    if (trimmed === 'none') return 'false';
+    if (trimmed === 'authenticated') return 'request.auth != null';
+    if (trimmed === 'owner') return `request.auth != null && request.auth.uid == ${docIdVar}`;
+    const ownerMatch = /^owner\(([^()]+)\)$/.exec(trimmed);
+    if (ownerMatch !== null) {
+      const field = ownerMatch[1]!.trim();
+      const target = op === 'create' ? 'request.resource.data' : 'resource.data';
+      const segs = field.split('.');
+      const guards: string[] = [];
+      let prefix = target;
+      for (const seg of segs) {
+        const key = quote(seg);
+        guards.push(`${key} in ${prefix}`);
+        prefix = `${prefix}[${key}]`;
+      }
+      return `request.auth != null && ${guards.join(' && ')} && ${prefix} == request.auth.uid`;
+    }
+    const roleMatch = /^role\(([^()]+)\)$/.exec(trimmed);
+    if (roleMatch !== null) {
+      const roleNames = roleMatch[1]!.split(',').map(s => s.trim()).filter(Boolean);
+      for (const r of roleNames) {
+        if (!Object.hasOwn(definedRoles, r)) {
+          throw new YamlModelError(`unknown role "${r}" referenced in access policy`);
+        }
+      }
+      const calls = roleNames.map(r => `isRole_${r}()`).join(' || ');
+      return roleNames.length > 1 ? `(${calls})` : calls;
+    }
+    throw new YamlModelError(`unknown access policy "${trimmed}"`);
+  };
+  const compileAccessPolicy = (policy: AccessPolicy | undefined, op: 'read' | 'create' | 'update' | 'delete', docIdVar: string): string | undefined => {
+    if (policy === undefined) return undefined;
+    const tokens = Array.isArray(policy) ? policy : [policy];
+    if (tokens.length === 0) return 'false';
+    const compiled = tokens.map(t => compileAccessToken(t, op, docIdVar));
+    return compiled.length === 1 ? compiled[0]! : `(${compiled.map(c => `(${c})`).join(' || ')})`;
+  };
   const names = new Set<string>();
   let needsMapHelper = false;
 
@@ -481,14 +537,33 @@ export function generateFirestoreRules(config: ModelsConfig, options: GenerateRu
       const updateValidator = `isValid${name}Update`;
       const fields = storedFields(model, modelPath.length);
       const checks = immutableChecks(model);
+      const lockField = optimisticLockField(model.optimisticLock);
+      const createChecks: string[] = [];
+      const updateChecks: string[] = [...checks];
+      if (lockField !== undefined) {
+        const lk = quote(lockField);
+        createChecks.push(`${lk} in data && data[${lk}] == 1`);
+        updateChecks.push(`${lk} in before && ${lk} in after && after[${lk}] == before[${lk}] + 1`);
+      }
+      for (const [field, map] of Object.entries(model.transitions ?? {})) {
+        const fk = quote(field);
+        const branches = Object.entries(map)
+          .filter(([, targets]) => targets.length > 0)
+          .map(([from, targets]) => `(before[${fk}] == ${quote(from)} && after[${fk}] in ${list(targets)})`);
+        const inner = branches.length > 0
+          ? `(after[${fk}] == before[${fk}] || (${branches.join(' || ')}))`
+          : `(after[${fk}] == before[${fk}])`;
+        const guardExpr = `((!(${fk} in before) && !(${fk} in after)) || (${fk} in before && ${fk} in after && ${inner}))`;
+        updateChecks.push(guardExpr);
+      }
       needsMapHelper ||= checks.some(check => check.startsWith('!mapOrEmpty'));
       validators.push(
         `    function ${createValidator}(data) {`,
-        `      return ${shape('data', fields, 'create', modelPathStr).join('\n        && ')};`,
+        `      return ${[...createChecks, ...shape('data', fields, 'create', modelPathStr)].join('\n        && ')};`,
         '    }',
         '',
         `    function ${updateValidator}(before, after) {`,
-        `      return ${[...checks, ...shape('after', fields, 'update', modelPathStr)].join('\n        && ')};`,
+        `      return ${[...updateChecks, ...shape('after', fields, 'update', modelPathStr)].join('\n        && ')};`,
         '    }',
         '',
       );
@@ -502,16 +577,36 @@ export function generateFirestoreRules(config: ModelsConfig, options: GenerateRu
       const matchGuards = literalPath ? guards : [...guards, `collection${depth} == ${quote(model.name)}`];
       const guard = matchGuards.map(check => `${check} && `).join('');
       const rules = model.rules;
+      const access = model.access;
+      const hasAnyAuth = rules !== undefined || access !== undefined;
+      const readExpr = rules?.read !== undefined
+        ? wrapUserExpr(rules.read, `${modelPathStr}.rules.read`)
+        : (compileAccessPolicy(access?.read, 'read', docId) ?? 'false');
+      const createExpr = rules?.create !== undefined
+        ? wrapUserExpr(rules.create, `${modelPathStr}.rules.create`)
+        : rules?.write !== undefined && access?.create === undefined
+          ? wrapUserExpr(rules.write, `${modelPathStr}.rules.write`)
+          : (compileAccessPolicy(access?.create ?? access?.write, 'create', docId) ?? 'false');
+      const updateExpr = rules?.update !== undefined
+        ? wrapUserExpr(rules.update, `${modelPathStr}.rules.update`)
+        : rules?.write !== undefined && access?.update === undefined
+          ? wrapUserExpr(rules.write, `${modelPathStr}.rules.write`)
+          : (compileAccessPolicy(access?.update ?? access?.write, 'update', docId) ?? 'false');
+      const deleteExpr = rules?.delete !== undefined
+        ? wrapUserExpr(rules.delete, `${modelPathStr}.rules.delete`)
+        : rules?.write !== undefined && access?.delete === undefined
+          ? wrapUserExpr(rules.write, `${modelPathStr}.rules.write`)
+          : (compileAccessPolicy(access?.delete ?? access?.write, 'delete', docId) ?? 'false');
       return [
         `${indent}match /${collection}/{${docId}} {`,
-        ...(rules === undefined ? [
+        ...(!hasAnyAuth ? [
           `${indent}  // Use ${createValidator} and ${updateValidator} in your write rules.`,
           `${indent}  allow read, write: if false;`,
         ] : [
-          `${indent}  allow read: if ${guard}${wrapUserExpr(rules.read ?? 'false', `${modelPathStr}.rules.read`)};`,
-          `${indent}  allow create: if ${guard}${wrapUserExpr(rules.create ?? rules.write ?? 'false', `${modelPathStr}.rules.${rules.create !== undefined ? 'create' : 'write'}`)} && ${createValidator}(request.resource.data);`,
-          `${indent}  allow update: if ${guard}${wrapUserExpr(rules.update ?? rules.write ?? 'false', `${modelPathStr}.rules.${rules.update !== undefined ? 'update' : 'write'}`)} && ${updateValidator}(resource.data, request.resource.data);`,
-          `${indent}  allow delete: if ${guard}${wrapUserExpr(rules.delete ?? rules.write ?? 'false', `${modelPathStr}.rules.${rules.delete !== undefined ? 'delete' : 'write'}`)};`,
+          `${indent}  allow read: if ${guard}${readExpr};`,
+          `${indent}  allow create: if ${guard}${createExpr} && ${createValidator}(request.resource.data);`,
+          `${indent}  allow update: if ${guard}${updateExpr} && ${updateValidator}(resource.data, request.resource.data);`,
+          `${indent}  allow delete: if ${guard}${deleteExpr};`,
         ]),
         ...matches(model.subcollections ?? {}, modelPath, matchGuards),
         `${indent}}`,
@@ -523,6 +618,7 @@ export function generateFirestoreRules(config: ModelsConfig, options: GenerateRu
   return [...lines,
     '    // Lists and records are checked as containers. Patterns use RE2 syntax.',
     ...(needsMapHelper ? ['    function mapOrEmpty(value) {', '      return value is map ? value : {};', '    }', ''] : []),
+    ...roleHelpers,
     ...validators, ...blocks, '  }', '}', '',
   ].join('\n');
 }

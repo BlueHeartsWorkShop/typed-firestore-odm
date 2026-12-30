@@ -1,0 +1,161 @@
+import { parseModelsYaml } from './parser';
+import type { AccessPolicy, ModelSpec, ModelsConfig } from './types';
+
+export interface GenerateRulesTestsOptions {
+  readonly sourceFile?: string;
+  readonly rulesPath?: string;
+}
+
+function policyTokens(policy: AccessPolicy | undefined): string[] {
+  if (policy === undefined) return [];
+  return typeof policy === 'string' ? [policy] : [...policy];
+}
+
+function isPublicRead(model: ModelSpec): boolean {
+  const tokens = policyTokens(model.access?.read);
+  return tokens.some(token => token.trim() === 'public');
+}
+
+function hasProtectedAccess(policy: AccessPolicy | undefined): boolean {
+  const tokens = policyTokens(policy);
+  return tokens.some(token => {
+    const t = token.trim();
+    return t === 'authenticated' || t === 'owner' || t.startsWith('owner(') || t.startsWith('role(');
+  });
+}
+
+function quote(value: string): string {
+  return JSON.stringify(value);
+}
+
+function hasNonePolicy(policy: AccessPolicy | undefined): boolean {
+  return policyTokens(policy).some(token => token.trim() === 'none');
+}
+
+function collectModelTests(models: Readonly<Record<string, ModelSpec>>, pathPrefix: string, out: string[]): void {
+  for (const [, model] of Object.entries(models)) {
+    const docPath = pathPrefix === '' ? `${model.name}/doc1` : `${pathPrefix}/${model.name}/doc1`;
+    const label = pathPrefix === '' ? model.name : `${model.name} (under ${pathPrefix})`;
+    out.push(`  describe(${quote(label)}, () => {`);
+
+    const { access, rules } = model;
+    if (access === undefined && rules === undefined) {
+      out.push(
+        `    it('denies unauthenticated read', async () => {`,
+        `      const db = testEnv.unauthenticatedContext().firestore();`,
+        `      await assertFails(db.doc(${quote(docPath)}).get());`,
+        `    });`,
+        `    it('denies unauthenticated write', async () => {`,
+        `      const db = testEnv.unauthenticatedContext().firestore();`,
+        `      await assertFails(db.doc(${quote(docPath)}).set({}));`,
+        `    });`,
+      );
+    } else {
+      if (isPublicRead(model)) {
+        out.push(
+          `    it('allows unauthenticated read', async () => {`,
+          `      const db = testEnv.unauthenticatedContext().firestore();`,
+          `      await assertSucceeds(db.doc(${quote(docPath)}).get());`,
+          `    });`,
+        );
+      } else if (hasProtectedAccess(access?.read) || access?.read === 'none' || rules?.read !== undefined) {
+        out.push(
+          `    it('denies unauthenticated read', async () => {`,
+          `      const db = testEnv.unauthenticatedContext().firestore();`,
+          `      await assertFails(db.doc(${quote(docPath)}).get());`,
+          `    });`,
+        );
+      }
+
+      const createPolicy = access?.create ?? access?.write;
+      if (hasProtectedAccess(createPolicy) || hasNonePolicy(createPolicy) || rules?.create !== undefined || rules?.write !== undefined) {
+        out.push(
+          `    it('denies unauthenticated create', async () => {`,
+          `      const db = testEnv.unauthenticatedContext().firestore();`,
+          `      await assertFails(db.doc(${quote(docPath)}).set({}));`,
+          `    });`,
+        );
+      }
+
+      const updatePolicy = access?.update ?? access?.write;
+      if (hasProtectedAccess(updatePolicy) || hasNonePolicy(updatePolicy) || rules?.update !== undefined || rules?.write !== undefined) {
+        out.push(
+          `    it('denies unauthenticated update', async () => {`,
+          `      const db = testEnv.unauthenticatedContext().firestore();`,
+          `      await assertFails(db.doc(${quote(docPath)}).update({}));`,
+          `    });`,
+        );
+      }
+
+      const deletePolicy = access?.delete ?? access?.write;
+      if (hasProtectedAccess(deletePolicy) || hasNonePolicy(deletePolicy) || rules?.delete !== undefined || rules?.write !== undefined) {
+        out.push(
+          `    it('denies unauthenticated delete', async () => {`,
+          `      const db = testEnv.unauthenticatedContext().firestore();`,
+          `      await assertFails(db.doc(${quote(docPath)}).delete());`,
+          `    });`,
+        );
+      }
+
+      if ((model.immutableFields?.length ?? 0) > 0) {
+        const sanitized = model.immutableFields!.map(f => f.replace(/[\r\n\u2028\u2029]+/g, ' ')).join(', ');
+        out.push(
+          `    // Immutable fields enforced in rules: ${sanitized}`,
+          `    it.todo('rejects updates that modify immutable fields');`,
+        );
+      }
+    }
+
+    out.push('  });', '');
+    if (model.subcollections !== undefined) {
+      collectModelTests(model.subcollections, docPath, out);
+    }
+  }
+}
+
+/**
+ * Generates a Vitest + `@firebase/rules-unit-testing` test scaffold from parsed models.
+ */
+export function generateRulesTests(config: ModelsConfig, options: GenerateRulesTestsOptions = {}): string {
+  const rulesPath = options.rulesPath ?? './firestore.rules';
+  const header = [
+    '/* eslint-disable */',
+    '// Auto-generated by @blueheartsworkshop/typed-firestore-odm codegen. Do not edit manually.',
+    ...(options.sourceFile ? [`// Source: ${options.sourceFile.replace(/\s+/g, ' ')}`] : []),
+  ];
+
+  const lines = [
+    ...header,
+    `import { readFileSync } from 'node:fs';`,
+    `import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';`,
+    `import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';`,
+    `import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';`,
+    '',
+    `let testEnv: RulesTestEnvironment;`,
+    '',
+    `describe('Firestore Security Rules', () => {`,
+    `  beforeAll(async () => {`,
+    `    testEnv = await initializeTestEnvironment({`,
+    `      projectId: 'rules-test-project',`,
+    `      firestore: { rules: readFileSync(${quote(rulesPath)}, 'utf8') },`,
+    `    });`,
+    `  });`,
+    '',
+    `  beforeEach(async () => {`,
+    `    await testEnv.clearFirestore();`,
+    `  });`,
+    '',
+    `  afterAll(async () => {`,
+    `    await testEnv.cleanup();`,
+    `  });`,
+    '',
+  ];
+
+  collectModelTests(config.models, '', lines);
+  lines.push('});', '');
+  return lines.join('\n');
+}
+
+export function generateRulesTestsFromYaml(yamlText: string, options?: GenerateRulesTestsOptions): string {
+  return generateRulesTests(parseModelsYaml(yamlText), options);
+}

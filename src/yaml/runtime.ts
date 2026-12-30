@@ -2,6 +2,7 @@ import type { FirestoreAdapter } from '../adapters/types';
 import { paramName } from '../codegen/model-fields';
 import { YamlModelError } from '../codegen/types';
 import type { ModelHookName, ModelSpec, ModelTransformStage, ModelsConfig, YamlScopeSpec } from '../codegen/types';
+import { compileTemplate } from '../converters/derive';
 import type { ReadFilter, WriteFilter } from '../converters/pipeline';
 import { createDatabase } from '../core/database';
 import type { Database } from '../core/database';
@@ -95,7 +96,7 @@ function buildScope(name: string, spec: YamlScopeSpec): (query: any, params?: an
           }
           resolved[key] = n;
         }
-      } else if (key === 'where') {
+      } else if (key === 'where' || key === 'nearest') {
         resolved[key] = resolveParams(value, params, name);
       } else {
         resolved[key] = value;
@@ -110,7 +111,33 @@ function buildScope(name: string, spec: YamlScopeSpec): (query: any, params?: an
   };
 }
 
-function buildModel(spec: ModelSpec, key: string, options: RuntimeYamlOptions | undefined): AnyModel {
+function deriveRelationName(fieldName: string, multiple: boolean, used: Set<string>, fields: Record<string, unknown>): string {
+  const base = multiple && fieldName.endsWith('Ids') && fieldName.length > 3
+    ? `${fieldName.slice(0, -3)}s`
+    : !multiple && fieldName.endsWith('Id') && fieldName.length > 2
+      ? fieldName.slice(0, -2)
+      : fieldName;
+  if (base !== fieldName && !used.has(base) && !Object.hasOwn(fields, base)) {
+    used.add(base);
+    return base;
+  }
+  used.add(fieldName);
+  return fieldName;
+}
+
+function resolveTopLevelTargetKey(target: string, config: ModelsConfig): string | undefined {
+  if (target.includes('.')) return undefined;
+  if (Object.hasOwn(config.models, target)) return target;
+  return Object.entries(config.models).find(([, spec]) => spec.name === target)?.[0];
+}
+
+function buildModel(
+  spec: ModelSpec,
+  key: string,
+  options: RuntimeYamlOptions | undefined,
+  config: ModelsConfig,
+  topLevelModels: Record<string, AnyModel>,
+): AnyModel {
   const schemas = compileModelSchemas(spec);
   const opts: Record<string, unknown> = {
     name: spec.name,
@@ -120,8 +147,16 @@ function buildModel(spec: ModelSpec, key: string, options: RuntimeYamlOptions | 
   for (const field of [
     'archiveCollectionName', 'injectId', 'immutableFields', 'ignoreAttributesAtUpdate', 'parentalIdField',
     'validateOnGet', 'validateOnWrite', 'schemaVersion', 'versionField', 'migrations', 'softDelete', 'timestamps',
+    'optimisticLock', 'transitions', 'derive', 'key',
   ] as const) {
     if (spec[field] !== undefined) opts[field] = spec[field];
+  }
+  if (spec.computed !== undefined && Object.keys(spec.computed).length > 0) {
+    const computed: Record<string, (doc: Record<string, unknown>) => string> = {};
+    for (const [field, template] of Object.entries(spec.computed)) {
+      setOwnProperty(computed, field, compileTemplate(template));
+    }
+    opts.computed = computed;
   }
   if (Object.keys(schemas.fieldSchemas).length > 0 || schemas.unknownUpdatePath === 'strip' || schemas.unknownUpdatePath === 'error') {
     opts.fieldSchemas = schemas.fieldSchemas;
@@ -131,6 +166,29 @@ function buildModel(spec: ModelSpec, key: string, options: RuntimeYamlOptions | 
   const scopes: Record<string, unknown> = {};
   for (const [name, scope] of Object.entries(spec.scopes ?? {})) setOwnProperty(scopes, name, buildScope(name, scope));
   if (Object.keys(scopes).length > 0) opts.scopes = scopes;
+
+  const relations: Record<string, unknown> = {};
+  const usedRelNames = new Set<string>(Object.keys(spec.subcollections ?? {}));
+  for (const [fieldName, fieldSpec] of Object.entries(spec.fields ?? {})) {
+    let target: string | undefined;
+    let multiple = false;
+    if (fieldSpec.kind === 'ref') {
+      target = fieldSpec.target;
+    } else if (fieldSpec.kind === 'array' && fieldSpec.item.kind === 'ref') {
+      target = fieldSpec.item.target;
+      multiple = true;
+    }
+    if (target === undefined) continue;
+    const targetKey = resolveTopLevelTargetKey(target, config);
+    if (targetKey === undefined) continue;
+    const relName = deriveRelationName(fieldName, multiple, usedRelNames, spec.fields);
+    setOwnProperty(relations, relName, {
+      field: fieldName,
+      target: () => topLevelModels[targetKey]!,
+      ...(multiple ? { multiple: true } : {}),
+    });
+  }
+  if (Object.keys(relations).length > 0) opts.relations = relations;
 
   // Hooks: resolve every declared name up front so a missing handler fails at startup.
   const hooks: Record<string, unknown> = {};
@@ -165,7 +223,7 @@ function buildModel(spec: ModelSpec, key: string, options: RuntimeYamlOptions | 
   if (spec.subcollections !== undefined && Object.keys(spec.subcollections).length > 0) {
     const subs: Record<string, AnyModel> = {};
     for (const [subKey, sub] of Object.entries(spec.subcollections)) {
-      setOwnProperty(subs, subKey, buildModel(sub, `${key}.${subKey}`, options));
+      setOwnProperty(subs, subKey, buildModel(sub, `${key}.${subKey}`, options, config, topLevelModels));
     }
     opts.subcollections = subs;
   }
@@ -181,7 +239,9 @@ export function buildModelsFromConfig<TModels extends Record<string, AnyModel> =
   options?: RuntimeYamlOptions,
 ): TModels {
   const models: Record<string, AnyModel> = {};
-  for (const [key, spec] of Object.entries(config.models)) setOwnProperty(models, key, buildModel(spec, key, options));
+  for (const [key, spec] of Object.entries(config.models)) {
+    setOwnProperty(models, key, buildModel(spec, key, options, config, models));
+  }
   return models as TModels;
 }
 

@@ -11,6 +11,46 @@
 
 **TypeScript를 위한 YAML 우선(YAML-First), Prisma 스타일 Firestore ODM입니다.** `models.yaml`에 모델을 한 번만 선언하면 `@blueheartsworkshop/typed-firestore-odm/yaml`로 코드 생성 없이 바로 실행할 수 있고(Zod·Valibot 불필요), 필요하면 정적 TypeScript, Zod/Valibot 스키마, `firestore.indexes.json`, `firestore.rules`, 테스트 픽스처도 생성할 수 있습니다. 코드를 선호한다면 TypeScript 우선 API에서 [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
+## v0.9.0 릴리즈 하이라이트 (2026-12-31)
+
+- **벡터 YAML · `QuerySpec.nearest` · `--auto-indexes`**: `vector(N)` 또는 `{ type: vector, dimension, distanceMeasure? }` 선언, `QuerySpec` 및 파라미터화된 YAML `scopes`의 `nearest`, `firestore.indexes.json` `vectorConfig` 출력, `--auto-indexes` 복합/벡터 인덱스 자동 추론을 지원합니다.
+- **런타임 관계 및 선언형 `include`**: YAML `ref(target)` / `ref(target)[]` 자동 연결(또는 `ModelOptions.relations`)과 `getMany` 배치 조회 기반 `Document.get({ include })` / `Collection.find({ ...spec, include })`(서브컬렉션 쿼리 및 필드 프로젝션 포함)를 제공합니다.
+- **선언형 `roles` + `access` & `--rules-test`**: 루트 `roles:`와 모델별 `access:` 정책(`public`, `none`, `authenticated`, `owner(field)`, `role(...)`)을 `firestore.rules`로 컴파일(Firestore Emulator Rules 컴파일러 검증 완료)하고, `--rules-test`로 `@firebase/rules-unit-testing` Vitest 스캐폴드를 생성합니다.
+- **상태 머신(`transitions`) & 낙관적 잠금(`optimisticLock`)**: 원자적 `doc.transition(field, nextValue, extraPatch?)`, `InvalidTransitionError` / `VersionConflictError`, `update`·`set`·`merge` 전반의 `{ expectedVersion }` 검사 및 자동 `_rev` 증가와 `firestore.rules` 연동 가드를 지원합니다.
+- **파생/계산 필드(`derive`/`computed`) & 복합 키(`key`)**: 쓰기 시점 `derive`(`lowercase`, `uppercase`, `trim`, `slug`, `tokens`, `prefixes`, `concat`, 체이닝 지원), 읽기 전용 가상 필드 `computed`(`compileTemplate`), `collection.docByKey(parts)` 결정적 ID 생성을 지원합니다.
+- **DX 및 산출물 확장**: `defineSchema` 컨텍스트 타입 추론, `Document` / `Collection` / `TypedQuery` / `CollectionGroup`의 `.store()` 단축 API, `--json-schema`(Draft 2020-12), `--openapi`(3.1.0), `typed-firestore-odm introspect <json-file>`을 추가했습니다.
+
+```yaml
+roles:
+  admin: "request.auth != null && request.auth.token.role == 'admin'"
+models:
+  orders:
+    optimisticLock: true
+    key: "${orgId}:${slug}"
+    derive:
+      slug: { from: title, op: slug }
+    access:
+      read: authenticated
+      create: [authenticated, owner(ownerId)]
+      update: [owner(ownerId), role(admin)]
+      delete: role(admin)
+    fields:
+      orgId: string
+      ownerId: string
+      title: string
+      slug: string
+      embedding: vector(4)
+      status:
+        type: enum
+        values: [pending, paid, shipped]
+        transitions:
+          pending: [paid]
+          paid: [shipped]
+          shipped: []
+```
+
+자세한 내용은 [선언형 스위트 API](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/api.ko.md#declarative-suite-v090)와 [YAML 선언형 기능](https://github.com/BlueHeartsWorkShop/typed-firestore-odm/blob/main/docs/yaml-codegen.ko.md#declarative-suite-v090)을 참고하세요.
+
 ## v0.8.0 릴리즈 하이라이트 (2026-12-30)
 
 - **벡터 검색**: `vectorValue`로 임베딩을 저장하고 `findNearest`(`EUCLIDEAN`, `COSINE`, `DOT_PRODUCT`)로 사전 필터와 함께 검색합니다. Admin과 Memory 어댑터에서 지원하며, Web 어댑터는 벡터를 쓸 수 있지만 검색할 수 없습니다.

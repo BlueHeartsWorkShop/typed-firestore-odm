@@ -8,6 +8,10 @@ import {
   formatSchemaDiff,
   generateFirestoreIndexes,
   generateFirestoreRules,
+  generateRulesTests,
+  generateJsonSchema,
+  generateOpenApi,
+  introspectDocuments,
   generateFixtures,
   generateTypeDeclarations,
   generateTypeScript,
@@ -28,7 +32,11 @@ Commands:
     --no-register      Omit Register augmentation from --types-only declarations
     --schema <library>   zod (default) or valibot
     --indexes <file>     Also write Firestore indexes (firestore.indexes.json)
+    --auto-indexes       Infer composite and vector indexes from scopes and vector fields
     --rules <path>       Also write Firestore Security Rules
+    --rules-test <path>  Also write @firebase/rules-unit-testing Vitest scaffold
+    --json-schema <path> Also write JSON Schema Draft 2020-12 ($defs)
+    --openapi <path>     Also write OpenAPI 3.1 document (components.schemas)
     --fixtures <path>    Also write TypeScript test fixture factories
     --import-extension   Extension for fixture model imports ('', '.js', or '.ts')
     --watch              Regenerate when the input changes
@@ -42,6 +50,8 @@ Commands:
     --markdown           Output report as Markdown
     --fail-on-breaking   Exit 1 if breaking changes are detected
     --suggest-migrations Print suggested migrations YAML
+  introspect <file>  Infer a starter models.yaml from sample JSON documents
+    -o, --out <file>     Output file (default: stdout)
   init [path]        Write a starter YAML file (default: models.yaml)
     --config             Also write odm.config.yaml next to it
     --force              Overwrite existing files
@@ -173,9 +183,21 @@ function defaultOut(input: string, isDir: boolean): string {
 }
 
 function rejectGenerateFlags(values: Record<string, unknown>, command: string): void {
-  for (const flag of ['out', 'schema', 'types-only', 'no-register', 'indexes', 'rules', 'fixtures', 'import-extension', 'watch', 'check', 'force', 'config']) {
+  for (const flag of [
+    'out', 'schema', 'types-only', 'no-register', 'indexes', 'auto-indexes',
+    'rules', 'rules-test', 'json-schema', 'openapi', 'fixtures',
+    'import-extension', 'watch', 'check', 'force', 'config',
+  ]) {
     if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by ${command}`);
   }
+}
+
+function hasAnyRulesOrAccess(models: Record<string, { rules?: unknown; access?: unknown; subcollections?: Record<string, any> }>): boolean {
+  for (const model of Object.values(models)) {
+    if (model.rules !== undefined || model.access !== undefined) return true;
+    if (model.subcollections !== undefined && hasAnyRulesOrAccess(model.subcollections)) return true;
+  }
+  return false;
 }
 
 function validateCommand(target: string | undefined): number {
@@ -184,7 +206,7 @@ function validateCommand(target: string | undefined): number {
     const { config } = loaded;
     const models = Object.values(config.models);
     generateFirestoreIndexes(config);
-    if (models.some(m => m.rules !== undefined)) generateFirestoreRules(config);
+    if (config.roles !== undefined || hasAnyRulesOrAccess(config.models)) generateFirestoreRules(config);
     const scopes = models.reduce((n, m) => n + Object.keys(m.scopes ?? {}).length, 0);
     const migrations = models.reduce((n, m) => n + (m.migrations?.length ?? 0), 0);
     const seeds = countSeeds(config);
@@ -288,7 +310,11 @@ export function runCli(argv: readonly string[]): number {
         'types-only': { type: 'boolean' },
         'no-register': { type: 'boolean' },
         indexes: { type: 'string' },
+        'auto-indexes': { type: 'boolean' },
         rules: { type: 'string' },
+        'rules-test': { type: 'string' },
+        'json-schema': { type: 'string' },
+        openapi: { type: 'string' },
         fixtures: { type: 'string' },
         'import-extension': { type: 'string' },
         watch: { type: 'boolean' },
@@ -315,6 +341,31 @@ export function runCli(argv: readonly string[]): number {
       console.log(USAGE);
       return 0;
     }
+    if (command === 'introspect') {
+      for (const flag of DIFF_FLAGS) {
+        if (values[flag] !== undefined) throw new Error(`option "--${flag}" is only supported by diff`);
+      }
+      for (const flag of [
+        'schema', 'types-only', 'no-register', 'indexes', 'auto-indexes',
+        'rules', 'rules-test', 'json-schema', 'openapi', 'fixtures',
+        'import-extension', 'watch', 'check', 'force', 'config', 'dry-run', 'mode',
+      ] as const) {
+        if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by introspect`);
+      }
+      if (extra.length > 0) throw new Error(`unexpected argument "${extra[0]}"`);
+      if (target === undefined) throw new Error('introspect requires a JSON sample file path');
+      if (values.out !== undefined && values.out.trim() === '') throw new Error('--out path must not be empty');
+      const raw = JSON.parse(readFileSync(resolveExistingPath(target), 'utf8')) as Record<string, readonly Record<string, unknown>[]>;
+      const yaml = introspectDocuments(raw);
+      if (values.out !== undefined) {
+        mkdirSync(dirname(values.out), { recursive: true });
+        writeFileSync(values.out, yaml);
+        console.log(`Generated ${values.out}`);
+      } else {
+        process.stdout.write(yaml);
+      }
+      return 0;
+    }
     if (command === 'diff') {
       rejectGenerateFlags(values, 'diff');
       for (const flag of ['dry-run', 'mode'] as const) {
@@ -329,7 +380,11 @@ export function runCli(argv: readonly string[]): number {
     if (extra.length > 0) throw new Error(`unexpected argument "${extra[0]}"`);
 
     if (command === 'init') {
-      const disallowed = ['out', 'schema', 'types-only', 'no-register', 'indexes', 'rules', 'fixtures', 'import-extension', 'watch', 'check', 'dry-run', 'mode'] as const;
+      const disallowed = [
+        'out', 'schema', 'types-only', 'no-register', 'indexes', 'auto-indexes',
+        'rules', 'rules-test', 'json-schema', 'openapi', 'fixtures',
+        'import-extension', 'watch', 'check', 'dry-run', 'mode',
+      ] as const;
       for (const flag of disallowed) {
         if (values[flag] !== undefined) throw new Error(`option "--${flag}" is not supported by init`);
       }
@@ -375,11 +430,18 @@ export function runCli(argv: readonly string[]): number {
     const schema = values.schema ?? cfg?.schemaLibrary;
     const { check } = values;
     const indexes = values.indexes ?? cfg?.indexes;
+    const autoIndexes = values['auto-indexes'] ?? cfg?.autoIndexes;
     const rules = values.rules ?? cfg?.rules;
+    const rulesTest = values['rules-test'] ?? cfg?.rulesTest;
+    const jsonSchema = values['json-schema'] ?? cfg?.jsonSchema;
+    const openapi = values.openapi ?? cfg?.openapi;
     const fixtures = values.fixtures ?? cfg?.fixtures;
     if (typesOnly && fixtures !== undefined) throw new Error('--types-only and --fixtures cannot be combined');
     if (typesOnly && values.schema !== undefined) throw new Error('--types-only and --schema cannot be combined');
-    for (const [flag, value] of [['--out', values.out], ['--indexes', indexes], ['--rules', rules], ['--fixtures', fixtures]] as const) {
+    for (const [flag, value] of [
+      ['--out', values.out], ['--indexes', indexes], ['--rules', rules],
+      ['--rules-test', rulesTest], ['--json-schema', jsonSchema], ['--openapi', openapi], ['--fixtures', fixtures],
+    ] as const) {
       if (value !== undefined && value.trim() === '') throw new Error(`${flag} path must not be empty`);
     }
     const explicitImportExtension = values['import-extension'];
@@ -396,7 +458,7 @@ export function runCli(argv: readonly string[]): number {
       : cfg?.out ?? defaultOut(target_, source.isDir));
     const loaded = source.loaded;
     const watched = [...loaded.files, ...(source.configPath === undefined ? [] : [source.configPath])];
-    assertDistinctOutputs(watched, [out, indexes, rules, fixtures]);
+    assertDistinctOutputs(watched, [out, indexes, rules, rulesTest, jsonSchema, openapi, fixtures]);
 
     const emit = (file: string, content: string): number => {
       const current = readIfExists(file)?.replace(/\r\n/g, '\n');
@@ -424,8 +486,19 @@ export function runCli(argv: readonly string[]): number {
         ? generateTypeDeclarations(config, { sourceFile, register: !values['no-register'] })
         : generateTypeScript(config, { sourceFile, ...(schema === undefined ? {} : { schema }) });
       const outputs: [file: string, content: string][] = [[out, code]];
-      if (indexes !== undefined) outputs.push([indexes, `${JSON.stringify(generateFirestoreIndexes(config), null, 2)}\n`]);
+      if (indexes !== undefined) {
+        outputs.push([indexes, `${JSON.stringify(generateFirestoreIndexes(config, autoIndexes === undefined ? undefined : { autoIndexes }), null, 2)}\n`]);
+      }
       if (rules !== undefined) outputs.push([rules, generateFirestoreRules(config, { sourceFile })]);
+      if (rulesTest !== undefined) {
+        outputs.push([rulesTest, generateRulesTests(config, { sourceFile, ...(rules === undefined ? {} : { rulesPath: rules }) })]);
+      }
+      if (jsonSchema !== undefined) {
+        outputs.push([jsonSchema, `${JSON.stringify(generateJsonSchema(config), null, 2)}\n`]);
+      }
+      if (openapi !== undefined) {
+        outputs.push([openapi, `${JSON.stringify(generateOpenApi(config), null, 2)}\n`]);
+      }
       if (fixtures !== undefined) {
         outputs.push([fixtures, generateFixtures(config, {
           sourceFile,

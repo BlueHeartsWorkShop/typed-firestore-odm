@@ -1,4 +1,5 @@
 import { parse } from 'yaml';
+import { optimisticLockField } from '../converters/optimistic-lock';
 import { softDeleteField } from '../converters/soft-delete';
 import { isSafeFieldName } from '../types/plain-object';
 import {
@@ -29,6 +30,8 @@ import {
   parseIndexes,
   parseMigrations,
   parseRules,
+  parseRoles,
+  parseAccess,
   parseScopes,
   parseSeedEntries,
   parseSoftDelete,
@@ -53,6 +56,8 @@ export {
   parseIndexes,
   parseMigrations,
   parseRules,
+  parseRoles,
+  parseAccess,
   parseScopes,
   parseSoftDelete,
   parseTimestamps,
@@ -61,11 +66,99 @@ export {
   validateRuleExpr,
 } from './yaml-validator';
 
+const DERIVE_OPS = ['lowercase', 'uppercase', 'trim', 'slug', 'tokens', 'prefixes', 'concat'] as const;
+
+function parseEnumTransitions(
+  value: unknown,
+  enumVals: readonly string[] | undefined,
+  path: string,
+): Readonly<Record<string, readonly string[]>> | undefined {
+  if (value === undefined) return undefined;
+  const map = asMap(value, path);
+  const allowed = new Set(enumVals ?? []);
+  const result: Record<string, readonly string[]> = {};
+  for (const [from, targets] of Object.entries(map)) {
+    const at = `${path}.${from}`;
+    if (!allowed.has(from)) fail(`unknown enum state "${from}" in transitions`, at);
+    if (!Array.isArray(targets) || targets.some(t => typeof t !== 'string')) {
+      fail('expected a list of enum target strings', at);
+    }
+    for (const target of targets as readonly string[]) {
+      if (!allowed.has(target)) fail(`unknown enum target state "${target}" in transitions`, at);
+    }
+    result[from] = [...new Set(targets as readonly string[])];
+  }
+  return result;
+}
+
+function parseOptimisticLock(value: unknown, path: string): ModelSpec['optimisticLock'] {
+  if (value === undefined) return undefined;
+  if (typeof value === 'boolean') return value;
+  const map = asMap(value, path);
+  assertKeys(map, ['enabled', 'field'], path);
+  const enabled = optional<boolean>(map, 'enabled', 'boolean', path);
+  const field = map.field === undefined ? undefined : metadataField(map.field, `${path}.field`, true);
+  return compact({ enabled, field });
+}
+
+function parseComputed(value: unknown, path: string): ModelSpec['computed'] {
+  if (value === undefined) return undefined;
+  const map = asMap(value, path);
+  const result: Record<string, string> = {};
+  for (const [name, template] of Object.entries(map)) {
+    if (!isSafeFieldName(name)) fail(`unsafe computed field name "${name}"`, `${path}.${name}`);
+    if (typeof template !== 'string' || template.trim() === '') {
+      fail('expected a non-empty template string', `${path}.${name}`);
+    }
+    result[name] = template;
+  }
+  return result;
+}
+
+function parseDerive(value: unknown, path: string): ModelSpec['derive'] {
+  if (value === undefined) return undefined;
+  const map = asMap(value, path);
+  const result: Record<string, { from: string | readonly string[]; op: (typeof DERIVE_OPS)[number]; separator?: string }> = {};
+  for (const [name, raw] of Object.entries(map)) {
+    const at = `${path}.${name}`;
+    if (!isSafeFieldName(name)) fail(`unsafe derive field name "${name}"`, at);
+    const entry = asMap(raw, at);
+    assertKeys(entry, ['from', 'op', 'separator'], at);
+    let from: string | readonly string[];
+    if (typeof entry.from === 'string' && entry.from.trim() !== '') {
+      from = entry.from;
+    } else if (Array.isArray(entry.from) && entry.from.length > 0 && entry.from.every(s => typeof s === 'string' && s.trim() !== '')) {
+      from = entry.from as readonly string[];
+    } else {
+      fail('expected a non-empty field name or list of field names', `${at}.from`);
+    }
+    if (!isOneOf(DERIVE_OPS, entry.op)) {
+      fail(`expected one of ${DERIVE_OPS.join(', ')}`, `${at}.op`);
+    }
+    const separator = optional<string>(entry, 'separator', 'string', at);
+    result[name] = compact({ from, op: entry.op, separator });
+  }
+  return result;
+}
+
+function parseKey(value: unknown, path: string): ModelSpec['key'] {
+  if (value === undefined) return undefined;
+  if (typeof value === 'string') {
+    if (value.trim() === '') fail('key template must not be empty', path);
+    return value;
+  }
+  if (Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string' && item.trim() !== '')) {
+    return value as readonly string[];
+  }
+  fail('expected a non-empty key template string or list of field names', path);
+}
+
 const MODEL_KEYS = [
   'name', 'fields', 'archive', 'archiveCollectionName', 'injectId', 'immutableFields',
   'ignoreAttributesAtUpdate', 'parentalIdField', 'validateOnGet', 'validateOnWrite',
-  'validateOnUpdate', 'unknownUpdatePath', 'scopes', 'timestamps', 'subcollections', 'indexes', 'rules',
-  'schemaVersion', 'versionField', 'migrations', 'softDelete', 'hooks', 'transforms', 'seeds',
+  'validateOnUpdate', 'unknownUpdatePath', 'scopes', 'timestamps', 'subcollections', 'indexes', 'rules', 'access',
+  'schemaVersion', 'versionField', 'migrations', 'softDelete', 'optimisticLock', 'computed', 'derive', 'key',
+  'hooks', 'transforms', 'seeds',
 ];
 const FIELD_KEYS = [
   'type', 'optional', 'nullable', 'default', 'immutable', 'ignoreOnUpdate', 'validateOnUpdate',
@@ -292,6 +385,27 @@ function parseField(
       fail(`unknown string format "${String(map.format)}"`, `${path}.format`);
     }
 
+const DISTANCE_MEASURES = ['EUCLIDEAN', 'COSINE', 'DOT_PRODUCT'] as const;
+
+function parseVectorDimension(value: unknown, path: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 2048) {
+    fail('expected an integer between 1 and 2048', path);
+  }
+  return value;
+}
+
+function parseDistanceMeasure(value: unknown, path: string): 'EUCLIDEAN' | 'COSINE' | 'DOT_PRODUCT' | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') fail('expected "EUCLIDEAN", "COSINE", or "DOT_PRODUCT"', path);
+  const normalized = value.toUpperCase();
+  if (!isOneOf(DISTANCE_MEASURES, normalized)) {
+    fail('expected "EUCLIDEAN", "COSINE", or "DOT_PRODUCT"', path);
+  }
+  return normalized;
+}
+
+    const enumVals = kind === 'enum' ? enumValues(map.values, `${path}.values`) : undefined;
+    const transitions = kind === 'enum' ? parseEnumTransitions(map.transitions, enumVals, `${path}.transitions`) : undefined;
     const spec = compact<FieldSpec>({
       kind,
       format: map.format,
@@ -302,7 +416,10 @@ function parseField(
       uppercase: optional(map, 'uppercase', 'boolean', path),
       pattern: checkPattern(optional<string>(map, 'pattern', 'string', path), `${path}.pattern`),
       target: kind === 'ref' ? refTarget(map.target, `${path}.target`) : undefined,
-      values: kind === 'enum' ? enumValues(map.values, `${path}.values`) : undefined,
+      dimension: kind === 'vector' ? parseVectorDimension(map.dimension, `${path}.dimension`) : undefined,
+      distanceMeasure: kind === 'vector' ? parseDistanceMeasure(map.distanceMeasure, `${path}.distanceMeasure`) : undefined,
+      values: enumVals,
+      transitions,
       item: kind === 'array' ? dynamicField(parseField(map.item, `${path}.item`, resolve, ancestors, depth + 1, budget, sizeCache), `${path}.item`) : undefined,
       value: kind === 'record' ? dynamicField(parseField(map.value, `${path}.value`, resolve, ancestors, depth + 1, budget, sizeCache), `${path}.value`) : undefined,
       fields: kind === 'object' ? parseFields(map.fields, `${path}.fields`, resolve, ancestors, depth + 1, budget, sizeCache) : undefined,
@@ -382,6 +499,7 @@ function parseModel(
   depth = 0,
   budget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES },
   sizeCache: WeakMap<FieldSpec, number> = new WeakMap(),
+  knownRoles: ReadonlySet<string> = new Set(),
 ): ModelSpec {
   if (depth > MAX_SCHEMA_DEPTH) fail(`schema exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, path);
   consumeSchemaNodes(budget, 1, path);
@@ -432,6 +550,11 @@ function parseModel(
     if (deletedAt !== undefined) {
       metadataEntries.push(['softDelete.field', deletedAt]);
     }
+    const optimisticLock = parseOptimisticLock(map.optimisticLock, `${path}.optimisticLock`);
+    const lockField = optimisticLockField(optimisticLock);
+    if (lockField !== undefined) {
+      metadataEntries.push(['optimisticLock.field', lockField]);
+    }
     if (map.injectId !== false) metadataEntries.push(['injectId', 'id']);
     if (parentalIdField !== false) {
       metadataEntries.push(['parentalIdField', parentalIdField ?? 'parentalId']);
@@ -449,6 +572,26 @@ function parseModel(
     const immutableBase = declaredImmutable === undefined && (flaggedImmutable.length > 0 || flaggedCreateOnly.length > 0) && timestampsEnabled
       ? [createdAtField]
       : declaredImmutable;
+
+    const rules = parseRules(map.rules, `${path}.rules`);
+    const access = parseAccess(map.access, `${path}.access`, knownRoles);
+    if (rules !== undefined && access !== undefined) {
+      for (const op of ['read', 'write', 'create', 'update', 'delete'] as const) {
+        if (rules[op] !== undefined && access[op] !== undefined) {
+          fail(`cannot specify both "rules.${op}" and "access.${op}"`, `${path}.access.${op}`);
+        }
+      }
+    }
+    const collectedTransitions: Record<string, Readonly<Record<string, readonly string[]>>> = {};
+    for (const [fieldName, fieldSpec] of Object.entries(fields)) {
+      if (fieldSpec.kind === 'enum' && fieldSpec.transitions !== undefined) {
+        collectedTransitions[fieldName] = fieldSpec.transitions;
+      }
+    }
+    const transitions = Object.keys(collectedTransitions).length > 0 ? collectedTransitions : undefined;
+    const computed = parseComputed(map.computed, `${path}.computed`);
+    const derive = parseDerive(map.derive, `${path}.derive`);
+    const keySpec = parseKey(map.key, `${path}.key`);
 
     const spec = compact<ModelSpec>({
       name: collectionId(map.name ?? key, `${path}.name`),
@@ -468,11 +611,17 @@ function parseModel(
       versionField,
       migrations: parseMigrations(map.migrations, `${path}.migrations`, schemaVersion),
       softDelete,
+      optimisticLock,
+      transitions,
+      computed,
+      derive,
+      key: keySpec,
       subcollections: map.subcollections === undefined
         ? undefined
-        : parseModels(map.subcollections, `${path}.subcollections`, resolve, true, ancestors, depth + 1, budget, sizeCache),
+        : parseModels(map.subcollections, `${path}.subcollections`, resolve, true, ancestors, depth + 1, budget, sizeCache, knownRoles),
       indexes: parseIndexes(map.indexes, `${path}.indexes`),
-      rules: parseRules(map.rules, `${path}.rules`),
+      rules,
+      access,
       hooks: parseHooks(map.hooks, `${path}.hooks`),
       transforms: parseTransforms(map.transforms, `${path}.transforms`),
       seeds: map.seeds === undefined ? undefined : parseSeedEntries(map.seeds, `${path}.seeds`),
@@ -502,6 +651,7 @@ function parseModels(
   depth = 0,
   budget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES },
   sizeCache: WeakMap<FieldSpec, number> = new WeakMap(),
+  knownRoles: ReadonlySet<string> = new Set(),
 ): Record<string, ModelSpec> {
   if (depth > MAX_SCHEMA_DEPTH) fail(`schema exceeds maximum nesting depth of ${MAX_SCHEMA_DEPTH}`, path);
   const map = asMap(value, path || '<root>');
@@ -514,7 +664,7 @@ function parseModels(
     return Object.fromEntries(
       Object.entries(map).map(([key, model]) => [
         key,
-        parseModel(key, model, path ? `${path}.${key}` : key, resolve, isSubcollection, ancestors, depth + 1, budget, sizeCache),
+        parseModel(key, model, path ? `${path}.${key}` : key, resolve, isSubcollection, ancestors, depth + 1, budget, sizeCache, knownRoles),
       ]),
     );
   } finally {
@@ -603,7 +753,7 @@ function isBareModelsCollection(value: unknown): boolean {
   return false;
 }
 
-const WRAPPER_KEYS = ['schema', 'packageName', 'types', 'models', 'seeds'];
+const WRAPPER_KEYS = ['schema', 'packageName', 'types', 'roles', 'models', 'seeds', 'autoIndexes'];
 
 /** Accepts either a bare model map or `{ schema?, packageName?, types?, models, seeds? }`. */
 export function parseModelsYaml(yamlText: string): ModelsConfig {
@@ -674,20 +824,23 @@ export function parseModelsObject(document: unknown, forceWrapped = false): Mode
       fail('"include" needs file context; use loadModelsFromFile for YAML files with `include`', 'include');
     }
   }
-  const hasWrapperMeta = ['schema', 'packageName', 'types', 'seeds'].some(key => Object.hasOwn(root, key));
+  const hasWrapperMeta = ['schema', 'packageName', 'types', 'roles', 'seeds', 'autoIndexes'].some(key => Object.hasOwn(root, key));
   const wrapped = forceWrapped || (Object.hasOwn(root, 'models') &&
     Object.keys(root).every(key => WRAPPER_KEYS.includes(key)) &&
     (hasWrapperMeta || !isBareModelsCollection(root.models)));
-  const { schema, packageName, types } = wrapped ? root : ({} as YamlMap);
+  const { schema, packageName, types, roles: rawRoles, autoIndexes } = wrapped ? root : ({} as YamlMap);
   if (schema !== undefined && schema !== 'zod' && schema !== 'valibot') fail('expected "zod" or "valibot"', 'schema');
   if (packageName !== undefined && typeof packageName !== 'string') fail('expected a string', 'packageName');
+  if (autoIndexes !== undefined && typeof autoIndexes !== 'boolean') fail('expected a boolean', 'autoIndexes');
+  const roles = wrapped ? parseRoles(rawRoles, 'roles') : undefined;
+  const knownRoles = new Set(Object.keys(roles ?? {}));
 
   const sizeCache = new WeakMap<FieldSpec, number>();
   const resolve = parseTypes(types, sizeCache);
   const modelBudget: SchemaBudget = { remaining: MAX_EXPANDED_SCHEMA_NODES };
   const models = wrapped
-    ? parseModels(root.models, 'models', resolve, false, new Set([root]), 0, modelBudget, sizeCache)
-    : parseModels(root, '', resolve, false, new Set(), 0, modelBudget, sizeCache);
+    ? parseModels(root.models, 'models', resolve, false, new Set([root]), 0, modelBudget, sizeCache, knownRoles)
+    : parseModels(root, '', resolve, false, new Set(), 0, modelBudget, sizeCache, knownRoles);
   if (Object.keys(models).length === 0) fail('define at least one model', wrapped ? 'models' : '<root>');
   validateRefTargets(models, wrapped ? 'models.' : '');
   let seeds: Record<string, readonly SeedEntry[]> | undefined;
@@ -699,5 +852,5 @@ export function parseModelsObject(document: unknown, forceWrapped = false): Mode
       seeds[key] = parseSeedEntries(entries, `seeds.${key}`);
     }
   }
-  return compact<ModelsConfig>({ schema, packageName, models, seeds });
+  return compact<ModelsConfig>({ schema, packageName, roles, models, seeds, autoIndexes: autoIndexes as boolean | undefined });
 }

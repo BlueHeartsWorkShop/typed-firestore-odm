@@ -972,3 +972,23 @@ try {
 `GenerateOptions` fields: `schema` (`'zod' | 'valibot'`), `packageName` (import source; default `@blueheartsworkshop/typed-firestore-odm`), and `sourceFile` (recorded in the header comment). Explicit options override the values in the YAML file. Types `ModelsConfig`, `ModelSpec`, `FieldSpec`, `TimestampsSpec`, `SchemaLibrary`, `StringFormat`, `GenerateOptions`, `IndexQueryScope`, `IndexFieldSpec`, `IndexSpec`, `FirestoreIndexField`, `FirestoreIndex`, and `FirestoreIndexesConfig` are also exported.
 
 Both rules and fixture generation options accept `sourceFile`. `GenerateFixturesOptions.modelsImportPath` overrides the fixture type import (default `./models`).
+
+## Declarative suite (v0.9.0) {#declarative-suite-v090}
+
+v0.9.0 expands YAML-First modeling across indexing, security rules, state machines, derived data, and external API artifacts:
+
+- **Vector fields & `--auto-indexes`**: Declare `vector(N)` or `{ type: vector, dimension: N, distanceMeasure?: 'COSINE' | 'EUCLIDEAN' | 'DOT_PRODUCT' }`, define `nearest` in `scopes`, and pass `--auto-indexes` to emit both composite indexes and `vectorConfig` entries in `firestore.indexes.json`.
+- **Roles & access policies (`--rules-test`)**: Declare top-level `roles:` CEL expressions and model-level `access:` rules (`public`, `none`, `authenticated`, `owner`, `owner(field)`, `role(name)`, or arrays). Generate matching Vitest suites with `--rules-test rules.test.ts`.
+- **State `transitions` & `optimisticLock`**: Declare `transitions:` inside `enum` fields and `optimisticLock: true` (or `{ field: 'ver' }`). Both the runtime (`doc.transition()`, `expectedVersion` on `update`/`set`/`merge`) and generated `firestore.rules` enforce them.
+- **Derived/computed fields & composite `key`**: Declare `derive:`, `computed:` templates (`"${name} (@${handle})"`), and `key:` templates (`"${orgId}:${slug}"`).
+- **JSON Schema, OpenAPI & `introspect`**:
+
+```sh
+typed-firestore-odm generate models.yaml \
+  --auto-indexes --indexes firestore.indexes.json \
+  --rules firestore.rules --rules-test rules.test.ts \
+  --json-schema schema.json --openapi openapi.json \
+  -o models.gen.ts
+
+typed-firestore-odm introspect sample.json -o models.yaml
+```

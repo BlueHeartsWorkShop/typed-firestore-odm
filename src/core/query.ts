@@ -14,6 +14,8 @@ import { readModelData, readRaw } from './conversion';
 import type { ReadOptions } from './conversion';
 import { QueryConstraintError, UnsupportedOperationError } from './errors';
 import type { AnyModel, ModelGetData } from './model-types';
+import { createQueryStore } from './realtime-store';
+import type { QueryStoreState, ReactiveStore } from './realtime-store';
 
 type QuerySource = (constraints: readonly QueryConstraintSpec[]) => Promise<readonly DocumentSnapshotLike[]>;
 export type QuerySubscribeSource = (
@@ -281,6 +283,15 @@ export type OrderBySpec<T> =
   | readonly { readonly field: QueryField<T>; readonly direction?: OrderByDirection | undefined }[]
   | { readonly [P in QueryField<T>]?: OrderByDirection | undefined };
 
+export interface QueryNearestSpec<TData = any> {
+  readonly field: FieldPath<TData> | (string & {});
+  readonly queryVector: readonly number[] | VectorValueLike;
+  readonly limit: number;
+  readonly distanceMeasure: VectorDistanceMeasure;
+  readonly distanceResultField?: string | undefined;
+  readonly distanceThreshold?: number | undefined;
+}
+
 export interface QuerySpec<T, TSelect extends readonly FieldPath<T>[] | undefined = undefined> {
   readonly where?: WhereSpec<T> | undefined;
   readonly orderBy?: OrderBySpec<T> | undefined;
@@ -291,6 +302,7 @@ export interface QuerySpec<T, TSelect extends readonly FieldPath<T>[] | undefine
   readonly startAfter?: readonly unknown[] | undefined;
   readonly endAt?: readonly unknown[] | undefined;
   readonly endBefore?: readonly unknown[] | undefined;
+  readonly nearest?: QueryNearestSpec<T> | undefined;
 }
 
 /** Result type of a query built from a spec: narrowed only when the spec selects fields. */
@@ -411,11 +423,13 @@ export class TypedQuery<
     private readonly archiveMode = false,
     private readonly subscribeSource?: QuerySubscribeSource,
     private readonly vectorSource?: VectorSearchSource | undefined,
+    private readonly nearestSpec?: QueryNearestSpec<any> | undefined,
   ) {}
 
   private clone(
     constraints: readonly QueryConstraintSpec[],
     softDeleteMode: SoftDeleteMode = this.softDeleteMode,
+    nearestSpec: QueryNearestSpec<any> | undefined = this.nearestSpec,
   ): TypedQuery<TModel, any, TQuery, any, TProjection> {
     return new TypedQuery(
       this.model,
@@ -428,6 +442,7 @@ export class TypedQuery<
       this.archiveMode,
       this.subscribeSource,
       this.vectorSource,
+      nearestSpec,
     );
   }
 
@@ -574,7 +589,11 @@ export class TypedQuery<
     QuerySpecRaw<TRaw, TQuery, TSelect, TModel['injectId']>,
     TProjection
   > {
-    return this.clone([...this.constraints, ...toConstraints(spec)]);
+    return this.clone(
+      [...this.constraints, ...toConstraints(spec)],
+      this.softDeleteMode,
+      spec.nearest !== undefined ? spec.nearest : this.nearestSpec,
+    );
   }
 
   where<P extends QueryField<TQuery>, Op extends WhereFilterOp>(
@@ -626,6 +645,24 @@ export class TypedQuery<
   }
 
   async get(options?: ReadOptions): Promise<readonly TResult[]> {
+    if (this.nearestSpec !== undefined) {
+      return this.findNearest(
+        this.nearestSpec.field as FieldPath<TQuery> | string,
+        this.nearestSpec.queryVector,
+        {
+          limit: this.nearestSpec.limit,
+          distanceMeasure: this.nearestSpec.distanceMeasure,
+          ...(this.nearestSpec.distanceResultField !== undefined
+            ? { distanceResultField: this.nearestSpec.distanceResultField }
+            : {}),
+          ...(this.nearestSpec.distanceThreshold !== undefined
+            ? { distanceThreshold: this.nearestSpec.distanceThreshold }
+            : {}),
+          ...(options?.validate !== undefined ? { validate: options.validate } : {}),
+          ...(options?.includeDeleted !== undefined ? { includeDeleted: options.includeDeleted } : {}),
+        },
+      );
+    }
     const readOptions = this.resolveReadOptions(options);
     const items: TResult[] = [];
     for (const snapshot of await this.source(this.resolveConstraints(options))) {
@@ -684,6 +721,9 @@ export class TypedQuery<
     onError?: SnapshotErrorHandler,
     options?: ReadOptions,
   ): Unsubscribe {
+    if (this.nearestSpec !== undefined) {
+      throw new QueryConstraintError('onSnapshot() cannot be used with nearest vector search', { operation: 'onSnapshot' });
+    }
     if (this.subscribeSource === undefined) {
       throw new UnsupportedOperationError('adapter does not support realtime subscriptions', { operation: 'onSnapshot' });
     }
@@ -728,7 +768,14 @@ export class TypedQuery<
     }, onError);
   }
 
+  store(options?: ReadOptions): ReactiveStore<QueryStoreState<TResult>> {
+    return createQueryStore(this, options);
+  }
+
   async getRaw(): Promise<readonly TRaw[]> {
+    if (this.nearestSpec !== undefined) {
+      throw new QueryConstraintError('getRaw() cannot be used with nearest vector search', { operation: 'getRaw' });
+    }
     const items: TRaw[] = [];
     for (const snapshot of await this.source(this.resolveConstraints())) {
       const data = readRaw(this.model, snapshot);
@@ -738,6 +785,25 @@ export class TypedQuery<
   }
 
   async first(options?: ReadOptions): Promise<TResult | undefined> {
+    if (this.nearestSpec !== undefined) {
+      const results = await this.findNearest(
+        this.nearestSpec.field as FieldPath<TQuery> | string,
+        this.nearestSpec.queryVector,
+        {
+          limit: 1,
+          distanceMeasure: this.nearestSpec.distanceMeasure,
+          ...(this.nearestSpec.distanceResultField !== undefined
+            ? { distanceResultField: this.nearestSpec.distanceResultField }
+            : {}),
+          ...(this.nearestSpec.distanceThreshold !== undefined
+            ? { distanceThreshold: this.nearestSpec.distanceThreshold }
+            : {}),
+          ...(options?.validate !== undefined ? { validate: options.validate } : {}),
+          ...(options?.includeDeleted !== undefined ? { includeDeleted: options.includeDeleted } : {}),
+        },
+      );
+      return results[0];
+    }
     for (let index = this.constraints.length - 1; index >= 0; index--) {
       const constraint = this.constraints[index]!;
       if (!('count' in constraint)) continue;
@@ -753,6 +819,9 @@ export class TypedQuery<
   }
 
   aggregate<TSpec extends TypedAggregateSpec<TQuery>>(spec: TSpec): Promise<AggregateResult<TSpec>> {
+    if (this.nearestSpec !== undefined) {
+      throw new QueryConstraintError('aggregate() cannot be used with nearest vector search', { operation: 'aggregate' });
+    }
     return this.aggregateSource(spec, this.resolveConstraints());
   }
 
@@ -769,6 +838,9 @@ export class TypedQuery<
   }
 
   async paginate(options: PaginateOptions): Promise<PageResult<TResult>> {
+    if (this.nearestSpec !== undefined) {
+      throw new QueryConstraintError('paginate() and stream() cannot be used with nearest vector search', { operation: 'paginate' });
+    }
     if (!Number.isInteger(options.pageSize) || options.pageSize < 1) {
       throw new RangeError('pageSize must be an integer >= 1');
     }

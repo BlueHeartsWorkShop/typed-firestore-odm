@@ -10,6 +10,7 @@ import type {
 } from './query';
 import { bindScopes } from './conversion';
 import type { ReadOptions } from './conversion';
+import type { QueryStoreState, ReactiveStore } from './realtime-store';
 import type { AnyModel, BoundScopes, ModelGetData } from './model-types';
 
 export class CollectionGroup<TModel extends AnyModel> {
@@ -103,6 +104,10 @@ export class CollectionGroup<TModel extends AnyModel> {
     options?: ReadOptions,
   ): Unsubscribe {
     return this.query().onSnapshot(onNext, onError, options);
+  }
+
+  store(options?: ReadOptions): ReactiveStore<QueryStoreState<ModelGetData<TModel>>> {
+    return this.query().store(options);
   }
 
   findNearest(

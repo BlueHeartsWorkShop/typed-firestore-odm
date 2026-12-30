@@ -47,6 +47,7 @@ function baseFieldType(spec: FieldSpec, direction: Direction): string {
     case 'unknown': return spec.kind;
     case 'int': return 'number';
     case 'ref': return 'string';
+    case 'vector': return 'VectorValueLike | readonly number[]';
     case 'date': return 'Date';
     case 'timestamp': return 'Date | TimestampLike';
     case 'enum': return spec.values.map(quote).join(' | ') || 'never';
@@ -102,6 +103,17 @@ function emitModel(model: ModelSpec, path: readonly string[], type: string): str
   ].join('\n');
 }
 
+function usesVector(spec: FieldSpec): boolean {
+  switch (spec.kind) {
+    case 'vector': return true;
+    case 'array': return usesVector(spec.item);
+    case 'record': return usesVector(spec.value);
+    case 'object': return Object.values(spec.fields).some(usesVector);
+    case 'union': return Object.values(spec.variants).some(fields => Object.values(fields).some(usesVector));
+    default: return false;
+  }
+}
+
 /** Generates type declarations for the library-free YAML runtime loader. */
 export function generateTypeDeclarations(config: ModelsConfig, options: GenerateTypesOptions = {}): string {
   assertSafeModelKeys(config.models);
@@ -111,9 +123,10 @@ export function generateTypeDeclarations(config: ModelsConfig, options: Generate
     'Database', 'FirestoreAdapter', 'Model', 'ModelCreateInput', 'ModelGetData', 'ModelUpdateInput',
     'SchemaSet', 'ScopeQuery', 'StandardSchemaV1',
   ];
-  const names = new Set([...imports, 'TimestampLike', 'GeneratedModels', 'GeneratedModelMap', 'ModelsConfig', 'RuntimeYamlOptions']);
+  const names = new Set([...imports, 'TimestampLike', 'VectorValueLike', 'GeneratedModels', 'GeneratedModelMap', 'ModelsConfig', 'RuntimeYamlOptions']);
   const blocks: string[] = [];
   let timestamps = false;
+  let vectors = false;
   const visit = (models: ModelsConfig['models'], path: readonly string[]): void => {
     for (const [key, model] of Object.entries(models)) {
       const next = [...path, key];
@@ -121,11 +134,13 @@ export function generateTypeDeclarations(config: ModelsConfig, options: Generate
       const type = pascalName(next);
       assertModelIdentifiers(type, next, names, ['Model', 'Schemas']);
       timestamps ||= Object.values(model.fields).some(usesTimestamp);
+      vectors ||= Object.values(model.fields).some(usesVector);
       blocks.push(emitModel(model, next, type));
     }
   };
   visit(config.models, []);
   if (timestamps) imports.push('TimestampLike');
+  if (vectors) imports.push('VectorValueLike');
 
   const header = [
     '/* eslint-disable */',

@@ -16,6 +16,20 @@ export type BoundScopes<TScopes> = {
     : never;
 };
 
+/** A declared relation to another model, keyed by relation name (e.g., `author`). */
+export interface RelationDefinition<TTarget extends AnyModel = AnyModel> {
+  readonly field: string;
+  readonly target: () => TTarget;
+  readonly multiple?: boolean | undefined;
+}
+export type ModelRelations = Readonly<Record<string, RelationDefinition>>;
+
+/** Allowed enum state transitions keyed by field name then current value. */
+export type TransitionMap = Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
+
+/** Declarative document ID strategy: template `"${orgId}:${slug}"` or field list `['orgId', 'slug']`. */
+export type DocumentKeySpec = string | readonly string[];
+
 export interface AnyModel {
   readonly name: string;
   readonly schemas: SchemaSet;
@@ -24,6 +38,9 @@ export interface AnyModel {
   readonly subcollections: Record<string, AnyModel>;
   readonly injectId?: boolean | undefined;
   readonly scopes?: ModelScopes | undefined;
+  readonly relations?: ModelRelations | undefined;
+  readonly transitions?: TransitionMap | undefined;
+  readonly key?: DocumentKeySpec | undefined;
 }
 
 /** The query a scope receives, derived from the model definition before the model exists. */

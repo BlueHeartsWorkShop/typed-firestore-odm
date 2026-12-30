@@ -47,17 +47,17 @@ const stats = computed<readonly StatItem[]>(() =>
   props.locale === 'ko'
     ? [
         { value: '0', label: '코어 런타임 의존성', sub: '@standard-schema/spec 단독' },
-        { value: '1,132+', label: '유닛 테스트 통과', sub: '55개 스위트 검증' },
-        { value: '63', label: '에뮬레이터 통합 테스트', sub: '실제 Firestore 동작 보장' },
+        { value: '1,349+', label: '유닛 테스트 통과', sub: '69개 스위트 · Stryker 검증' },
+        { value: '83', label: '에뮬레이터 통합 테스트', sub: 'Admin · Web 실동작 보장' },
         { value: '3', label: '통합 어댑터', sub: 'Admin · Web · Memory' },
-        { value: '5', label: '자동 생성 아티팩트', sub: 'TS · d.ts · Rules · Indexes · Fixtures' },
+        { value: '8', label: '자동 생성 아티팩트', sub: 'TS · d.ts · Rules · Test · Indexes · Fixtures · JSON Schema · OpenAPI' },
       ]
     : [
         { value: '0', label: 'Core Runtime Deps', sub: 'Only @standard-schema/spec' },
-        { value: '1,132+', label: 'Passing Unit Tests', sub: 'Across 55 test suites' },
-        { value: '63', label: 'Emulator Integration Tests', sub: 'Verified against real Firestore' },
+        { value: '1,349+', label: 'Passing Unit Tests', sub: '69 suites · Stryker-tested' },
+        { value: '83', label: 'Emulator Integration Tests', sub: 'Verified on Admin & Web SDKs' },
         { value: '3', label: 'Unified Adapters', sub: 'Admin · Web · Memory' },
-        { value: '5', label: 'Generated Artifacts', sub: 'TS · d.ts · Rules · Indexes · Fixtures' },
+        { value: '8', label: 'Generated Artifacts', sub: 'TS · d.ts · Rules · Test · Indexes · Fixtures · JSON Schema · OpenAPI' },
       ],
 );
 

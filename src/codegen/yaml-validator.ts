@@ -4,8 +4,10 @@ import { isSafeFieldName, isSafeTopLevelFieldName } from '../types/plain-object'
 import { asMap, assertKeys, checkLiteralValue, compact, fail, isMap, isOneOf, optional } from './shorthand';
 import { paramName } from './model-fields';
 import type {
+  AccessPolicy,
   FirestoreIndexField,
   IndexSpec,
+  ModelAccessSpec,
   ModelRulesSpec,
   ModelHookName,
   ModelHooksSpec,
@@ -15,6 +17,7 @@ import type {
   SeedEntry,
   TimestampsSpec,
   ValidateOnUpdateSpec,
+  YamlNearestSpec,
   YamlScopeSpec,
 } from './types';
 
@@ -23,7 +26,9 @@ export { PARAM_PATTERN, paramName } from './model-fields';
 export const QUERY_SCOPES = ['COLLECTION', 'COLLECTION_GROUP'] as const;
 export const INDEX_MODES = ['asc', 'desc', 'array'] as const;
 export const RULE_OPERATIONS = ['read', 'write', 'create', 'update', 'delete'] as const;
-export const SCOPE_KEYS = ['where', 'orderBy', 'select', 'limit', 'limitToLast', 'params'];
+export const SCOPE_KEYS = ['where', 'orderBy', 'select', 'limit', 'limitToLast', 'params', 'nearest'];
+export const NEAREST_KEYS = ['field', 'queryVector', 'limit', 'distanceMeasure', 'distanceResultField', 'distanceThreshold'];
+export const DISTANCE_MEASURES = ['EUCLIDEAN', 'COSINE', 'DOT_PRODUCT'] as const;
 export const WHERE_OPERATORS = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'in', 'notIn', 'arrayContains', 'arrayContainsAny'];
 export const UNKNOWN_UPDATE_PATHS = ['allow', 'strip', 'error'] as const;
 export const COERCE_TARGETS = ['number', 'int', 'string', 'boolean', 'date'] as const satisfies readonly CoerceTarget[];
@@ -147,6 +152,66 @@ function parseScopeWhere(value: unknown, path: string, used: string[]): NonNulla
   return where;
 }
 
+function parseScopeNearest(value: unknown, path: string, used: string[]): YamlNearestSpec {
+  const map = asMap(value, path);
+  assertKeys(map, NEAREST_KEYS, path);
+  const field = nonEmptyField(map.field, `${path}.field`);
+  let queryVector: readonly number[] | string;
+  if (typeof map.queryVector === 'string') {
+    if (paramName(map.queryVector) === undefined) fail('expected a vector array or "$param" placeholder', `${path}.queryVector`);
+    collectParams(map.queryVector, used);
+    queryVector = map.queryVector;
+  } else if (
+    Array.isArray(map.queryVector) &&
+    map.queryVector.length > 0 &&
+    map.queryVector.every(item => typeof item === 'number' && Number.isFinite(item))
+  ) {
+    queryVector = map.queryVector;
+  } else {
+    fail('expected a non-empty array of finite numbers or "$param" placeholder', `${path}.queryVector`);
+  }
+  let limit: number | string;
+  if (typeof map.limit === 'string') {
+    if (paramName(map.limit) === undefined) fail('expected a positive integer or "$param" placeholder', `${path}.limit`);
+    collectParams(map.limit, used);
+    limit = map.limit;
+  } else {
+    limit = positiveInt(map.limit, `${path}.limit`);
+  }
+  if (typeof map.distanceMeasure !== 'string') {
+    fail('expected "EUCLIDEAN", "COSINE", or "DOT_PRODUCT"', `${path}.distanceMeasure`);
+  }
+  const distanceMeasure = map.distanceMeasure.toUpperCase();
+  if (!isOneOf(DISTANCE_MEASURES, distanceMeasure)) {
+    fail('expected "EUCLIDEAN", "COSINE", or "DOT_PRODUCT"', `${path}.distanceMeasure`);
+  }
+  const distanceResultField = map.distanceResultField === undefined
+    ? undefined
+    : nonEmptyField(map.distanceResultField, `${path}.distanceResultField`);
+  let distanceThreshold: number | string | undefined;
+  if (map.distanceThreshold !== undefined) {
+    if (typeof map.distanceThreshold === 'string') {
+      if (paramName(map.distanceThreshold) === undefined) {
+        fail('expected a finite number or "$param" placeholder', `${path}.distanceThreshold`);
+      }
+      collectParams(map.distanceThreshold, used);
+      distanceThreshold = map.distanceThreshold;
+    } else if (typeof map.distanceThreshold === 'number' && Number.isFinite(map.distanceThreshold)) {
+      distanceThreshold = map.distanceThreshold;
+    } else {
+      fail('expected a finite number or "$param" placeholder', `${path}.distanceThreshold`);
+    }
+  }
+  return compact<YamlNearestSpec>({
+    field,
+    queryVector,
+    limit,
+    distanceMeasure,
+    distanceResultField,
+    distanceThreshold,
+  });
+}
+
 function orderDirection(value: unknown, path: string): 'asc' | 'desc' {
   if (value === 'asc' || value === 'desc') return value;
   return fail('expected "asc" or "desc"', path);
@@ -254,6 +319,7 @@ export function parseScopes(value: unknown, path: string): Record<string, YamlSc
     };
     const limit = limitOf('limit');
     const limitToLast = limitOf('limitToLast');
+    const nearest = map.nearest === undefined ? undefined : parseScopeNearest(map.nearest, `${at}.nearest`, used);
     let declared: string[] | undefined;
     if (map.params !== undefined) {
       if (!Array.isArray(map.params)) fail('expected a list of parameter names', `${at}.params`);
@@ -275,6 +341,7 @@ export function parseScopes(value: unknown, path: string): Record<string, YamlSc
       select,
       limit,
       limitToLast,
+      nearest,
       params,
     })];
   }));
@@ -482,4 +549,75 @@ export function parseRules(value: unknown, path: string): ModelRulesSpec | undef
     validateRuleExpr(trimmed, at);
     return [operation, trimmed];
   }));
+}
+
+export function parseRoles(value: unknown, path: string): Readonly<Record<string, string>> | undefined {
+  if (value === undefined) return undefined;
+  const map = asMap(value, path);
+  const roles: Record<string, string> = {};
+  for (const [name, expr] of Object.entries(map)) {
+    const at = `${path}.${name}`;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !isSafeFieldName(name)) {
+      fail(`invalid role name "${name}"`, at);
+    }
+    if (typeof expr !== 'string' || expr.trim() === '') {
+      fail('expected a non-empty Rules expression string', at);
+    }
+    const trimmed = expr.trim();
+    validateRuleExpr(trimmed, at);
+    roles[name] = trimmed;
+  }
+  return roles;
+}
+
+function validateAccessToken(token: string, path: string, knownRoles: ReadonlySet<string>): string {
+  const trimmed = token.trim();
+  if (trimmed === 'public' || trimmed === 'none' || trimmed === 'authenticated' || trimmed === 'owner') {
+    return trimmed;
+  }
+  const ownerMatch = /^owner\(([^()]+)\)$/.exec(trimmed);
+  if (ownerMatch !== null) {
+    const field = ownerMatch[1]!.trim();
+    if (!field || field.split('.').some(seg => !isSafeFieldName(seg))) {
+      fail(`invalid owner field "${field}"`, path);
+    }
+    return `owner(${field})`;
+  }
+  const roleMatch = /^role\(([^()]+)\)$/.exec(trimmed);
+  if (roleMatch !== null) {
+    const names = roleMatch[1]!.split(',').map(s => s.trim()).filter(Boolean);
+    if (names.length === 0) fail('role(...) requires at least one role name', path);
+    for (const name of names) {
+      if (!knownRoles.has(name)) {
+        fail(`unknown role "${name}" (declare it under top-level "roles:")`, path);
+      }
+    }
+    return `role(${names.join(', ')})`;
+  }
+  fail(
+    `invalid access policy "${trimmed}" (expected "public", "none", "authenticated", "owner", "owner(field)", or "role(name)")`,
+    path,
+  );
+}
+
+export function parseAccess(
+  value: unknown,
+  path: string,
+  knownRoles: ReadonlySet<string>,
+): ModelAccessSpec | undefined {
+  if (value === undefined) return undefined;
+  const map = asMap(value, path);
+  assertKeys(map, RULE_OPERATIONS, path);
+  const result: Record<string, AccessPolicy> = {};
+  for (const [operation, raw] of Object.entries(map)) {
+    const at = `${path}.${operation}`;
+    if (typeof raw === 'string') {
+      result[operation] = validateAccessToken(raw, at, knownRoles);
+    } else if (Array.isArray(raw) && raw.length > 0 && raw.every(item => typeof item === 'string')) {
+      result[operation] = raw.map((item, i) => validateAccessToken(item, `${at}.${i}`, knownRoles));
+    } else {
+      fail('expected an access policy string or non-empty list of policy strings', at);
+    }
+  }
+  return result as ModelAccessSpec;
 }

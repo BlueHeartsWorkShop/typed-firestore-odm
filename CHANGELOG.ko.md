@@ -4,7 +4,22 @@
 
 이 프로젝트의 주요 변경 사항을 기록합니다. 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따르며, 버전은 [Semantic Versioning](https://semver.org/lang/ko/spec/v2.0.0.html)을 준수합니다.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-31
+
+### 추가
+- **벡터 YAML·인덱스·`QuerySpec` 통합**: `vector(N)` 축약형과 확장형 `{ type: vector, dimension, distanceMeasure? }` 필드, `QuerySpec` 및 파라미터화된 YAML `scopes`의 `nearest`, `firestore.indexes.json`의 `vectorConfig` 생성, `scopes`·벡터 필드 기반 복합/벡터 인덱스 자동 추론(`autoIndexes`, `--auto-indexes`)을 추가했습니다.
+- **런타임 관계 및 선언형 `include`**: `ModelOptions.relations`(`RelationDefinition`), YAML `ref(target)` / `ref(target)[]` 자동 연결, 그리고 `getMany` 배치 조회 기반 `Document.get({ include })` / `Collection.find({ ...spec, include })`(관계 프로젝션 및 서브컬렉션 쿼리 지원)를 추가했습니다.
+- **선언형 접근 제어 및 Rules 테스트 생성**: 루트 `roles:`와 모델별 `access:` 정책(`public`, `none`, `authenticated`, `owner`, `owner(field)`, `role(...)`, 배열)을 `firestore.rules`로 컴파일하고, `generateRulesTests` / `generateRulesTestsFromYaml`(`--rules-test`)로 `@firebase/rules-unit-testing` Vitest 스캐폴드를 생성합니다.
+- **선언형 상태 머신(`transitions`) 및 낙관적 잠금(`optimisticLock`)**: `InvalidTransitionError`, `VersionConflictError`, `doc.transition(field, nextValue, extraPatch?)`, `doc.update/set/merge`의 `{ expectedVersion }`, 자동 `_rev` 스탬핑/증가, YAML `enum.transitions` 검증 및 `firestore.rules` 연동 가드를 추가했습니다.
+- **선언형 파생 필드(`computed` / `derive`) 및 복합 문서 키(`key`)**: 쓰기 시점 파생 필드 `derive`(`lowercase`, `uppercase`, `trim`, `slug`, `tokens`, `prefixes`, `concat`), 읽기 전용 가상 필드 `computed`(`compileTemplate`), 결정적 `key` ID 생성(`collection.docByKey(parts)` 및 `collection.create(data)` 자동 키 계산)을 추가했습니다.
+- **DX 및 산출물 확장**: `defineSchema` 내부 `transforms`/`scopes` 컨텍스트 타입 추론, `Document` / `Collection` / `TypedQuery` / `CollectionGroup`의 `.store()` 단축 API, `generateJsonSchema` / `generateOpenApi`(`--json-schema`, `--openapi`), `introspectDocuments`(`typed-firestore-odm introspect <json-file>`)를 추가했습니다.
+- **검증 스위트 확장**: Firestore Emulator 통합 테스트(`tests/emulator/declarative-emulator.test.ts`, Admin·Web 어댑터), CLI E2E 테스트(`tests/unit/declarative-cli-e2e.test.ts`), 생성 `firestore.rules` 에뮬레이터 컴파일 검증, Stryker 변이 테스트 보강(전체 76.43%, `optimistic-lock.ts` 91.67%, `derive.ts` 90.97%, `json-schema.ts` 86.91%)을 추가했습니다.
+
+### 수정
+- `Document.set()` 및 `Document.merge()`가 트랜잭션 내부에서 `{ expectedVersion }` 낙관적 잠금 충돌 검사 및 `_rev` 증가를 수행하도록 수정했습니다(`Document.update()`와 동일 동작).
+- `defineDatabaseFromYaml`의 `injectedGetFields()`에 `optimisticLock` 버전 필드(기본 `_rev`)를 자동 포함해 읽기 시 `_rev`가 제거되지 않도록 수정했습니다.
+- `applyDerive()`에서 `hasAnySource`가 작업 복사본(`copy ?? data`)을 확인하도록 수정해 앞선 파생 필드를 후속 규칙에서 참조하는 체이닝을 지원했습니다.
+- `typed-firestore-odm --help` 출력에 누락된 `introspect <file>` 명령 안내를 추가했습니다.
 
 ## [0.8.0] - 2026-12-30
 

@@ -1,6 +1,6 @@
 # @blueheartsworkshop/typed-firestore-odm
 
-> Type-safe, YAML-First Firestore ODM for TypeScript (v0.8.0) with vector search, reactive snapshot stores, realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
+> Type-safe, YAML-First Firestore ODM for TypeScript (v0.9.0) with declarative relations/include, roles/access rules & rules tests, state transitions, optimistic locking, derive/computed/composite keys, vector YAML & `--auto-indexes`, JSON Schema/OpenAPI/introspect, reactive snapshot stores, realtime `onSnapshot`, YAML schema diff, zero-codegen static typing (`--types-only`, `Register`), browser/edge runtime (`./yaml/runtime`), Vite plugin (`./vite`), Standard Schema v1 (Zod, Valibot, ArkType), converter pipelines, cursor pagination, server-side aggregations, and Admin/Web/Memory adapters.
 
 - Package: `@blueheartsworkshop/typed-firestore-odm` (ESM & CJS, Node.js >= 20, Browser)
 - Repository: https://github.com/BlueHeartsWorkShop/typed-firestore-odm
@@ -44,6 +44,15 @@
 
 - `createDocumentStore(doc, options?)` and `createQueryStore(typedQuery, options?)` return a `ReactiveStore` (`subscribe`, `getSnapshot`, `getServerSnapshot`, `dispose`).
 - State: `{ data, loading, error }`, plus `meta` for queries. One ref-counted listener per store; `dispose()` is permanent.
+
+## Declarative suite (v0.9.0)
+
+- **Vector YAML & `--auto-indexes`**: `vector(N)` / `{ type: vector, dimension, distanceMeasure? }`, `QuerySpec.nearest`, parameterized YAML `scopes.nearest`, `vectorConfig` in `firestore.indexes.json`, and `--auto-indexes`.
+- **Relations & `include`**: `ModelOptions.relations`, auto-wired YAML `ref(target)` / `ref(target)[]`, and `getMany`-batched `Document.get({ include })` / `Collection.find({ ...spec, include })`.
+- **Access control & rules tests**: top-level `roles:` and model `access:` policies compiled into `firestore.rules`, plus `--rules-test` (`generateRulesTests` / `generateRulesTestsFromYaml`).
+- **State transitions & optimistic locking**: `InvalidTransitionError`, `VersionConflictError`, `doc.transition(field, nextValue, extraPatch?)`, and `{ expectedVersion }` on `update`, `set`, and `merge` with `_rev` auto-increment.
+- **Derived/computed fields & composite keys**: write-time `derive` (`lowercase`, `uppercase`, `trim`, `slug`, `tokens`, `prefixes`, `concat`, chaining), read-time `computed` (`compileTemplate`), and `key` with `collection.docByKey(parts)`.
+- **DX & artifacts**: `defineSchema` contextual typing, `.store()` shorthand on `Document` / `Collection` / `TypedQuery` / `CollectionGroup`, `--json-schema` (Draft 2020-12), `--openapi` (3.1.0), and `typed-firestore-odm introspect <json-file>`.
 
 ## CLI
 

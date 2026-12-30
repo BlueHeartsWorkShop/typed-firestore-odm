@@ -14,6 +14,8 @@ export type OdmErrorCode =
   | 'unsupported-operation'
   | 'invalid-argument'
   | 'migration-error'
+  | 'invalid-transition'
+  | 'version-conflict'
   | 'internal';
 
 export interface OdmErrorOptions {
@@ -159,5 +161,41 @@ export class MigrationError extends OdmError {
   constructor(message: string, options?: OdmErrorOptions) {
     super('migration-error', message, options);
     this.name = 'MigrationError';
+  }
+}
+
+export class InvalidTransitionError extends OdmError {
+  constructor(
+    readonly field: string,
+    readonly from: unknown,
+    readonly to: unknown,
+    readonly allowed: readonly string[],
+    options?: OdmErrorOptions,
+  ) {
+    super(
+      'invalid-transition',
+      `Invalid state transition for "${field}": ${String(from)} -> ${String(to)} (allowed: ${allowed.join(', ') || 'none'})`,
+      options,
+    );
+    this.name = 'InvalidTransitionError';
+  }
+}
+
+export class VersionConflictError extends OdmError {
+  override readonly path: string;
+
+  constructor(
+    path: string,
+    readonly expected: number,
+    readonly actual: unknown,
+    options?: OdmErrorOptions,
+  ) {
+    super(
+      'version-conflict',
+      `Version conflict on "${path}": expected ${expected}, got ${String(actual)}`,
+      { ...options, path, retryable: options?.retryable ?? true },
+    );
+    this.name = 'VersionConflictError';
+    this.path = path;
   }
 }

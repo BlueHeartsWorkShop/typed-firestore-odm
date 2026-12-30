@@ -2,7 +2,7 @@
 
 # API 레퍼런스 {#api-레퍼런스}
 
-이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.8.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
+이 문서는 `@blueheartsworkshop/typed-firestore-odm` v0.9.0의 공개 API를 다룹니다. 아홉 import 엔트리포인트는 각각 ESM·CommonJS 빌드와 대응하는 TypeScript 선언을 제공합니다.
 
 <ReferenceDiagram variant="api-entrypoints" locale="ko" />
 
@@ -1341,6 +1341,26 @@ interface SchemaDiffReport {
 ```
 
 `diffModelsYaml`은 YAML 텍스트를 받으며 입력이 잘못되면 `YamlModelError`를 던집니다. `formatSchemaDiff`의 기본 형식은 `'text'`입니다. 분류 기준과 한계는 [Schema Diff & Migration Planner](./yaml-codegen.ko.md#schema-diff)를 참고하세요.
+
+## 선언형 스위트 (v0.9.0) {#declarative-suite-v090}
+
+| API | 설명 |
+| --- | --- |
+| `ModelOptions.relations` | 관계 정의 맵(`{ field, target: () => Model, multiple? }`). YAML `ref(target)` 및 `ref(target)[]`에 자동 연결됩니다. |
+| `Document.get({ include })` / `Collection.find({ ...spec, include })` | `getMany` 배치 기반 관계 조회(선택적 `select` 프로젝션 지원) 및 서브컬렉션 쿼리 로딩. |
+| `ModelOptions.optimisticLock` | `boolean \| { enabled?: boolean; field?: string }`(기본 필드 `_rev`). `create` 시 `1`로 스탬핑하고 쓰기 시 증가합니다. |
+| `Document.update/set/merge(data, { expectedVersion })` | 트랜잭션 기반 버전 검사. 불일치 시 `VersionConflictError`, 문서 없음 시 `DocumentNotFoundError`를 던집니다. |
+| `ModelOptions.transitions` / `Document.transition(field, nextValue, extraPatch?)` | 트랜잭션 내에서 허용된 enum 상태 전이를 원자적으로 검증하며, 거부 시 `InvalidTransitionError`를 던집니다. |
+| `ModelOptions.derive` / `applyDerive(data, derive, partial)` | 쓰기 시점 파생 필드(`lowercase`, `uppercase`, `trim`, `slug`, `tokens`, `prefixes`, `concat`). dot-notation 및 체이닝을 지원합니다. |
+| `ModelOptions.computed` / `applyComputed` / `compileTemplate` | 검증 및 ID 주입 이후 계산되는 읽기 전용 가상 필드. |
+| `ModelOptions.key` / `Collection.docByKey(parts)` | `create()` 시 결정적 복합 문서 ID를 생성하고 `docByKey()`로 직접 조회합니다. |
+| `QuerySpec.nearest` | `Collection.find()` 및 파라미터화된 YAML `scopes`에서 사용하는 벡터 유사도 검색 명세. |
+| `.store(options?)` | `Document`, `Collection`, `TypedQuery`, `CollectionGroup`에서 `ReactiveStore`를 반환하는 단축 메서드. |
+| `defineSchema(definitions)` | `transforms`·`scopes` 컨텍스트 타입 추론을 제공하는 모델 맵 정의 헬퍼. |
+| `generateRulesTests` / `generateRulesTestsFromYaml` | `@firebase/rules-unit-testing` Vitest 스캐폴드 생성(`--rules-test`). |
+| `generateJsonSchema` / `generateJsonSchemaFromYaml` | JSON Schema Draft 2020-12 문서 생성(`--json-schema`). |
+| `generateOpenApi` / `generateOpenApiFromYaml` | OpenAPI 3.1.0 문서 생성(`--openapi`). |
+| `introspectDocuments(samples)` | 샘플 JSON 문서에서 시작용 `models.yaml` 추론(`typed-firestore-odm introspect <file>`). |
 
 ## 관련 매뉴얼 {#관련-매뉴얼}
 

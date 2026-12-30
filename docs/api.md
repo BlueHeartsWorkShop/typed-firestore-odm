@@ -2,7 +2,7 @@
 
 # API reference {#api-reference}
 
-This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v0.8.0. The nine import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
+This reference covers the public API of `@blueheartsworkshop/typed-firestore-odm` v0.9.0. The nine import entrypoints ship ESM and CommonJS builds with matching TypeScript declarations.
 
 <ReferenceDiagram variant="api-entrypoints" locale="en" />
 
@@ -1341,6 +1341,26 @@ interface SchemaDiffReport {
 ```
 
 `diffModelsYaml` takes YAML text and throws `YamlModelError` for invalid input. `formatSchemaDiff` defaults to `'text'`. See [Schema Diff & Migration Planner](./yaml-codegen.md#schema-diff) for classification rules and limits.
+
+## Declarative suite (v0.9.0) {#declarative-suite-v090}
+
+| API | Description |
+| --- | --- |
+| `ModelOptions.relations` | Map of relation definitions (`{ field, target: () => Model, multiple? }`). Auto-wired for YAML `ref(target)` and `ref(target)[]`. |
+| `Document.get({ include })` / `Collection.find({ ...spec, include })` | Batched `getMany`-based relation resolution (with optional `select` projection) and subcollection query loading. |
+| `ModelOptions.optimisticLock` | `boolean \| { enabled?: boolean; field?: string }` (default field `_rev`). Automatically stamped to `1` on `create` and incremented on writes. |
+| `Document.update/set/merge(data, { expectedVersion })` | Transaction-backed version check; throws `VersionConflictError` on mismatch or `DocumentNotFoundError` if missing. |
+| `ModelOptions.transitions` / `Document.transition(field, nextValue, extraPatch?)` | Enforces allowed enum state transitions atomically inside a transaction; throws `InvalidTransitionError` on disallowed transitions. |
+| `ModelOptions.derive` / `applyDerive(data, derive, partial)` | Write-time derived fields (`lowercase`, `uppercase`, `trim`, `slug`, `tokens`, `prefixes`, `concat`). Supports dot-notation sources and chaining. |
+| `ModelOptions.computed` / `applyComputed` / `compileTemplate` | Read-only virtual fields evaluated after validation and ID injection. |
+| `ModelOptions.key` / `Collection.docByKey(parts)` | Deterministic composite document IDs on `create()` and direct lookup via `docByKey()`. |
+| `QuerySpec.nearest` | Vector similarity search specification inside `Collection.find()` and parameterized YAML `scopes`. |
+| `.store(options?)` | Shorthand on `Document`, `Collection`, `TypedQuery`, and `CollectionGroup` returning a `ReactiveStore`. |
+| `defineSchema(definitions)` | Defines a typed model map with contextual inference for `transforms` and `scopes`. |
+| `generateRulesTests` / `generateRulesTestsFromYaml` | Generates `@firebase/rules-unit-testing` Vitest scaffolds (`--rules-test`). |
+| `generateJsonSchema` / `generateJsonSchemaFromYaml` | Generates JSON Schema Draft 2020-12 documents (`--json-schema`). |
+| `generateOpenApi` / `generateOpenApiFromYaml` | Generates OpenAPI 3.1.0 documents (`--openapi`). |
+| `introspectDocuments(samples)` | Infers a starter `models.yaml` from sample JSON documents (`typed-firestore-odm introspect <file>`). |
 
 ## Related manuals {#related-manuals}
 

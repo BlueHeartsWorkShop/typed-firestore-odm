@@ -4,7 +4,22 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.0] - 2026-12-31
+
+### Added
+- **Vector YAML, index, and `QuerySpec` integration**: `vector(N)` shorthand and expanded `{ type: vector, dimension, distanceMeasure? }` fields, `nearest` in `QuerySpec` and parameterized YAML `scopes`, `firestore.indexes.json` `vectorConfig` emission, and `autoIndexes` (`--auto-indexes`) composite/vector index inference from `scopes` and vector fields.
+- **Runtime relations and declarative `include`**: `ModelOptions.relations` (`RelationDefinition`), auto-wired YAML `ref(target)` / `ref(target)[]` relations, and batched `getMany`-based `include` on `Document.get({ include })` and `Collection.find({ ...spec, include })` (supporting relation projection and subcollection queries).
+- **Declarative access control and rules tests**: top-level `roles:` and per-model `access:` policies (`public`, `none`, `authenticated`, `owner`, `owner(field)`, `role(...)`, arrays) compiled into `firestore.rules`, plus `generateRulesTests` / `generateRulesTestsFromYaml` (`--rules-test`) emitting `@firebase/rules-unit-testing` Vitest scaffolds.
+- **Declarative state machine (`transitions`) and optimistic concurrency (`optimisticLock`)**: `InvalidTransitionError`, `VersionConflictError`, `doc.transition(field, nextValue, extraPatch?)`, `doc.update/set/merge` with `{ expectedVersion }`, automatic `_rev` stamping/incrementing, YAML `enum.transitions` validation, and matching `firestore.rules` enforcement.
+- **Declarative derived fields (`computed` / `derive`) and composite document keys (`key`)**: write-time `derive` (`lowercase`, `uppercase`, `trim`, `slug`, `tokens`, `prefixes`, `concat`), read-time virtual `computed` (`compileTemplate`), and deterministic `key` IDs with `collection.docByKey(parts)` and auto-derived `collection.create(data)`.
+- **DX & artifact polish**: contextual `defineSchema` typing for `transforms`/`scopes`, `.store()` shorthand on `Document` / `Collection` / `TypedQuery` / `CollectionGroup`, `generateJsonSchema` / `generateOpenApi` (`--json-schema`, `--openapi`), and `introspectDocuments` (`typed-firestore-odm introspect <json-file>`).
+- **Verification suites**: Firestore Emulator integration tests (`tests/emulator/declarative-emulator.test.ts`, Admin & Web adapters), CLI E2E tests (`tests/unit/declarative-cli-e2e.test.ts`), generated `firestore.rules` Emulator compilation checks, and Stryker mutation-tested unit suites (76.43% overall; `optimistic-lock.ts` 91.67%, `derive.ts` 90.97%, `json-schema.ts` 86.91%).
+
+### Fixed
+- `Document.set()` and `Document.merge()` now enforce `{ expectedVersion }` optimistic locking atomically inside a transaction (matching `Document.update()`).
+- `defineDatabaseFromYaml` now preserves the `optimisticLock` version field (`_rev` by default) in `injectedGetFields()` so reads no longer strip it.
+- `applyDerive()` now checks `hasAnySource` against the working copy so chained `derive` rules can reference earlier derived fields.
+- Added the missing `introspect <file>` entry to `typed-firestore-odm --help` usage output.
 
 ## [0.8.0] - 2026-12-30
 

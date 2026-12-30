@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="en" />
 
-Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.8.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
+Copy-pasteable patterns for common Firestore workflows in `typed-firestore-odm` v0.9.0. Examples use the public APIs documented in the [API reference](./api.md), [Architecture](./architecture.md), and [YAML Codegen](./yaml-codegen.md).
 
 Related: [Architecture](./architecture.md) · [Converters](./converters.md) · [Adapters](./adapters.md) · [Transactions & Errors](./transactions-and-errors.md) · [API Reference](./api.md)
 
@@ -546,3 +546,49 @@ unsubscribe(); // the last unsubscribe detaches the listener
 ```
 
 - Unsubscribing is enough for cleanup. `dispose()` is permanent, so call it only when the store will never be used again, not in a React effect cleanup.
+
+## Declarative `include`, `transitions`, and `optimisticLock` (v0.9.0) {#declarative-suite}
+
+```ts
+import { z } from 'zod';
+import { createDatabase, createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+
+const User = defineModel({ name: 'users', schema: z.object({ name: z.string() }) });
+const Order = defineModel({
+  name: 'orders',
+  optimisticLock: true,
+  key: ['orgId', 'slug'],
+  derive: { slug: { from: 'title', op: 'slug' } },
+  computed: { label: (d: { orgId: string; title: string }) => `[${d.orgId}] ${d.title}` },
+  transitions: {
+    status: { pending: ['paid'], paid: ['shipped'], shipped: [] },
+  },
+  relations: {
+    buyer: { field: 'buyerId', target: () => User },
+  },
+  schema: z.object({
+    orgId: z.string(),
+    title: z.string(),
+    slug: z.string(),
+    buyerId: z.string(),
+    status: z.enum(['pending', 'paid', 'shipped']),
+    _rev: z.number().int().optional(),
+  }),
+});
+
+const db = createDatabase(createMemoryAdapter(), { users: User, orders: Order });
+await db.collections.users.create({ name: 'Ada' }, 'u1');
+const order = await db.collections.orders.create({
+  orgId: 'acme',
+  title: 'First Order',
+  slug: '',
+  buyerId: 'u1',
+  status: 'pending',
+}); // id: 'acme:first-order', _rev: 1
+
+await order.transition('status', 'paid'); // _rev: 2
+const withBuyer = await db.collections.orders.docByKey({ orgId: 'acme', slug: 'first-order' }).get({
+  include: { buyer: { select: ['name'] } },
+});
+console.log(withBuyer?.label, withBuyer?.buyer?.name, withBuyer?._rev);
+```

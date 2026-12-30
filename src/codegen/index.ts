@@ -11,6 +11,12 @@ export { generateTypeDeclarations, generateTypesFromYaml } from './dts';
 export type { GenerateTypesOptions } from './dts';
 export { generateFirestoreRules, generateRulesFromYaml, validateRuleExpr } from './rules';
 export type { GenerateRulesOptions } from './rules';
+export { generateRulesTests, generateRulesTestsFromYaml } from './rules-test';
+export type { GenerateRulesTestsOptions } from './rules-test';
+export { generateJsonSchema, generateJsonSchemaFromYaml, generateOpenApi, generateOpenApiFromYaml } from './json-schema';
+export type { GenerateJsonSchemaOptions, GenerateOpenApiOptions } from './json-schema';
+export { introspectDocuments } from './introspect';
+export type { SampleDocumentsByCollection } from './introspect';
 export { generateFixtures, generateFixturesFromYaml } from './fixtures';
 export type { GenerateFixturesOptions } from './fixtures';
 export { diffModelsConfig, diffModelsYaml, formatSchemaDiff } from './diff';
@@ -22,6 +28,8 @@ export type {
   FieldSpec,
   TimestampsSpec,
   ModelSpec,
+  AccessPolicy,
+  ModelAccessSpec,
   ModelRulesSpec,
   YamlScopeSpec,
   ModelHookName,

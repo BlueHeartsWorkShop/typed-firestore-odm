@@ -328,6 +328,7 @@ function fixtureValue(spec: FieldSpec, path: string, budget: FixtureBudget): str
     case 'boolean': return 'false';
     case 'unknown': return 'null';
     case 'ref': return quote(`${spec.target.split('.').pop()}-1`);
+    case 'vector': return `Array.from({ length: ${spec.dimension} }, () => 0)`;
     case 'date':
     case 'timestamp': return "new Date('2025-01-01T00:00:00.000Z')";
     case 'enum': return quote(spec.values[0]!);

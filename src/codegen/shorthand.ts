@@ -519,12 +519,13 @@ export const TYPE_KEYS: Record<string, readonly string[]> = {
   date: [],
   timestamp: [],
   unknown: [],
-  enum: ['values'],
+  enum: ['values', 'transitions'],
   ref: ['target'],
   array: ['item', 'min', 'max'],
   record: ['value'],
   object: ['fields'],
   union: ['discriminator', 'variants'],
+  vector: ['dimension', 'distanceMeasure'],
 };
 export const RESERVED_TYPE_NAMES = [...Object.keys(TYPE_KEYS), 'null'];
 
@@ -632,6 +633,9 @@ export function matches(spec: FieldSpec, value: unknown, path?: string): boolean
       return true;
     case 'boolean': return typeof value === 'boolean';
     case 'ref': return typeof value === 'string' && value !== '';
+    case 'vector':
+      return Array.isArray(value) && value.length === spec.dimension &&
+        value.every(item => typeof item === 'number' && Number.isFinite(item));
     case 'enum': return isOneOf(spec.values, value);
     case 'unknown': return true;
     case 'array':
@@ -914,6 +918,17 @@ export function parseType(text: string, path: string, resolve: Resolve, depth = 
       return value;
     });
     return { kind: 'enum', values: enumValues(values, path), ...modifiers };
+  }
+  if (call === 'vector') {
+    const dimensionArg = argument.trim();
+    if (!/^\d+$/.test(dimensionArg)) {
+      fail(`vector dimension must be an integer between 1 and 2048`, path);
+    }
+    const dimension = Number(dimensionArg);
+    if (!Number.isSafeInteger(dimension) || dimension < 1 || dimension > 2048) {
+      fail(`vector dimension must be an integer between 1 and 2048`, path);
+    }
+    return { kind: 'vector', dimension, ...modifiers };
   }
   if (call === 'record') {
     const valuePath = `${path}.value`;

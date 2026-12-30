@@ -1,8 +1,12 @@
 import { isStandardSchema, safeValidateSchema, validateSchema } from '../schema/standard-schema';
-import { isFieldValueSentinel, isTimestampLike, serverTimestamp } from '../types/firestore';
+import { isFieldValueSentinel, isTimestampLike, increment, serverTimestamp } from '../types/firestore';
 import { isPlainObject, isSafeTopLevelFieldName, setOwnProperty } from '../types/plain-object';
+import { applyComputed, applyDerive } from './derive';
+import type { ComputedMap, DeriveMap } from './derive';
 import { applyMigrations, compileMigrations, deepFreeze } from './migrations';
 import type { CompiledMigrations, MigrationOptions } from './migrations';
+import { optimisticLockField } from './optimistic-lock';
+import type { OptimisticLockConfig } from './optimistic-lock';
 import { softDeleteField } from './soft-delete';
 import type { SoftDeleteConfig } from './soft-delete';
 import {
@@ -71,6 +75,9 @@ export interface RestoreOptions {
 
 export interface ConverterPipelineOptions<TSchemas extends SchemaSet = SchemaSet> extends MigrationOptions {
   readonly softDelete?: SoftDeleteConfig | undefined;
+  readonly optimisticLock?: OptimisticLockConfig | undefined;
+  readonly derive?: DeriveMap | undefined;
+  readonly computed?: ComputedMap | undefined;
   readonly schemas?: TSchemas | undefined;
   readonly readFilters?: readonly ReadFilter[] | undefined;
   readonly writeFilters?: readonly WriteFilter[] | undefined;
@@ -107,7 +114,11 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   readonly createdAtField: string;
   readonly updatedAtField: string;
   readonly deletedAtField: string | undefined;
+  readonly lockField: string | undefined;
   readonly archivedAtField: string;
+  get deriveMap(): DeriveMap | undefined {
+    return this.options.derive;
+  }
   private readonly timestampsEnabled: boolean;
   private readonly fieldSchemaEntries: readonly FieldSchemaEntry[];
   private readonly wildcardCounts: ReadonlyMap<readonly string[], number>;
@@ -119,6 +130,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
   constructor(private readonly options: ConverterPipelineOptions<TSchemas> = {}) {
     this.compiledMigrations = compileMigrations(options.migrations, options.schemaVersion, options);
     this.deletedAtField = softDeleteField(options.softDelete);
+    this.lockField = optimisticLockField(options.optimisticLock);
     const { ignoreAttributesAtUpdate = [] } = options;
     const timestamps: TimestampOptions | undefined =
       typeof options.timestamps === 'boolean' ? { enabled: options.timestamps } : options.timestamps;
@@ -186,6 +198,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
       metadataFields.push(['versionField', this.compiledMigrations.versionField]);
     }
     if (options.injectId !== false) metadataFields.push(['injectId', 'id']);
+    if (this.lockField !== undefined) metadataFields.push(['optimisticLock.field', this.lockField]);
     const effectiveParentalIdField = options.parentalIdField ?? 'parentalId';
     if (effectiveParentalIdField !== false) {
       metadataFields.push(['parentalIdField', effectiveParentalIdField]);
@@ -231,7 +244,10 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     const filtered = afterRead ? afterRead(transformed, context) : transformed;
     const schema = this.options.schemas?.get ?? this.options.schemas?.base;
     const shouldValidate = options?.validate ?? (this.options.validateOnGet !== false);
-    if (!schema || !shouldValidate) return freezeOutput ? deepFreeze(filtered) : filtered;
+    if (!schema || !shouldValidate) {
+      const withComputed = applyComputed(filtered, this.options.computed);
+      return freezeOutput ? deepFreeze(withComputed) : withComputed;
+    }
     const keepFutureVersion = isFutureVersion && (onFutureVersion === 'readonly' || onFutureVersion === 'passthrough');
     let toValidate = filtered;
     if (keepFutureVersion) {
@@ -260,11 +276,13 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
         output = copy;
       }
     }
+    output = applyComputed(output, this.options.computed);
     return freezeOutput ? deepFreeze(output) : output;
   }
 
   toFirestoreCreate(data: DocumentData, context: WriteContext): DocumentData {
-    const filtered = this.applyWriteFilters(this.stripInjectedId(data), context);
+    const derived = applyDerive(this.stripInjectedId(data), this.options.derive, false);
+    const filtered = this.applyWriteFilters(derived, context);
     const createSchema = this.options.schemas?.create ?? this.options.schemas?.set ?? this.options.schemas?.base;
     const output = this.stripInjectedId(this.validateWrite(filtered, createSchema));
     const parentalIdField = this.options.parentalIdField ?? 'parentalId';
@@ -274,6 +292,7 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
       ...this.updatedAt(),
       ...this.deletionStamp(output, filtered),
       ...this.versionStamp(),
+      ...(this.lockField !== undefined && output[this.lockField] === undefined ? { [this.lockField]: 1 } : {}),
       ...(parentalIdField !== false && context.parentId !== undefined &&
         output[parentalIdField] === undefined
         ? { [parentalIdField]: context.parentId }
@@ -286,10 +305,12 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     context: WriteContext,
     options?: { merge?: boolean | undefined; mergeFields?: readonly string[] | undefined },
   ): DocumentData {
-    const filtered = this.applyWriteFilters(data, context, d => this.stripUpdateFields(d));
+    const isMerge = options?.merge === true || options?.mergeFields !== undefined;
+    const derived = applyDerive(data, this.options.derive, isMerge);
+    const filtered = this.applyWriteFilters(derived, context, d => this.stripUpdateFields(d));
     let input = this.stripUpdateFields(filtered);
-    if (options?.merge === true || options?.mergeFields !== undefined) {
-      let effectiveMergeFields = options.mergeFields;
+    if (isMerge) {
+      let effectiveMergeFields = options?.mergeFields;
       if (effectiveMergeFields !== undefined) {
         const kept = effectiveMergeFields.filter(
           field => !this.isExcludedPath(field) && !this.isExcludedAncestorPath(field),
@@ -301,10 +322,16 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
         }
         effectiveMergeFields = kept;
       }
-      return { ...this.validateTouched(input, 'merge', effectiveMergeFields), ...this.updatedAt() };
+      const lockStamp = this.lockField !== undefined && input[this.lockField] === undefined
+        ? { [this.lockField]: increment(1) }
+        : {};
+      return { ...this.validateTouched(input, 'merge', effectiveMergeFields), ...this.updatedAt(), ...lockStamp };
     }
     const output = this.stripUpdateFields(this.validateWrite(input));
-    return { ...output, ...this.updatedAt(), ...this.deletionStamp(output, input), ...this.versionStamp() };
+    const lockStamp = this.lockField !== undefined && output[this.lockField] === undefined
+      ? { [this.lockField]: 1 }
+      : {};
+    return { ...output, ...this.updatedAt(), ...this.deletionStamp(output, input), ...this.versionStamp(), ...lockStamp };
   }
 
   toFirestoreUpdate(data: DocumentData, context: WriteContext): DocumentData {
@@ -312,13 +339,15 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
       this.assertNoImmutableFields(data);
     }
     assertNoPathConflicts(this.stripUpdateFields(data, true));
-    const filtered = this.applyWriteFilters(data, context, d => {
+    const derived = applyDerive(data, this.options.derive, true);
+    const filtered = this.applyWriteFilters(derived, context, d => {
       if (this.onImmutableUpdate === 'error') this.assertNoImmutableFields(d);
       return this.stripUpdateFields(d, true);
     });
     const hasPostProcessors =
       (this.options.writeFilters?.length ?? 0) > 0 ||
       this.options.transforms !== undefined ||
+      this.options.derive !== undefined ||
       this.options.hooks?.beforeUpdate !== undefined;
     if (this.onImmutableUpdate === 'error' && (filtered !== data || hasPostProcessors)) {
       this.assertNoImmutableFields(filtered);
@@ -327,7 +356,10 @@ export class ConverterPipeline<TSchemas extends SchemaSet = SchemaSet> {
     if (filtered !== data || hasPostProcessors) {
       assertNoPathConflicts(stripped);
     }
-    return { ...this.validateTouched(stripped, 'update'), ...this.updatedAt() };
+    const lockStamp = this.lockField !== undefined && stripped[this.lockField] === undefined
+      ? { [this.lockField]: increment(1) }
+      : {};
+    return { ...this.validateTouched(stripped, 'update'), ...this.updatedAt(), ...lockStamp };
   }
 
   toFirestoreArchive(data: DocumentData, _context: WriteContext): DocumentData {

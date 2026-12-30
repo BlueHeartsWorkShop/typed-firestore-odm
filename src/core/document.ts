@@ -6,12 +6,16 @@ import {
   assertPathSegment, prepareSetWrite, readModelData, readRaw, siblingCollectionPath, softDeleteUpdate, writeData,
 } from './conversion';
 import type { MergeSetOptions, ReadOptions } from './conversion';
-import { DocumentNotFoundError, UnsupportedOperationError } from './errors';
+import { DocumentNotFoundError, InvalidTransitionError, UnsupportedOperationError, VersionConflictError } from './errors';
 import type {
   AnyModel, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelSetInput, ModelSubcollections, ModelUpdateInput,
 } from './model-types';
 import { ArchiveCollection } from './archive-collection';
 import { Collection } from './collection';
+import { resolveDocumentIncludes } from './include';
+import type { IncludedResult, IncludeSpec } from './include';
+import { createDocumentStore } from './realtime-store';
+import type { DocumentStoreState, ReactiveStore } from './realtime-store';
 
 export type DocumentSubcollections<TModel extends AnyModel> = {
   readonly [K in keyof ModelSubcollections<TModel> & string]: Collection<ModelSubcollections<TModel>[K]>;
@@ -24,6 +28,13 @@ function isSoftDeleted(model: AnyModel, data: Record<string, unknown> | undefine
   return deletedAtField !== undefined && data !== undefined &&
     Object.hasOwn(data, deletedAtField) && data[deletedAtField] != null;
 }
+
+export interface UpdateOptions {
+  readonly expectedVersion?: number | undefined;
+}
+
+export type DocumentSetOptions = SetOptions & UpdateOptions;
+export type DocumentMergeSetOptions = MergeSetOptions & UpdateOptions;
 
 export class Document<in out TModel extends AnyModel> {
   readonly id: string;
@@ -52,8 +63,20 @@ export class Document<in out TModel extends AnyModel> {
     return readRaw(this.model, await this.adapter.getDocument(this.path));
   }
 
-  async get(options?: ReadOptions): Promise<ModelGetData<TModel> | undefined> {
-    return this.readSnapshot(await this.adapter.getDocument(this.path), options);
+  async get<const TInclude extends IncludeSpec<TModel> | undefined = undefined>(
+    options?: ReadOptions & { readonly include?: TInclude | undefined },
+  ): Promise<IncludedResult<ModelGetData<TModel>, TModel, TInclude> | undefined> {
+    const data = this.readSnapshot(await this.adapter.getDocument(this.path), options);
+    if (data === undefined || options?.include === undefined || typeof data !== 'object' || data === null) {
+      return data as IncludedResult<ModelGetData<TModel>, TModel, TInclude> | undefined;
+    }
+    return resolveDocumentIncludes(
+      (targetModel, path) => new Collection(targetModel, this.adapter, path),
+      this.model,
+      this.path,
+      data,
+      options.include as Record<string, unknown>,
+    ) as Promise<IncludedResult<ModelGetData<TModel>, TModel, TInclude> | undefined>;
   }
 
   private readSnapshot(snapshot: DocumentSnapshotLike, options?: ReadOptions): ModelGetData<TModel> | undefined {
@@ -86,6 +109,10 @@ export class Document<in out TModel extends AnyModel> {
     }, onError);
   }
 
+  store(options?: ReadOptions): ReactiveStore<DocumentStoreState<ModelGetData<TModel>>> {
+    return createDocumentStore(this, options);
+  }
+
   async getOrThrow(options?: ReadOptions): Promise<ModelGetData<TModel>> {
     const data = await this.get(options);
     if (data === undefined) throw new DocumentNotFoundError(this.path, this.id);
@@ -106,15 +133,93 @@ export class Document<in out TModel extends AnyModel> {
     await this.adapter.createDocument(this.path, writeData(this, 'create', data));
   }
 
-  set(data: ModelMergeSetInput<TModel>, options: MergeSetOptions): Promise<void>;
-  set(data: ModelSetInput<TModel>, options?: SetOptions): Promise<void>;
-  async set(data: ModelSetInput<TModel> | ModelMergeSetInput<TModel>, options?: SetOptions): Promise<void> {
+  set(data: ModelMergeSetInput<TModel>, options: DocumentMergeSetOptions): Promise<void>;
+  set(data: ModelSetInput<TModel>, options?: DocumentSetOptions): Promise<void>;
+  async set(data: ModelSetInput<TModel> | ModelMergeSetInput<TModel>, options?: DocumentSetOptions): Promise<void> {
+    if (options?.expectedVersion !== undefined) {
+      const lockField = this.model.pipeline.lockField;
+      if (lockField === undefined) {
+        throw new Error('expectedVersion requires optimisticLock to be enabled on the model');
+      }
+      const { expectedVersion, ...adapterOptions } = options;
+      const hasAdapterOptions = Object.keys(adapterOptions).length > 0;
+      await this.adapter.runTransaction(async tx => {
+        const snap = await tx.get(this.path);
+        if (!snap.exists) throw new DocumentNotFoundError(this.path, this.id);
+        const raw = snap.data() ?? {};
+        const actual = raw[lockField];
+        if (actual !== expectedVersion) {
+          throw new VersionConflictError(this.path, expectedVersion, actual);
+        }
+        const write = prepareSetWrite(
+          this,
+          { ...(data as Record<string, unknown>), [lockField]: expectedVersion + 1 },
+          hasAdapterOptions ? adapterOptions : undefined,
+        );
+        tx.set(this.path, write.data, write.options);
+      });
+      return;
+    }
     const write = prepareSetWrite(this, data, options);
     await this.adapter.setDocument(this.path, write.data, write.options);
   }
 
-  async update(data: ModelUpdateInput<TModel>): Promise<void> {
+  async update(data: ModelUpdateInput<TModel>, options?: UpdateOptions): Promise<void> {
+    if (options?.expectedVersion !== undefined) {
+      const lockField = this.model.pipeline.lockField;
+      if (lockField === undefined) {
+        throw new Error('expectedVersion requires optimisticLock to be enabled on the model');
+      }
+      const expected = options.expectedVersion;
+      await this.adapter.runTransaction(async tx => {
+        const snap = await tx.get(this.path);
+        if (!snap.exists) throw new DocumentNotFoundError(this.path, this.id);
+        const raw = snap.data() ?? {};
+        const actual = raw[lockField];
+        if (actual !== expected) {
+          throw new VersionConflictError(this.path, expected, actual);
+        }
+        const patch = writeData(this, 'update', {
+          ...(data as Record<string, unknown>),
+          [lockField]: expected + 1,
+        });
+        tx.update(this.path, patch);
+      });
+      return;
+    }
     await this.adapter.updateDocument(this.path, writeData(this, 'update', data));
+  }
+
+  async transition(
+    field: string,
+    nextValue: string,
+    extraPatch?: ModelUpdateInput<TModel>,
+  ): Promise<void> {
+    const fieldTransitions = this.model.transitions?.[field];
+    if (fieldTransitions === undefined) {
+      throw new InvalidTransitionError(field, undefined, nextValue, []);
+    }
+    const lockField = this.model.pipeline.lockField;
+    await this.adapter.runTransaction(async tx => {
+      const snap = await tx.get(this.path);
+      if (!snap.exists) throw new DocumentNotFoundError(this.path, this.id);
+      const raw = snap.data() ?? {};
+      const current = raw[field];
+      const allowed = typeof current === 'string' && Object.hasOwn(fieldTransitions, current)
+        ? fieldTransitions[current]!
+        : [];
+      if (!allowed.includes(nextValue)) {
+        throw new InvalidTransitionError(field, current, nextValue, allowed);
+      }
+      const nextPayload: Record<string, unknown> = {
+        ...(extraPatch as Record<string, unknown> | undefined),
+        [field]: nextValue,
+      };
+      if (lockField !== undefined && typeof raw[lockField] === 'number') {
+        nextPayload[lockField] = (raw[lockField] as number) + 1;
+      }
+      tx.update(this.path, writeData(this, 'update', nextPayload));
+    });
   }
 
   async softDelete(): Promise<void> {
@@ -126,8 +231,8 @@ export class Document<in out TModel extends AnyModel> {
   }
 
   /** Shorthand for `set(data, { merge: true })`. */
-  merge(data: ModelMergeSetInput<TModel>): Promise<void> {
-    return this.set(data, { merge: true });
+  merge(data: ModelMergeSetInput<TModel>, options?: UpdateOptions): Promise<void> {
+    return this.set(data, { merge: true, ...(options?.expectedVersion === undefined ? {} : { expectedVersion: options.expectedVersion }) });
   }
 
   delete(): Promise<void> {

@@ -4,7 +4,7 @@
 
 <GuideDiagram variant="recipes-map" locale="ko" />
 
-`typed-firestore-odm` v0.8.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
+`typed-firestore-odm` v0.9.0에서 자주 하는 Firestore 작업에 복사해 쓸 수 있는 예제입니다. 예제는 [API 레퍼런스](./api.ko.md), [아키텍처](./architecture.ko.md), [YAML 코드 생성](./yaml-codegen.ko.md)에 문서화된 공개 API를 사용합니다.
 
 관련 문서 · [아키텍처](./architecture.ko.md) · [컨버터](./converters.ko.md) · [어댑터](./adapters.ko.md) · [트랜잭션과 오류](./transactions-and-errors.ko.md) · [API 레퍼런스](./api.ko.md)
 
@@ -546,3 +546,49 @@ unsubscribe(); // 마지막 구독 해제 시 리스너 분리
 ```
 
 - 정리할 때는 구독 해제로 충분합니다. `dispose()`는 되돌릴 수 없으므로 스토어를 다시 쓰지 않을 때만 호출하고, React effect cleanup에서는 호출하지 마세요.
+
+## 선언형 `include`, `transitions`, `optimisticLock` (v0.9.0) {#declarative-suite}
+
+```ts
+import { z } from 'zod';
+import { createDatabase, createMemoryAdapter, defineModel } from '@blueheartsworkshop/typed-firestore-odm';
+
+const User = defineModel({ name: 'users', schema: z.object({ name: z.string() }) });
+const Order = defineModel({
+  name: 'orders',
+  optimisticLock: true,
+  key: ['orgId', 'slug'],
+  derive: { slug: { from: 'title', op: 'slug' } },
+  computed: { label: (d: { orgId: string; title: string }) => `[${d.orgId}] ${d.title}` },
+  transitions: {
+    status: { pending: ['paid'], paid: ['shipped'], shipped: [] },
+  },
+  relations: {
+    buyer: { field: 'buyerId', target: () => User },
+  },
+  schema: z.object({
+    orgId: z.string(),
+    title: z.string(),
+    slug: z.string(),
+    buyerId: z.string(),
+    status: z.enum(['pending', 'paid', 'shipped']),
+    _rev: z.number().int().optional(),
+  }),
+});
+
+const db = createDatabase(createMemoryAdapter(), { users: User, orders: Order });
+await db.collections.users.create({ name: 'Ada' }, 'u1');
+const order = await db.collections.orders.create({
+  orgId: 'acme',
+  title: 'First Order',
+  slug: '',
+  buyerId: 'u1',
+  status: 'pending',
+}); // id: 'acme:first-order', _rev: 1
+
+await order.transition('status', 'paid'); // _rev: 2
+const withBuyer = await db.collections.orders.docByKey({ orgId: 'acme', slug: 'first-order' }).get({
+  include: { buyer: { select: ['name'] } },
+});
+console.log(withBuyer?.label, withBuyer?.buyer?.name, withBuyer?._rev);
+```

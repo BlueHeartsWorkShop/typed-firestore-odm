@@ -195,6 +195,8 @@ function compareField(
     if (added.length > 0) add('enum_values_added', 'non-breaking', path, `Enum values added: ${added.join(', ')}`, undefined, added);
   } else if (before.kind === 'ref' && after.kind === 'ref' && before.target !== after.target) {
     add('ref_target_changed', 'breaking', path, `Reference target changed from ${before.target} to ${after.target}`, before.target, after.target);
+  } else if (before.kind === 'vector' && after.kind === 'vector' && before.dimension !== after.dimension) {
+    add('field_type_changed', 'breaking', path, `Vector dimension changed from ${before.dimension} to ${after.dimension}`, before.dimension, after.dimension);
   }
 }
 

@@ -1,6 +1,7 @@
 import type { QuerySpec } from '../core/query';
 import type { MigrationStep } from '../converters/migrations';
 import type { SoftDeleteConfig } from '../converters/soft-delete';
+import type { VectorDistanceMeasure } from '../types/firestore';
 
 export type SchemaLibrary = 'zod' | 'valibot';
 
@@ -46,7 +47,11 @@ export type FieldSpec = FieldModifiers &
       } & Bounds)
     | ({ readonly kind: 'number' | 'int' } & Bounds)
     | { readonly kind: 'boolean' | 'date' | 'timestamp' | 'unknown' }
-    | { readonly kind: 'enum'; readonly values: readonly string[] }
+    | {
+        readonly kind: 'enum';
+        readonly values: readonly string[];
+        readonly transitions?: Readonly<Record<string, readonly string[]>>;
+      }
     /** Reference to a document ID in another collection (dot-separated collection path, e.g. `users.posts`). */
     | { readonly kind: 'ref'; readonly target: string }
     | ({ readonly kind: 'array'; readonly item: FieldSpec } & Bounds)
@@ -58,6 +63,7 @@ export type FieldSpec = FieldModifiers &
         /** Discriminator value to the fields of that variant. */
         readonly variants: Readonly<Record<string, Readonly<Record<string, FieldSpec>>>>;
       }
+    | { readonly kind: 'vector'; readonly dimension: number; readonly distanceMeasure?: VectorDistanceMeasure }
   );
 
 export type IndexQueryScope = 'COLLECTION' | 'COLLECTION_GROUP';
@@ -73,6 +79,7 @@ export interface FirestoreIndexField {
   readonly fieldPath: string;
   readonly order?: 'ASCENDING' | 'DESCENDING';
   readonly arrayConfig?: 'CONTAINS';
+  readonly vectorConfig?: { readonly dimension: number; readonly flat: Record<string, never> };
 }
 
 export interface FirestoreIndex {
@@ -125,6 +132,17 @@ export interface YamlScopeSpec
   readonly limitToLast?: number | string;
   /** Parameter names of a parameterized scope; auto-collected from `$name` placeholders when omitted. */
   readonly params?: readonly string[];
+  /** Optional nearest-neighbor search configuration. */
+  readonly nearest?: YamlNearestSpec;
+}
+
+export interface YamlNearestSpec {
+  readonly field: string;
+  readonly queryVector: readonly number[] | string;
+  readonly limit: number | string;
+  readonly distanceMeasure: VectorDistanceMeasure | string;
+  readonly distanceResultField?: string;
+  readonly distanceThreshold?: number | string;
 }
 
 export type ModelHookName =
@@ -144,6 +162,25 @@ export interface SeedEntry {
   readonly id?: string;
   readonly data: Readonly<Record<string, unknown>>;
   readonly subcollections?: Readonly<Record<string, readonly SeedEntry[]>>;
+}
+
+export type OptimisticLockConfig =
+  | boolean
+  | {
+      readonly enabled?: boolean;
+      readonly field?: string;
+    };
+
+export type TransitionMap = Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
+
+export type AccessPolicy = string | readonly string[];
+
+export interface ModelAccessSpec {
+  readonly read?: AccessPolicy;
+  readonly write?: AccessPolicy;
+  readonly create?: AccessPolicy;
+  readonly update?: AccessPolicy;
+  readonly delete?: AccessPolicy;
 }
 
 export interface ModelRulesSpec {
@@ -173,9 +210,19 @@ export interface ModelSpec {
   readonly versionField?: string;
   readonly migrations?: readonly MigrationStep[];
   readonly softDelete?: SoftDeleteConfig;
+  readonly optimisticLock?: OptimisticLockConfig;
+  readonly transitions?: TransitionMap;
+  readonly computed?: Readonly<Record<string, string>>;
+  readonly derive?: Readonly<Record<string, {
+    readonly from: string | readonly string[];
+    readonly op: 'lowercase' | 'uppercase' | 'trim' | 'slug' | 'tokens' | 'prefixes' | 'concat';
+    readonly separator?: string;
+  }>>;
+  readonly key?: string | readonly string[];
   readonly subcollections?: Readonly<Record<string, ModelSpec>>;
   readonly indexes?: readonly IndexSpec[];
   readonly rules?: ModelRulesSpec;
+  readonly access?: ModelAccessSpec;
   readonly hooks?: ModelHooksSpec;
   readonly transforms?: ModelTransformsSpec;
   readonly seeds?: readonly SeedEntry[];
@@ -184,9 +231,12 @@ export interface ModelSpec {
 export interface ModelsConfig {
   readonly schema?: SchemaLibrary;
   readonly packageName?: string;
+  readonly roles?: Readonly<Record<string, string>>;
   readonly models: Readonly<Record<string, ModelSpec>>;
   /** Seed documents keyed by model key. */
   readonly seeds?: Readonly<Record<string, readonly SeedEntry[]>>;
+  /** When true, automatically derive composite and vector indexes from scopes and vector fields. */
+  readonly autoIndexes?: boolean;
 }
 
 export interface GenerateOptions {

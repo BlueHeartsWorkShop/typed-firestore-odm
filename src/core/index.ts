@@ -15,3 +15,7 @@ export * from './database';
 export type { ReadOptions } from './conversion';
 export { createDocumentStore, createQueryStore } from './realtime-store';
 export type { DocumentStoreState, QueryStoreState, ReactiveStore } from './realtime-store';
+export { resolveCollectionIncludes, resolveDocumentIncludes } from './include';
+export type {
+  IncludedResult, IncludeRelationOption, IncludeSpec, IncludeSubcollectionOption, RelationIncludeOptions,
+} from './include';

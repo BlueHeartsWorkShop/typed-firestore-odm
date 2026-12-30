@@ -11,11 +11,11 @@ import { isPlainObject, setOwnProperty } from '../types/plain-object';
 import { CollectionGroup } from './collection-group';
 import { ArchiveCollection, Collection, type Document } from './references';
 import { assertPathSegment } from './conversion';
-import type { AnyModel, ModelScopes, ScopeDefinitions, ScopeQuery } from './model-types';
+import type { AnyModel, DocumentKeySpec, ModelRelations, ModelScopes, RelationDefinition, ScopeDefinitions, ScopeQuery, TransitionMap } from './model-types';
 
 export type {
-  AnyModel, BoundScopes, ModelArchivedData, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelScope, ModelScopes,
-  ModelSetInput, ModelSubcollections, ModelUpdateInput, ScopeDefinitions, ScopeQuery,
+  AnyModel, BoundScopes, DocumentKeySpec, ModelArchivedData, ModelCreateInput, ModelGetData, ModelMergeSetInput, ModelRelations, ModelScope, ModelScopes,
+  ModelSetInput, ModelSubcollections, ModelUpdateInput, RelationDefinition, ScopeDefinitions, ScopeQuery, TransitionMap,
 } from './model-types';
 
 type Prettify<T> = { [K in keyof T]: T[K] } & {};
@@ -121,6 +121,9 @@ export interface ModelOptions<
   readonly injectId?: TInjectId | undefined;
   readonly transforms?: ModelFieldTransforms<NoInfer<TSchemas>> | undefined;
   readonly scopes?: TScopes | undefined;
+  readonly relations?: ModelRelations | undefined;
+  readonly transitions?: TransitionMap | undefined;
+  readonly key?: DocumentKeySpec | undefined;
 }
 
 /** `ModelOptions` written with `schema: X` instead of `schemas: { base: X }`. */
@@ -176,6 +179,9 @@ export class Model<
   readonly subcollections: TSubcollections;
   readonly injectId: TInjectId;
   readonly scopes: ModelScopeSet<TSchemas, TInjectId, TScopes, TSoftDelete>;
+  readonly relations: ModelRelations;
+  readonly transitions: TransitionMap;
+  readonly key: DocumentKeySpec | undefined;
   readonly options: ModelOptions<TName, TSchemas, TSubcollections, TInjectId, TScopes>;
   readonly isBase: (value: unknown) => value is InferSchemaInput<TSchemas['base']>;
   readonly isGet: (value: unknown) => value is InferGetInput<TSchemas>;
@@ -198,6 +204,9 @@ export class Model<
       trashed: (q: ScopeQuery<SchemaSet, boolean>) => q.onlyDeleted(),
       ...options.scopes,
     }) as typeof this.scopes;
+    this.relations = options.relations ?? {};
+    this.transitions = options.transitions ?? {};
+    this.key = options.key;
 
     assertPathSegment(this.name, 'Collection name');
     assertPathSegment(this.archiveCollectionName, 'Archive collection name');
@@ -239,11 +248,13 @@ export class Model<
   > {
     const {
       transforms: baseTransforms, hooks: baseHooks, scopes: baseScopes, fieldSchemas: baseFieldSchemas,
-      timestamps: baseTimestamps, ...base
+      timestamps: baseTimestamps, relations: baseRelations, transitions: baseTransitions,
+      derive: baseDerive, computed: baseComputed, optimisticLock: baseOptimisticLock, ...base
     } = this.options;
     const {
       transforms: nextTransforms, hooks: nextHooks, scopes: nextScopes, fieldSchemas: nextFieldSchemas,
-      timestamps: nextTimestamps, ...next
+      timestamps: nextTimestamps, relations: nextRelations, transitions: nextTransitions,
+      derive: nextDerive, computed: nextComputed, optimisticLock: nextOptimisticLock, ...next
     } = overrides;
     const readFilters = mergeArrays(base.readFilters, next.readFilters);
     const writeFilters = mergeArrays(base.writeFilters, next.writeFilters);
@@ -258,7 +269,21 @@ export class Model<
     const hooks = mergeRecords<LifecycleHooks>(baseHooks, nextHooks);
     const scopes = mergeRecords<ModelScopes>(baseScopes, nextScopes) as
       MergeScopes<TScopes, TExtraScopes> | undefined;
+    const relations = mergeRecords<ModelRelations>(baseRelations, nextRelations);
+    const transitions = mergeRecords<TransitionMap>(baseTransitions, nextTransitions);
+    const derive = mergeRecords(baseDerive, nextDerive);
+    const computed = mergeRecords(baseComputed, nextComputed);
     const fieldSchemas = mergeRecords(baseFieldSchemas, nextFieldSchemas);
+    let optimisticLock = baseOptimisticLock;
+    if (nextOptimisticLock !== undefined) {
+      if (typeof nextOptimisticLock === 'boolean') {
+        optimisticLock = nextOptimisticLock;
+      } else if (isPlainObject(baseOptimisticLock)) {
+        optimisticLock = mergeRecords(baseOptimisticLock, nextOptimisticLock);
+      } else {
+        optimisticLock = stripUndefined(nextOptimisticLock);
+      }
+    }
     const subcollections = (mergeRecords<Record<string, AnyModel>>(this.subcollections, next.subcollections) ?? {}) as
       MergeSubcollections<TSubcollections, TExtraSub>;
     let timestamps: ConverterPipelineOptions['timestamps'] = baseTimestamps;
@@ -311,6 +336,11 @@ export class Model<
       ...(transforms === undefined ? {} : { transforms }),
       ...(hooks === undefined ? {} : { hooks }),
       ...(scopes === undefined ? {} : { scopes }),
+      ...(relations === undefined ? {} : { relations }),
+      ...(transitions === undefined ? {} : { transitions }),
+      ...(derive === undefined ? {} : { derive }),
+      ...(computed === undefined ? {} : { computed }),
+      ...(optimisticLock === undefined ? {} : { optimisticLock }),
       ...(fieldSchemas === undefined ? {} : { fieldSchemas }),
     });
   }
