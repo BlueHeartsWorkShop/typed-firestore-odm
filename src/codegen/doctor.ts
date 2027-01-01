@@ -241,12 +241,12 @@ function checkModel(
       if (scope.nearest !== undefined) {
         const vectorField = scope.nearest.field;
         const vecSpec = findVectorFieldSpec(model.fields, vectorField);
-        if (!vecSpec || vecSpec.kind !== 'vector' || !isValidVectorDimension(vecSpec.dimension)) {
+        if (!vecSpec || vecSpec.kind !== 'vector') {
           findings.push({
             code: 'invalid-vector-config',
             severity: 'error',
             path: `${path}.scopes.${scopeName}`,
-            message: `Scope "${scopeName}" uses nearest-neighbor search on "${vectorField}", which must reference a vector field with an integer dimension between 1 and 2048.`,
+            message: `Scope "${scopeName}" uses nearest-neighbor search on "${vectorField}", which is not declared as a vector field.`,
             suggestion: `Declare "${vectorField}" as a vector field with a valid dimension (1..2048) so vectorConfig can be generated.`,
           });
         }

@@ -14,6 +14,7 @@ import { readModelData, readRaw } from './conversion';
 import type { ReadOptions } from './conversion';
 import { QueryConstraintError, UnsupportedOperationError } from './errors';
 import type { AnyModel, ModelGetData } from './model-types';
+import { getObjectId } from './object-id';
 import { createQueryStore } from './realtime-store';
 import type { QueryStoreState, ReactiveStore } from './realtime-store';
 
@@ -34,16 +35,6 @@ type AggregateSource = <TSpec extends AggregateSpec>(
 type OrderConstraint = Extract<QueryConstraintSpec, { type: 'orderBy' }>;
 type CursorConstraint = Extract<QueryConstraintSpec, { values: readonly unknown[] }>;
 const inequalityOps: ReadonlySet<WhereFilterOp> = new Set(['<', '<=', '>', '>=', '!=', 'not-in']);
-
-const objectKeyMap = new WeakMap<object, number>();
-let nextObjectKeyId = 0;
-
-function getObjectKeyId(obj: object): number {
-  if (!objectKeyMap.has(obj)) {
-    objectKeyMap.set(obj, nextObjectKeyId++);
-  }
-  return objectKeyMap.get(obj)!;
-}
 
 export type SnapshotChangeType = 'added' | 'modified' | 'removed';
 
@@ -471,8 +462,8 @@ export class TypedQuery<
 
   toKey(): string {
     return JSON.stringify([
-      getObjectKeyId(this.queryIdentity ?? this.source),
-      getObjectKeyId(this.model),
+      getObjectId(this.queryIdentity ?? this.source),
+      getObjectId(this.model),
       this.queryTarget ?? '',
       this.isCollectionGroup ? 1 : 0,
       this.knownParentId ?? '',

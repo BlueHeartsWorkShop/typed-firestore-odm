@@ -388,4 +388,27 @@ models:
     expect(nestedVector.findings.filter(f => f.code === 'invalid-vector-config').map(f => f.path))
       .toEqual(['models.docs.fields.meta.badVec']);
   });
+
+  it('does not duplicate invalid-vector-config when nearest references a vector field with invalid dimension', () => {
+    const report = diagnoseModelsConfig({
+      autoIndexes: true,
+      models: {
+        docs: {
+          name: 'docs',
+          access: { read: 'public' },
+          fields: {
+            embedding: { kind: 'vector', dimension: 0 },
+          },
+          scopes: {
+            similar: {
+              nearest: { field: 'embedding', queryVector: '$vec', limit: 5, distanceMeasure: 'COSINE' },
+            },
+          },
+        },
+      },
+    });
+    expect(report.ok).toBe(false);
+    expect(report.findings.filter(f => f.code === 'invalid-vector-config').map(f => f.path))
+      .toEqual(['models.docs.fields.embedding']);
+  });
 });

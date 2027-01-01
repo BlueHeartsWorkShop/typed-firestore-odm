@@ -67,8 +67,8 @@ jobs:
 
       - name: Smoke test built entrypoints
         run: |
-          node --input-type=module -e "await import('./dist/index.mjs'); await import('./dist/adapters/memory.mjs'); await import('./dist/yaml/runtime.mjs'); await import('./dist/vite/index.mjs');"
-          node -e "require('./dist/index.cjs'); require('./dist/yaml/runtime.cjs'); require('./dist/vite/index.cjs');"
+          node --input-type=module -e "await import('./dist/index.mjs'); await import('./dist/adapters/memory.mjs'); await import('./dist/yaml/runtime.mjs'); await import('./dist/vite/index.mjs'); await import('./dist/react/index.mjs'); await import('./dist/vue/index.mjs'); await import('./dist/svelte/index.mjs'); await import('./dist/codegen/index.mjs');"
+          node -e "require('./dist/index.cjs'); require('./dist/yaml/runtime.cjs'); require('./dist/vite/index.cjs'); require('./dist/react/index.cjs'); require('./dist/vue/index.cjs'); require('./dist/svelte/index.cjs'); require('./dist/codegen/index.cjs');"
 
       - name: ${{ inputs.publish && 'Publish to npm' || 'Publish to npm (dry run)' }}
         env:
@@ -94,18 +94,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+          if ! git rev-parse "v$VERSION" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag "v$VERSION"
+            git push origin "v$VERSION"
+          else
             echo "Tag v$VERSION already exists; skipping tag creation."
-            exit 0
           fi
 
-          prerelease=""
-          if [[ "$VERSION" == *-* ]]; then
-            prerelease="--prerelease"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "GitHub release v$VERSION already exists; skipping release creation."
+          else
+            prerelease=""
+            if [[ "$VERSION" == *-* ]]; then
+              prerelease="--prerelease"
+            fi
+            gh release create "v$VERSION" --title "v$VERSION" --generate-notes $prerelease
           fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
-          gh release create "v$VERSION" --title "v$VERSION" --generate-notes $prerelease

@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import type { ReadOptions } from '../core/conversion';
 import type { Document } from '../core/document';
 import type { AnyModel, ModelGetData } from '../core/model-types';
+import { getObjectId } from '../core/object-id';
 import type { TypedQuery } from '../core/query';
 import {
     createDocumentStore,
@@ -17,26 +18,14 @@ const IDLE_DOC_STATE = Object.freeze({ data: undefined, loading: false, error: u
 const IDLE_QUERY_STATE = Object.freeze({ data: EMPTY_ARRAY, meta: EMPTY_META, loading: false, error: undefined });
 const noopSubscribe = () => () => {};
 
-let nextObjectId = 1;
-const objectIdMap = new WeakMap<object, number>();
-
-function objectId(obj: object): number {
-    let id = objectIdMap.get(obj);
-    if (id === undefined) {
-        id = nextObjectId++;
-        objectIdMap.set(obj, id);
-    }
-    return id;
-}
-
 export function documentKey(doc: Document<any> | null | undefined): string {
     if (!doc) return '';
-    return JSON.stringify([objectId(doc.adapter), objectId(doc.model), doc.defaultIncludeDeleted ? 1 : 0, doc.path]);
+    return JSON.stringify([getObjectId(doc.adapter), getObjectId(doc.model), doc.defaultIncludeDeleted ? 1 : 0, doc.path]);
 }
 
 export function queryKey(query: TypedQuery<any, any, any, any> | null | undefined): string {
     if (!query) return '';
-    return typeof query.toKey === 'function' ? query.toKey() : String(objectId(query));
+    return typeof query.toKey === 'function' ? query.toKey() : String(getObjectId(query));
 }
 
 export function optionsKey(options?: ReadOptions): string {
