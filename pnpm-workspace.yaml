@@ -4,3 +4,6 @@ allowBuilds:
   protobufjs: false
 minimumReleaseAgeExclude:
   - tsdown@0.23.13
+overrides:
+  # vitepress 1.x pins vite 5, which has no patched release
+  'vitepress>vite': ^6.4.6
