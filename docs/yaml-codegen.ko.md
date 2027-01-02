@@ -189,7 +189,7 @@ importExtension: ''         # 생성된 상대 import의 확장자: '' | '.js' |
 | 명령 | 의미 |
 | --- | --- |
 | `init [path] [--config] [--force]` | 시작용 `models.yaml`을 작성합니다. `--config`를 쓰면 `odm.config.yaml`도 작성합니다. |
-| `generate [input]` | TypeScript(및 색인, 규칙, 픽스처)를 생성합니다. `input`이 없으면 `odm.config.yaml`, `models.yaml`, `models.yml` 순서로 탐색합니다. 사용할 수 있는 옵션은 `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`입니다. |
+| `generate [input]` | TypeScript(및 색인, 규칙, 픽스처)를 생성합니다. `input`이 없으면 `odm.config.yaml`, `models.yaml`, `models.yml` 순서로 탐색합니다. 사용할 수 있는 옵션은 `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--auto-indexes`, `--rules`, `--rules-test`, `--json-schema`, `--openapi`, `--fixtures`, `--watch`, `--check`입니다. |
 | `validate [input]` | 파일을 쓰지 않고 YAML(`include` 포함)을 파싱·검증합니다. 오류 시 종료 코드 1. |
 | `seed [input] [--dry-run] [--mode <set\|create>]` | `createMemoryAdapter()`에서만 시드를 검증합니다. 실제 Firestore나 Firestore Emulator에는 쓰지 않습니다. 기본 모드는 `set`입니다. `--dry-run`을 사용하면 CLI가 검증한 문서 수와 컬렉션 수를 출력합니다. |
 | `diff <before> <after> [--json\|--markdown] [--fail-on-breaking] [--suggest-migrations]` | 두 모델 파일 또는 디렉터리를 비교합니다. [Schema Diff & Migration Planner](#schema-diff)를 참고하세요. |

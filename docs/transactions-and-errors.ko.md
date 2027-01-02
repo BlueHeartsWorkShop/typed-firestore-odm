@@ -113,6 +113,8 @@ Web SDK 어댑터는 단건 `create`를 트랜잭션으로 실행하며, 대상 
 | `QuotaExceededError` | `quota-exceeded` | `true` | SDK 오류 원인, 남은 할당량, 쓰기 동시성. |
 | `UnsupportedOperationError` | `unsupported-operation` | `false` | 어댑터 기능과 연산 한도. |
 | `MigrationError` | `migration-error` | `false` | 저장된 버전과 설정된 마이그레이션 단계. |
+| `InvalidTransitionError` | `invalid-transition` | `false` | `field`, `from`, `to`, `allowed`. 모델의 `transitions` 설정을 확인합니다. |
+| `VersionConflictError` | `version-conflict` | `true` | `path`, `expected`, `actual`. 문서를 다시 읽은 뒤 재시도합니다. |
 
 ### SDK 오류 정규화
 

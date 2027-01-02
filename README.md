@@ -11,6 +11,14 @@
 
 **YAML-First, Prisma-style Firestore ODM for TypeScript.** Declare your models once in `models.yaml` and run them immediately with zero codegen via `@blueheartsworkshop/typed-firestore-odm/yaml` (no Zod or Valibot required), or optionally generate static TypeScript, Zod/Valibot schemas, `firestore.indexes.json`, `firestore.rules`, and test fixtures. Prefer code? The TypeScript-first API validates with [Standard Schema v1](https://standardschema.dev/) (Zod v4, Valibot, ArkType, and more). Every model runs on the Firebase Admin SDK, Firebase Web SDK, or an in-memory adapter — with cursor pagination, aggregations, and atomic transactions.
 
+## v1.2.0 Release Highlights (2026-12-31)
+
+- **Stable Query/Document Keys & SSR Guards for Framework Bindings**:
+  - Core `TypedQuery.toKey()` builds a deterministic key; `./react` exports `documentKey()` and `queryKey()`, and `useDocument` / `useQuery` memoize stores by logical key.
+  - `./vue`: `ssr` option and SSR guard returning `getServerSnapshot()` without subscribing; `useReactiveStore` returns a `ReactiveStoreRef` with `.stop()`.
+  - `./svelte`: `ssr` option that returns `getServerSnapshot()` without attaching listeners.
+- **Strict `doctor` Index & Vector Validation**: `missing-composite-index` checks prefix field kinds, `orderBy` order and direction, and inequality placement; new `invalid-vector-config` error rule; `missing-vector-index` flags index entries that do not emit `vectorConfig`.
+
 ## v1.1.0 Release Highlights (2026-12-31)
 
 - **Framework Reactive Bindings (`./react`, `./vue`, `./svelte`)**:
@@ -128,7 +136,7 @@ See [Realtime subscriptions](https://github.com/BlueHeartsWorkShop/typed-firesto
 | `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore`, `useDocument`, `useQuery`, `optionsKey` | `react` >= 18 (optional) |
 | `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore`, `useDocument`, `useQuery` | `vue` >= 3.3 (optional) |
 | `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore`, `documentStore`, `queryStore` | `svelte` >= 4 (optional, zero runtime imports) |
-| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `doctor [input] [--json] [--strict]`, `seed [input] --dry-run`, `diff <before> <after>`, `introspect <file>`, `odm.config.yaml` auto-discovery; `generate` supports `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--auto-indexes`, `--rules`, `--rules-test`, `--json-schema`, `--openapi`, `--fixtures`, `--watch`, `--check` | No peer dependency |
+| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `doctor [input] [--json] [--strict]`, `seed [input] --dry-run`, `diff <before> <after>`, `introspect <file>`, `odm.config.yaml` auto-discovery; `generate` supports `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--auto-indexes`, `--rules`, `--rules-test`, `--json-schema`, `--openapi`, `--fixtures`, `--watch`, `--check` | No peer dependency |
 
 The core entrypoint is isolated: it never imports `firebase-admin`, `firebase`, or `zod`. All three are optional peer dependencies, so you install only what you use. The only runtime dependency is `@standard-schema/spec`.
 
