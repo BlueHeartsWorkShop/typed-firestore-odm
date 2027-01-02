@@ -7,3 +7,4 @@ minimumReleaseAgeExclude:
 overrides:
   # vitepress 1.x pins vite 5, which has no patched release
   'vitepress>vite': ^6.4.6
+  # the direct vite devDependency keeps vitest (which requires a vite peer) on vite 8
