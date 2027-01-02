@@ -5,7 +5,7 @@
 ## 프로젝트 개요
 
 - Standard Schema v1, 컨버터 파이프라인, Admin/Web/Memory 어댑터를 갖춘 타입 안전 Firestore ODM
-- 버전: `0.1.0`
+- 버전: `1.2.0`
 - 런타임: Node.js >= 20, 패키지 매니저: pnpm 12
 - 빌드: `tsdown`으로 ESM + CJS 이중 빌드 및 타입 선언 생성
 - 라이선스: MIT, 클린룸 구현
@@ -41,7 +41,7 @@ pnpm check:release        # 버전, 변경 이력, 문서 쌍, exports 점검
 pnpm typecheck
 pnpm build
 pnpm test
-pnpm test:emulator:exec   # Java 21 필요
+pnpm test:emulator:exec   # Java 25 필요
 ```
 
 - 어댑터나 트랜잭션 동작을 바꾸면 에뮬레이터 테스트까지 실행합니다.

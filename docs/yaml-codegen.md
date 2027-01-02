@@ -189,7 +189,7 @@ For declaration-only generation, set `typesOnly: true` and optionally `typesOut:
 | Command | Meaning |
 | --- | --- |
 | `init [path] [--config] [--force]` | Write a starter `models.yaml`; with `--config`, also write `odm.config.yaml`. |
-| `generate [input]` | Generate TypeScript (and indexes, rules, fixtures). Without `input`, discovers `odm.config.yaml`, then `models.yaml` or `models.yml`. Available options are `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--rules`, `--fixtures`, `--watch`, `--check`. |
+| `generate [input]` | Generate TypeScript (and indexes, rules, fixtures). Without `input`, discovers `odm.config.yaml`, then `models.yaml` or `models.yml`. Available options are `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--auto-indexes`, `--rules`, `--rules-test`, `--json-schema`, `--openapi`, `--fixtures`, `--watch`, `--check`. |
 | `validate [input]` | Parse and validate the YAML (including `include`s) without writing files. Exits 1 on error. |
 | `seed [input] [--dry-run] [--mode <set\|create>]` | Validate seeds using `createMemoryAdapter()` only. The command never writes to live Firestore or the Firestore Emulator. The default mode is `set`. With `--dry-run`, the CLI reports the validated document and collection counts. |
 | `diff <before> <after> [--json\|--markdown] [--fail-on-breaking] [--suggest-migrations]` | Compare two model files or directories. See [Schema Diff & Migration Planner](#schema-diff). |

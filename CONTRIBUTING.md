@@ -2,7 +2,7 @@
 
 [한국어](#기여-안내)
 
-Use Node.js 20 or later, pnpm, and Java 21 for Firestore Emulator tests. Install the locked dependencies and run the project checks:
+Use Node.js 20 or later, pnpm, and Java 25 for Firestore Emulator tests. Install the locked dependencies and run the project checks:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -27,7 +27,7 @@ See the [CI workflow](./.github/workflows/ci.yml) and [release guide](./docs/rel
 
 [English](#contributing)
 
-Node.js 20 이상, pnpm, Firestore Emulator 테스트용 Java 21을 사용합니다. 잠금 파일에 지정된 의존성을 설치하고 프로젝트 검증을 실행합니다.
+Node.js 20 이상, pnpm, Firestore Emulator 테스트용 Java 25를 사용합니다. 잠금 파일에 지정된 의존성을 설치하고 프로젝트 검증을 실행합니다.
 
 ```sh
 pnpm install --frozen-lockfile
