@@ -113,6 +113,8 @@ For both promoted entry points, the shared transaction helper gathers the distin
 | `QuotaExceededError` | `quota-exceeded` | `true` | SDK cause, available quota and write concurrency. |
 | `UnsupportedOperationError` | `unsupported-operation` | `false` | Adapter capabilities and operation limits. |
 | `MigrationError` | `migration-error` | `false` | The stored version and the configured migration steps. |
+| `InvalidTransitionError` | `invalid-transition` | `false` | `field`, `from`, `to` and `allowed`. Check the model's `transitions` map. |
+| `VersionConflictError` | `version-conflict` | `true` | `path`, `expected` and `actual`. Reread the document before retrying. |
 
 ### SDK normalization
 

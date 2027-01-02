@@ -11,6 +11,14 @@
 
 **TypeScript를 위한 YAML 우선(YAML-First), Prisma 스타일 Firestore ODM입니다.** `models.yaml`에 모델을 한 번만 선언하면 `@blueheartsworkshop/typed-firestore-odm/yaml`로 코드 생성 없이 바로 실행할 수 있고(Zod·Valibot 불필요), 필요하면 정적 TypeScript, Zod/Valibot 스키마, `firestore.indexes.json`, `firestore.rules`, 테스트 픽스처도 생성할 수 있습니다. 코드를 선호한다면 TypeScript 우선 API에서 [Standard Schema v1](https://standardschema.dev/)(Zod v4, Valibot, ArkType 등)로 데이터를 검증·변환하며, 같은 모델을 Firebase Admin SDK, Firebase Web SDK, 인메모리 어댑터에서 커서 페이지네이션·집계·원자적 트랜잭션과 함께 그대로 사용할 수 있습니다.
 
+## v1.2.0 릴리즈 하이라이트 (2026-12-31)
+
+- **프레임워크 바인딩 안정 키 및 SSR 가드**:
+  - 코어 `TypedQuery.toKey()`가 결정적 키를 생성하며, `./react`는 `documentKey()`와 `queryKey()`를 공개하고 `useDocument` / `useQuery`는 논리적 키로 스토어를 메모이제이션합니다.
+  - `./vue`: `ssr` 옵션과 SSR 가드(구독 없이 `getServerSnapshot()` 반환)를 추가했고, `useReactiveStore`는 `.stop()`을 포함한 `ReactiveStoreRef`를 반환합니다.
+  - `./svelte`: `ssr` 옵션을 추가해, 리스너를 붙이지 않고 `getServerSnapshot()`을 반환합니다.
+- **`doctor` 복합/벡터 인덱스 엄격 검증**: `missing-composite-index`가 prefix 필드 종류, `orderBy` 순서와 방향, 부등식 필드 배치를 검사하고, 새 `invalid-vector-config` error 규칙을 추가했으며, `missing-vector-index`는 `vectorConfig`를 생성하지 않는 색인 항목을 경고합니다.
+
 ## v1.1.0 릴리즈 하이라이트 (2026-12-31)
 
 - **프레임워크 반응형 바인딩 (`./react`, `./vue`, `./svelte`)**:
@@ -128,7 +136,7 @@ pnpm exec typed-firestore-odm diff models.before.yaml models.yaml --fail-on-brea
 | `@blueheartsworkshop/typed-firestore-odm/react` | `useReactiveStore`, `useDocument`, `useQuery`, `optionsKey` | `react` >= 18 (선택적) |
 | `@blueheartsworkshop/typed-firestore-odm/vue` | `useReactiveStore`, `useDocument`, `useQuery` | `vue` >= 3.3 (선택적) |
 | `@blueheartsworkshop/typed-firestore-odm/svelte` | `toSvelteStore`, `documentStore`, `queryStore` | `svelte` >= 4 (선택적, 런타임 import 0개) |
-| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `doctor [input] [--json] [--strict]`, `seed [input] --dry-run`, `diff <before> <after>`, `introspect <file>`, `odm.config.yaml` 자동 탐색. `generate`는 `-o`, `--schema`, `--types-only`, `--no-register`, `--indexes`, `--auto-indexes`, `--rules`, `--rules-test`, `--json-schema`, `--openapi`, `--fixtures`, `--watch`, `--check` 지원 | peer dependency 없음 |
+| `typed-firestore-odm` (CLI) | `init [--config]`, `generate [input]`, `validate [input]`, `doctor [input] [--json] [--strict]`, `seed [input] --dry-run`, `diff <before> <after>`, `introspect <file>`, `odm.config.yaml` 자동 탐색. `generate`는 `-o`, `--schema`, `--types-only`, `--no-register`, `--import-extension`, `--indexes`, `--auto-indexes`, `--rules`, `--rules-test`, `--json-schema`, `--openapi`, `--fixtures`, `--watch`, `--check` 지원 | peer dependency 없음 |
 
 코어 엔트리포인트는 격리되어 있어 `firebase-admin`, `firebase`, `zod`를 절대 import하지 않습니다. 셋 모두 선택적 peer dependency이므로 사용하는 것만 설치하면 됩니다. 런타임 의존성은 `@standard-schema/spec` 하나뿐입니다.
 
